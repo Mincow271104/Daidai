@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
+import { NavigationContainer, DefaultTheme, createNavigationContainerRef } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { View, StyleSheet, Platform, LogBox, ActivityIndicator } from 'react-native';
 import * as Notifications from 'expo-notifications';
@@ -8,6 +8,7 @@ import { Feather } from '@expo/vector-icons';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { initDatabase } from './src/database/schema';
+import { useFieldStore } from './src/store/fieldStore';
 import { requestNotificationPermission, syncAllSmartNotifications } from './src/services/notifications';
 import { initNetworkListener } from './src/services/network';
 import { OfflineNotice } from './src/components/OfflineNotice';
@@ -26,7 +27,28 @@ LogBox.ignoreLogs([
   'Method readAsStringAsync imported from "expo-file-system" is deprecated',
 ]);
 
-const Tab = createBottomTabNavigator();
+type RootTabParamList = {
+  Conversation: undefined;
+  AiChat: undefined;
+  Home: undefined;
+  Vocab: undefined;
+  Quests: undefined;
+  Field: undefined;
+};
+
+const navigationRef = createNavigationContainerRef<RootTabParamList>();
+
+function resolveNotificationRoute(data: unknown): keyof RootTabParamList | null {
+  if (!data || typeof data !== 'object') return null;
+  const type = (data as { type?: unknown }).type;
+  if (typeof type !== 'string') return null;
+  if (type === 'evening_quest' || type === 'streak_saver') return 'Quests';
+  if (type === 'morning_phrase') return 'Vocab';
+  if (type === 'quota_warning') return 'Home';
+  return 'Home';
+}
+
+const Tab = createBottomTabNavigator<RootTabParamList>();
 
 // Theme sáng, tươi tắn, phong cách hoạt hình (Cartoon Pastel)
 const NAV_THEME = {
@@ -43,13 +65,37 @@ const NAV_THEME = {
 
 export default function App() {
   const [isReady, setIsReady] = useState(false);
+  const handledNotificationIdsRef = useRef<Set<string>>(new Set());
+  const pendingNotificationRouteRef = useRef<keyof RootTabParamList | null>(null);
+
+  const handleNotificationResponse = (response: Notifications.NotificationResponse | null) => {
+    if (!response) return;
+    const notifId = response.notification?.request?.identifier;
+    if (notifId && handledNotificationIdsRef.current.has(notifId)) return;
+
+    const target = resolveNotificationRoute(response.notification?.request?.content?.data);
+    if (!target) return;
+
+    if (notifId) {
+      handledNotificationIdsRef.current.add(notifId);
+    }
+
+    if (navigationRef.isReady()) {
+      navigationRef.navigate(target);
+    } else {
+      pendingNotificationRouteRef.current = target;
+    }
+  };
 
   useEffect(() => {
     async function setup() {
       try {
         await initDatabase();
+        await useFieldStore.getState().load();
         await requestNotificationPermission();
         await syncAllSmartNotifications();
+        const lastResponse = await Notifications.getLastNotificationResponseAsync();
+        handleNotificationResponse(lastResponse);
       } catch (err) {
         console.error('Setup error:', err);
       } finally {
@@ -59,10 +105,7 @@ export default function App() {
     setup();
 
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {
-      const data = response.notification.request.content.data as any;
-      if (data?.type === 'evening_quest' || data?.type === 'streak_saver') {
-        console.log('Navigate to Quest from notification');
-      }
+      handleNotificationResponse(response);
     });
 
     const unsubNetwork = initNetworkListener();
@@ -86,7 +129,17 @@ export default function App() {
     <SafeAreaProvider>
       <StatusBar style="dark" />
       <OfflineNotice />
-      <NavigationContainer theme={NAV_THEME}>
+      <NavigationContainer
+        ref={navigationRef}
+        theme={NAV_THEME}
+        onReady={() => {
+          const pending = pendingNotificationRouteRef.current;
+          if (pending && navigationRef.isReady()) {
+            pendingNotificationRouteRef.current = null;
+            navigationRef.navigate(pending);
+          }
+        }}
+      >
         <Tab.Navigator
           screenOptions={{
             headerShown: false,

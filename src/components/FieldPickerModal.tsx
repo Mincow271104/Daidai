@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -9,7 +9,8 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { FIELDS, Field } from '../constants/fields';
+import { FIELDS, Field, setCustomFieldsCache } from '../constants/fields';
+import { getUserCustomFields } from '../database/repository';
 import { useFieldStore } from '../store/fieldStore';
 
 interface FieldPickerModalProps {
@@ -34,6 +35,26 @@ const FIELD_ICONS: Record<string, keyof typeof Feather.glyphMap> = {
 export function FieldPickerModal({ visible, onClose }: FieldPickerModalProps) {
   const currentField = useFieldStore((s) => s.field);
   const setField = useFieldStore((s) => s.setField);
+  const [customFields, setCustomFields] = useState<Field[]>([]);
+
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    getUserCustomFields()
+      .then((list) => {
+        if (!active) return;
+        setCustomFields(list);
+        setCustomFieldsCache(list);
+      })
+      .catch((err) => {
+        console.warn('Load custom fields in picker error:', err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [visible]);
+
+  const allFields = [...FIELDS, ...customFields];
 
   const handleSelect = async (fieldKey: string) => {
     Haptics.selectionAsync();
@@ -68,7 +89,7 @@ export function FieldPickerModal({ visible, onClose }: FieldPickerModalProps) {
           </Text>
 
           <ScrollView style={styles.listScroll} showsVerticalScrollIndicator={false}>
-            {FIELDS.map((item: Field) => {
+            {allFields.map((item: Field) => {
               const isSelected = item.key === currentField;
               const iconName = FIELD_ICONS[item.key] ?? 'tag';
 

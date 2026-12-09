@@ -2,11 +2,31 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import {
   getNotificationSettings,
+  getSetting,
   getDueVocabulary,
   getQuestStreak,
   hasCompletedQuestToday,
   getRandomLearnedWord,
 } from '../database/repository';
+
+function parseQuestTime(raw: string | null): { hour: number; minute: number } {
+  if (!raw) return { hour: 20, minute: 30 };
+  const match = raw.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return { hour: 20, minute: 30 };
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (
+    !Number.isInteger(hour) ||
+    !Number.isInteger(minute) ||
+    hour < 0 ||
+    hour > 23 ||
+    minute < 0 ||
+    minute > 59
+  ) {
+    return { hour: 20, minute: 30 };
+  }
+  return { hour, minute };
+}
 
 export async function requestNotificationPermission(): Promise<boolean> {
   try {
@@ -38,11 +58,14 @@ export async function scheduleEveningQuest(
 
     await cancelEveningQuest();
 
+    const savedQuestTime = await getSetting('quest_time');
+    const { hour, minute } = parseQuestTime(savedQuestTime);
+
     const now = new Date();
     const questTime = new Date();
-    questTime.setHours(20, 30, 0, 0);
+    questTime.setHours(hour, minute, 0, 0);
 
-    // Nếu đã qua 20:30 tối nay -> hẹn vào 20:30 tối mai
+    // Nếu đã qua giờ nhắc tối nay -> hẹn vào ngày mai
     if (now >= questTime) {
       questTime.setDate(questTime.getDate() + 1);
     }

@@ -1,73 +1,61 @@
-# DaiDai (呆呆鸚) — Hướng Dẫn Cài Đặt & Chạy
+# DaiDai (呆呆鸚) — Setup & Development Guide
 
-> **Kiến trúc mới**: Không còn dùng Groq! Gemini 2.5 Flash xử lý trực tiếp cả
-> audio lẫn phân tích thuật ngữ trong **1 lần gọi API duy nhất**.
-
-## Bước 1: Lấy API Key (Miễn phí — chỉ cần 1 key)
-
-| Service | Link | Thao tác |
-|---------|------|----------|
-| 🔵 **Google AI Studio** | https://aistudio.google.com/ | Đăng nhập Google → "Get API Key" → Create |
-| 🟠 **Cloudflare** | https://dash.cloudflare.com/ | Đăng ký → Workers & Pages (miễn phí 100k req/ngày) |
-
-## Bước 2: Deploy Cloudflare Worker
-
-```bash
-# Cài Wrangler CLI (1 lần duy nhất)
-npm install -g wrangler
-
-# Đăng nhập Cloudflare (mở trình duyệt)
-wrangler login
-
-# Vào thư mục worker
-cd E:\UCHIMI\DAIDAI\daidai-app\cloudflare-worker
-npm install
-
-# Thêm API key của Gemini (an toàn — không lưu trong code)
-wrangler secret put GEMINI_API_KEY
-# → Dán key từ Google AI Studio vào, nhấn Enter
-
-# Deploy lên Cloudflare
-wrangler deploy
-```
-
-Sau khi deploy xong, terminal in ra URL dạng:
-```
-https://daidai-worker.YOURNAME.workers.dev
-```
-**Copy URL này.**
-
-## Bước 3: Cập nhật URL trong App
-
-Mở file `E:\UCHIMI\DAIDAI\daidai-app\.env` và thay:
-```
-EXPO_PUBLIC_WORKER_URL=https://daidai-worker.YOURNAME.workers.dev
-```
-
-## Bước 4: Chạy trên iPhone
-
-1. Cài **Expo Go** từ App Store trên iPhone
-2. Đảm bảo iPhone và máy tính **cùng mạng Wi-Fi**
-3. Mở terminal tại thư mục `daidai-app`:
-   ```bash
-   npx expo start
-   ```
-4. Mở **Camera** iPhone → quét mã QR → chọn "Open in Expo Go"
-
-> **Nếu khác mạng / dùng 4G**: `npx expo start --tunnel`
+DaiDai is a Taiwanese Mandarin learning app built with **React Native**, **Expo SDK 57**, **TypeScript**, **React Navigation v7**, **Zustand**, and **SQLite (`expo-sqlite`)**.
 
 ---
 
-## Luồng xử lý mới (Zero Groq)
+## 1. Prerequisites
 
+- Node.js (LTS) and npm
+- Google Gemini API key from [Google AI Studio](https://aistudio.google.com/) (BYOK — Bring Your Own Key)
+- **Optional:** Python 3.10+ with `fastapi`, `uvicorn`, and `faster-whisper` for local GPU speech transcription (`server/gpu_server.py`)
+- **Optional (Cloud Builds):** [Expo / EAS account](https://expo.dev/) for building Android `.apk` or iOS `.ipa` artifacts
+
+---
+
+## 2. Install Dependencies & Start the App
+
+```bash
+cd daidai-app
+npm install
+npx expo-doctor
+npx tsc --noEmit
+npx expo start
 ```
-iPhone ghi âm .m4a
-       ↓
-Cloudflare Worker /process-audio
-       ↓  (audio base64 inline)
-Gemini 2.5 Flash Multimodal
-       ↓  (1 API call duy nhất)
-Transcription + Terms + Quest
-       ↓
-SQLite + FSRS on device
+
+> **Note:** Always use `npx expo install <package>` when adding or updating Expo SDK packages so versions stay compatible with Expo SDK 57.
+
+### Adding Your Gemini API Key (Current Behavior)
+
+- Launch the app and open the **API Key Settings** modal in the app to enter your personal Gemini API key (BYOK).
+- **Note on Security Roadmap:** Current key storage uses the existing app settings persistence; migrating API keys to `expo-secure-store`, switching to the `x-goog-api-key` header, and removing legacy `.env` fallback are planned for **Package 2** (not yet implemented).
+- `cloudflare-worker/` is currently kept in the repository as a **dormant prototype** and is not the active primary backend.
+
+---
+
+## 3. Optional Local GPU Speech Server (`server/gpu_server.py`)
+
+If you want faster local Whisper transcription instead of Gemini audio transcription:
+
+1. Start the FastAPI + Faster-Whisper server on your machine (`server/gpu_server.py`, default port `8000`).
+2. Enter your local server URL (e.g., `http://<LAN-IP>:8000` or tunnel URL) in the app's settings.
+3. **Note on Future Auth:** Bearer-token authentication for remote/tunnel connections is planned for **Package 2** (not yet implemented).
+
+---
+
+## 4. Building an Android Preview APK
+
+`eas.json` includes a `preview` profile configured to produce an installable Android `.apk` (`"android": { "buildType": "apk" }`):
+
+```bash
+npx eas-cli@latest login
+npx eas-cli@latest build --platform android --profile preview
 ```
+
+For local native prebuild validation:
+
+```bash
+npx expo config --type public
+```
+
+The existing iOS build workflow is defined in `.github/workflows/build-ios.yml`.

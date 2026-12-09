@@ -667,7 +667,8 @@ function mapConvRow(row: any): ConversationMessage {
 }
 
 export async function insertConversationMessage(
-  msg: Omit<ConversationMessage, 'id' | 'created_at'>
+  msg: Omit<ConversationMessage, 'id' | 'created_at'>,
+  sessionPreview?: string
 ): Promise<ConversationMessage> {
   const db = await getReadyDatabase();
   const id = uuidv4();
@@ -701,13 +702,43 @@ export async function insertConversationMessage(
   );
 
   // Tự động cập nhật phiên đối thoại
-  await createOrUpdateConversationSession(msg.session_id, msg.spoken_text);
+  await createOrUpdateConversationSession(msg.session_id, sessionPreview || msg.spoken_text);
 
   return {
     id,
     created_at,
     ...msg,
   };
+}
+
+export async function updateConversationMessageAnalysis(
+  id: string,
+  analysis: {
+    chunks?: string[];
+    terms?: any[];
+    natural_note?: string;
+  }
+): Promise<void> {
+  const db = await getReadyDatabase();
+  const sets: string[] = [];
+  const params: any[] = [];
+
+  if (analysis.chunks && analysis.chunks.length > 0) {
+    sets.push('chunks = ?');
+    params.push(JSON.stringify(analysis.chunks));
+  }
+  if (analysis.terms && analysis.terms.length > 0) {
+    sets.push('terms = ?');
+    params.push(JSON.stringify(analysis.terms));
+  }
+  if (analysis.natural_note) {
+    sets.push('natural_note = ?');
+    params.push(analysis.natural_note);
+  }
+
+  if (sets.length === 0) return;
+  params.push(id);
+  await db.runAsync(`UPDATE conversation_messages SET ${sets.join(', ')} WHERE id = ?`, params);
 }
 
 export async function getConversationMessages(sessionId: string): Promise<ConversationMessage[]> {

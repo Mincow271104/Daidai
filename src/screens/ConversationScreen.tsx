@@ -21,7 +21,6 @@ import { ApiKeySettingsModal } from '../components/ApiKeySettingsModal';
 import { ensureOnline } from '../services/network';
 import { ConversationMessage, ConversationSession, AITerm } from '../types';
 import {
-  translateConversationTurn,
   translateInstantFirstPass,
   analyzeBackgroundSecondPass,
   transcribeSpeech,
@@ -29,12 +28,12 @@ import {
 } from '../services/api';
 import {
   insertConversationMessage,
+  updateConversationMessageAnalysis,
   getConversationMessages,
   toggleSaveConversationMessage,
   clearConversationSession,
   insertVocabulary,
   getConversationSessions,
-  createOrUpdateConversationSession,
   deleteConversationSession,
   termExists,
   getAutoSpeakSetting,
@@ -283,26 +282,28 @@ export function ConversationScreen() {
       setSourceBadge(instant.source);
 
       // Lưu tin nhắn vào DB & Cập nhật UI ngay lập tức
-      const newMsg = await insertConversationMessage({
-        session_id: activeSessionId,
-        sender,
-        spoken_text: instant.spoken_text,
-        translation_tw: instant.translation_tw,
-        translation_vi: instant.translation_vi,
-        translation_en: instant.translation_en,
-        pinyin: instant.pinyin,
-        chunks: instant.chunks && instant.chunks.length > 0 ? instant.chunks : [instant.translation_tw],
-        terms: [],
-        field,
-        is_saved: 0,
-      });
+      const preview = instant.translation_vi || instant.translation_tw || instant.spoken_text;
+      const newMsg = await insertConversationMessage(
+        {
+          session_id: activeSessionId,
+          sender,
+          spoken_text: instant.spoken_text,
+          translation_tw: instant.translation_tw,
+          translation_vi: instant.translation_vi,
+          translation_en: instant.translation_en,
+          pinyin: instant.pinyin,
+          chunks: instant.chunks && instant.chunks.length > 0 ? instant.chunks : [instant.translation_tw],
+          terms: [],
+          field,
+          is_saved: 0,
+        },
+        preview
+      );
 
       setMessages((prev) => [...prev, newMsg]);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-      // Cập nhật/Tạo session trong DB
-      const preview = instant.translation_vi || instant.translation_tw || instant.spoken_text;
-      await createOrUpdateConversationSession(activeSessionId, preview);
+      // Refresh danh sách phiên (insertConversationMessage đã tạo/cập nhật session 1 lần)
       const updatedSessions = await getConversationSessions();
       setSessions(updatedSessions);
 
@@ -327,7 +328,7 @@ export function ConversationScreen() {
       if (shouldRunPass2) {
         analyzeBackgroundSecondPass(spokenText, instant.translation_tw, field, sender)
           .then((bg) => {
-            if (bg && (bg.terms.length > 0 || bg.chunks.length > 0)) {
+            if (bg && (bg.terms.length > 0 || bg.chunks.length > 0 || bg.natural_note)) {
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === newMsg.id
@@ -340,6 +341,13 @@ export function ConversationScreen() {
                     : m
                 )
               );
+              updateConversationMessageAnalysis(newMsg.id, {
+                chunks: bg.chunks,
+                terms: bg.terms,
+                natural_note: bg.natural_note,
+              }).catch((err) => {
+                console.warn('Persist Pass 2 analysis error:', err);
+              });
             }
           })
           .catch(() => {});

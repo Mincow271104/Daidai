@@ -31,6 +31,7 @@ import {
   insertAiChatFeedback,
   getRecentAiChatFeedbacks,
   insertVocabulary,
+  termExists,
   updateAiChatSessionTitle,
   getSetting,
   setSetting,
@@ -43,8 +44,10 @@ import { ensureOnline } from '../services/network';
 import { ClickableSentence } from '../components/ClickableSentence';
 import { WordContextModal } from '../components/WordContextModal';
 import { useScrollLockStore } from '../store/scrollLockStore';
+import { useFieldStore } from '../store/fieldStore';
 
 export function AiChatScreen() {
+  const activeField = useFieldStore((s) => s.field);
   const [sessions, setSessions] = useState<AiChatSession[]>([]);
   const [currentSession, setCurrentSession] = useState<AiChatSession | null>(null);
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
@@ -133,13 +136,13 @@ export function AiChatScreen() {
     try {
       const list = await getAiChatSessions(5);
       setSessions(list);
-      if (!currentSession && list.length > 0) {
-        setCurrentSession(list[0]);
+      if (list.length > 0) {
+        setCurrentSession((prev) => prev ?? list[0]);
       }
     } catch (e) {
       console.warn('loadSessions error:', e);
     }
-  }, [currentSession]);
+  }, []);
 
   const loadMessages = useCallback(async (sessionId: string) => {
     try {
@@ -383,16 +386,31 @@ export function AiChatScreen() {
   };
 
   const handleSaveToVocab = async (msg: AiChatMessage) => {
-    if (!msg.tw) return;
+    const tw = msg.tw?.trim();
+    if (!tw) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     try {
+      const kind: 'term' | 'sentence' =
+        tw.length <= 4 && !/[，。！？,?!]/.test(tw) ? 'term' : 'sentence';
+      const originalTerm = msg.vi?.trim() || tw;
+
+      const exists = await termExists(originalTerm, kind, tw);
+      if (exists) {
+        showToast('Đã có trong Kho từ vựng!');
+        return;
+      }
+
       await insertVocabulary({
-        original_term: msg.vi || msg.tw,
-        tw_term: msg.tw,
-        tw_traditional: msg.tw,
+        original_term: originalTerm,
+        tw_term: tw,
+        tw_traditional: tw,
         pinyin: msg.pinyin || '',
-        category: 'general',
-        context_sentence: msg.tw,
+        vi: msg.vi?.trim() || undefined,
+        category: activeField || 'general',
+        scope: 'communication',
+        kind,
+        topic: 'other',
+        context_sentence: tw,
         context_note: msg.explanation || undefined,
         source: 'ai_chat',
       });
@@ -1088,7 +1106,7 @@ export function AiChatScreen() {
         visible={!!selectedWord}
         word={selectedWord || ''}
         fullSentence={selectedSentence}
-        fieldKey="it"
+        fieldKey={activeField}
         scope="communication"
         onClose={() => setSelectedWord(null)}
         onWordSaved={() => {
