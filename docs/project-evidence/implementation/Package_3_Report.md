@@ -3,10 +3,11 @@
 **Public Academic Baseline:** [FINAL_PROJECT_PROPOSAL_PUBLIC.md](../final-submission/FINAL_PROJECT_PROPOSAL_PUBLIC.md) (§2.1, §2.3, §3.3, §4, §5, §7 Risk 2)  
 **Proposal Traceability:** [Proposal_Traceability.md](../final-submission/Proposal_Traceability.md)  
 **Code Branch:** `feature/package-3-database-learning` (branched from `feature/package-2-ai-security` @ `b9a9b331e27a8d05bb35de19ca3f6b2a550a9c69`)  
-**Code Commit SHA:** [`4981cfcfa2fb65ddaf486e2f07e8852b504bfda6`](https://github.com/Mincow271104/Daidai/commit/4981cfcfa2fb65ddaf486e2f07e8852b504bfda6)  
-**Ubuntu CI Run:** [`48345242879`](https://github.com/Mincow271104/Daidai/actions/runs/48345242879) (`completed`, `success`, 37s)
+**Code Commit SHA (Initial):** [`4981cfcfa2fb65ddaf486e2f07e8852b504bfda6`](https://github.com/Mincow271104/Daidai/commit/4981cfcfa2fb65ddaf486e2f07e8852b504bfda6) (Ubuntu CI [`48345242879`](https://github.com/Mincow271104/Daidai/actions/runs/48345242879))  
+**Code Commit SHA (Review Corrections):** [`ff55094d9a0b8ba3d2b9ed440069e77e2cb0d125`](https://github.com/Mincow271104/Daidai/commit/ff55094d9a0b8ba3d2b9ed440069e77e2cb0d125)  
+**Latest Ubuntu CI Run:** [`48350849674`](https://github.com/Mincow271104/Daidai/actions/runs/48350849674) (`completed`, `success`, 33s)
 
-**Review Status:** `IMPLEMENTED, TESTED & UBUNTU CI PASSED — AWAITING OWNER & REVIEWER ACCEPTANCE`
+**Review Status:** `CORRECTIONS IMPLEMENTED — AWAITING INDEPENDENT REVIEW`
 
 ---
 
@@ -46,5 +47,31 @@
 ---
 
 ## 2. Limitations & Deferred Items
-- **Final Builds & Device Testing Policy:** Per the owner-approved build policy (following GitHub `macos-26` ARM64 capacity failure on Run `48338194124`), no `build-ios.yml` or EAS Android APK builds were triggered in Package 3. Physical iPhone/Android runtime testing of Package 3 (`T-P3-07`) remains **NOT TESTED** until Packages 1–5 and consolidated UX polish complete.
-- **Packages 4 & 5:** Not started.
+- **Final Builds & Device Testing Policy:** Per the owner-approved build policy (following GitHub `macos-26` ARM64 capacity failure on Run `48338194124`, where no IPA artifact was generated), no `build-ios.yml` or EAS Android APK builds were triggered in Package 3. Physical iPhone/Android runtime testing of Package 3 (`T-P3-07`) remains **NOT TESTED** until Packages 1–5 and consolidated UX polish complete.
+- **Packages 4 & 5:** `PLANNED` (not started).
+
+---
+
+## 3. Independent Review Findings & Corrections (Groups A–E)
+
+Following independent source-level review of commit `4981cfc`, five correction groups were implemented in commit [`ff55094d9a0b8ba3d2b9ed440069e77e2cb0d125`](https://github.com/Mincow271104/Daidai/commit/ff55094d9a0b8ba3d2b9ed440069e77e2cb0d125):
+
+### Group A — Vocabulary Identity & Migration Integrity
+- **A1 (4-Tuple Identity Predicate):** `termExistsWithDb()` in `src/database/dueQueries.ts` previously matched on `normalized_key OR tw_traditional`. Corrected to require the full 4-tuple `(scope, kind, normalized_key, tw_traditional)` (and `(scope, kind, normalized_key)` only when `twTraditional` is omitted by a legacy caller — never `OR` matching). Added `findVocabularyByIdentityWithDb()` and transactional `insertVocabularyWithDb()` (`src/database/dueQueries.ts`, `src/database/repository.ts`) so duplicate saves preserve the existing row `id` and `fsrs_state`. Updated `DialogueModal.tsx`, `ConversationScreen.tsx`, and `HomeScreen.tsx` to pass `twTraditional` and `scope`.
+- **A2 (Identity Index):** Added non-unique index `idx_vocab_identity_tw ON vocabulary(scope, kind, normalized_key, tw_traditional)` in `src/database/migrations.ts` while preserving legacy duplicate rows.
+
+### Group B — Offline Quiz Category Safety & FSRS Status Semantics
+- **B1/B2 (Category-Safe Distractors):** Removed scope-only matching from `collectLocalDistractors()` in `src/services/offlineQuiz.ts`. Enforced strict category matching (`normalizeCategoryKey()`), explicit `CATEGORY_EQUIVALENCE_GROUPS` (`daily`/`general`/`communication`/`other`), and rejection of cross-category cached `distractors_json` entries.
+- **B3/B4 (`review` / `not_due` Semantics & UI Labels):** Replaced `'mastered'` with `'not_due'` in `buildStatusCaseSql()` (`src/database/dueQueries.ts`, `src/types/index.ts`), kept `mastered` in `getTotalStats()` only as a documented compatibility alias for `notDue`, and updated `VocabScreen.tsx` and `QuestScreen.tsx` labels (`'Chưa đến hạn'`, `'Tiến độ ôn tập'`).
+
+### Group C — `phrase_role` End-to-End Persistence
+- Added `VALID_PHRASE_ROLES`, `isValidPhraseRole()`, and `extractValidPhraseRole()` in `src/utils/aiChatUi.ts`, and wired `AiChatScreen.tsx` to extract and pass `phrase_role` into `insertAiChatMessage()` so valid roles persist and reload from SQLite while invalid/missing values remain `NULL`.
+
+### Group D — AI Validators, S2T Normalization, Capabilities & Diagnostics
+- **D1/D2 (API Boundary Integration):** Integrated `validateTranslationResponse()`, `validateAiChatResponse()`, `validateAiQuest()`, and `normalizeSafeTraditionalCjk()` directly at `sendAiChatMessage`, `translateInstantFirstPass`, `generateQuests`, and `generateSentenceQuests` in `src/services/api.ts`. Added `setGeminiFetchOverrideForTest()` for deterministic boundary tests.
+- **D3 (Empty Capability Intersection):** `getCompatibleModels()` in `src/services/modelCapabilities.ts` now returns `{ models, compatible, fromNetworkFallback }`; HTTP 200 responses with zero intersection return `compatible: false` rather than falling back to unsafe models, handled cleanly in `callGemini()`.
+- **D4 (Diagnostics Sanitization):** `recordDiagnostic()` in `src/services/diagnostics.ts` now constructs a strict allowlisted object with bounded `guardrailWarnings` (max 10 codes, 64 chars) and `errorCategory` (max 64 chars), dropping unrecognized keys.
+
+### Group E — Dependency Audit, Expanded Test Suite & CI
+- **E1 (`npm audit` & Safe `npm audit fix`):** Pre-fix `npm audit --json` reported 9 vulnerabilities (2 critical `cross-spawn`/`shell-quote`, 1 high `ws`, 6 moderate). Running `npm audit fix` (without `--force`) updated 4 packages in `package-lock.json` and resolved all critical and high issues. Post-fix `npm audit --json` reports 5 moderate residual vulnerabilities (`minimatch` via `@expo/fingerprint` -> `expo@~57.0.34`, where `--force` would downgrade to `expo@52.0.49` and break SDK 57; and `uuid` via dev-only `@expo/ngrok`). Residual moderate advisories are documented as accepted risk.
+- **E2/E3 (Expanded Tests & Ubuntu CI):** Extended `tests/package3_learning_test.mjs` to 7 test cases covering 14-table migrations, 4-tuple identity, `not_due` vs `review`, category-safe offline distractors with mocked `fetch`, `phrase_role` end-to-end persistence, D1–D4 API boundary validation/capability/diagnostics checks, and FSRS/2-chunk reorder invariants. Ubuntu CI Run [`48350849674`](https://github.com/Mincow271104/Daidai/actions/runs/48350849674) passed in 33s.
