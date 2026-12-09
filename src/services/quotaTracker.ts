@@ -278,12 +278,21 @@ export async function initializeQuotaLedger(
 function scheduleSaveLedger(): void {
   if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
   saveDebounceTimer = setTimeout(async () => {
+    saveDebounceTimer = null;
     try {
       await flushQuotaLedger(activeLedgerStorage);
     } catch (err) {
       console.warn('[QuotaTracker] Lỗi khi lưu dữ liệu quota vào SQLite:', err);
     }
   }, 1000);
+}
+
+export async function flushAndClearQuotaTimerForTest(): Promise<void> {
+  if (saveDebounceTimer) {
+    clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = null;
+  }
+  await flushQuotaLedger(activeLedgerStorage);
 }
 
 function getOrInitRecord(key: string): KeyMemoryRecord {

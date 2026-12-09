@@ -33,6 +33,7 @@ execFileSync(
     'src/constants/fields.ts',
     'src/database/migrations.ts',
     'src/database/dueQueries.ts',
+    'src/database/repository.ts',
     'src/services/fsrs.ts',
     'src/services/offlineQuiz.ts',
     'src/services/validators.ts',
@@ -47,11 +48,19 @@ execFileSync(
   { cwd: projectRoot, stdio: 'pipe', shell: process.platform === 'win32' }
 );
 
+let activeTestDbAdapter = null;
+
 const projectReq = Module.createRequire(path.join(projectRoot, 'package.json'));
 const origLoad = Module._load;
 Module._load = function (request, parent, isMain) {
   if (request === 'react-native') {
     return { NativeModules: {}, Platform: { OS: 'ios' } };
+  }
+  if (request === 'react-native-get-random-values') {
+    return {};
+  }
+  if (request === 'uuid') {
+    return origLoad.call(this, projectReq.resolve('uuid'), parent, isMain);
   }
   if (request === 'expo-file-system/legacy') {
     return { uploadAsync: async () => ({ status: 500, body: '{}' }), FileSystemUploadType: { MULTIPART: 0 } };
@@ -66,29 +75,18 @@ Module._load = function (request, parent, isMain) {
       cancelScheduledNotificationAsync: async () => {},
     };
   }
-  if (request.endsWith('database/schema')) {
-    return { getDatabase: () => { throw new Error('DB mock not expected'); }, initDatabase: async () => {} };
-  }
-  if (request.endsWith('database/repository')) {
+  if (
+    request.endsWith('database/schema') ||
+    (request === './schema' && parent?.filename?.includes('database'))
+  ) {
     return {
-      getFSRSState: async () => null,
-      updateFSRSState: async () => {},
-      getCache: async () => null,
-      setCache: async () => {},
-      getFuzzyCache: async () => null,
-      setFuzzyCache: async () => {},
-      findOfflinePhraseFuzzy: async () => null,
-      findOfflinePhraseChinese: async () => null,
-      getLegacySqlApiKeys: async () => [],
-      clearLegacySqlApiKeys: async () => {},
-      getLocalGpuUrlSetting: async () => '',
-      getOtherVietnameseMeanings: async () => [],
-      getOtherSentences: async () => [],
-      getSentenceChunksPool: async () => [],
-      getAllVocabulary: async () => [],
-      getPhraseCorrections: async () => [],
-      lookupLocalVocabulary: async () => null,
-      getUserTopics: async () => [],
+      getDatabase: () => {
+        if (!activeTestDbAdapter) {
+          throw new Error('Test DB adapter not initialized');
+        }
+        return activeTestDbAdapter;
+      },
+      initDatabase: async () => {},
     };
   }
   if (request === 'ts-fsrs') {
@@ -110,10 +108,17 @@ const { normalizeVocabularyKey } = req(path.join(outDir, 'utils', 'vocabNormaliz
 const { extractValidPhraseRole, getPhraseBadgeInfo } = req(path.join(outDir, 'utils', 'aiChatUi.js'));
 const { scheduleFsrsCard, resolveFsrsRating } = req(path.join(outDir, 'services', 'fsrs.js'));
 const {
+  insertAiChatMessage,
+  getAiChatMessages,
+} = req(path.join(outDir, 'database', 'repository.js'));
+const { flushAndClearQuotaTimerForTest } = req(path.join(outDir, 'services', 'quotaTracker.js'));
+const {
   validateDistractorCache,
   shuffleReorderChunks,
   buildOfflineDomainQuests,
   buildOfflineCommunicationQuests,
+  buildOfflineReviewSessionQuests,
+  CATEGORY_EQUIVALENCE_GROUPS,
 } = req(path.join(outDir, 'services', 'offlineQuiz.js'));
 const { validateTranslationResponse, validateVocabTerm, validateAiQuest, validateAiChatResponse } =
   req(path.join(outDir, 'services', 'validators.js'));
@@ -134,6 +139,8 @@ const {
   ensureGeminiKeysInitialized,
   translateInstantFirstPass,
   sendAiChatMessage,
+  suggestTerms,
+  cleanChineseSentence,
   setCustomUserKeys,
   setGeminiFetchOverrideForTest,
 } = req(path.join(outDir, 'services', 'api.js'));
@@ -247,18 +254,34 @@ test('A2: 14-table legacy v0 -> v1 -> v2 migration preserves all rows, duplicate
   `);
 
   assert.equal(await runMigrations(adapter), LATEST_SCHEMA_VERSION);
-  assert.equal(sqlite.prepare('PRAGMA user_version;').get().user_version, 2);
+  assert.equal(LATEST_SCHEMA_VERSION, 3);
+  assert.equal(sqlite.prepare('PRAGMA user_version;').get().user_version, 3);
   // Idempotency
-  assert.equal(await runMigrations(adapter), 2);
+  assert.equal(await runMigrations(adapter), 3);
 
-  // Verify ALL 14 tables preserved their original rows
-  for (const tbl of [
-    'vocabulary', 'fsrs_state', 'quest_history', 'conversation_messages', 'conversation_sessions',
-    'app_settings', 'ai_cache', 'phrase_corrections', 'custom_scenarios', 'offline_phrases',
-    'user_topics', 'ai_chat_sessions', 'ai_chat_messages', 'ai_chat_feedback',
-  ]) {
-    const cnt = sqlite.prepare(`SELECT COUNT(*) AS c FROM ${tbl}`).get().c;
-    assert.ok(cnt >= 1, `Expected rows preserved in ${tbl}`);
+  // Verify ALL 14 tables preserved exact row counts & primary keys
+  const expectedIds = {
+    vocabulary: ['dup1', 'dup2'],
+    fsrs_state: ['dup1', 'dup2'],
+    quest_history: ['qh1'],
+    conversation_messages: ['cm1'],
+    conversation_sessions: ['cs1'],
+    app_settings: ['quest_time'],
+    ai_cache: ['k1'],
+    phrase_corrections: ['pc1'],
+    custom_scenarios: ['sc1'],
+    offline_phrases: ['s_11'],
+    user_topics: ['ut1'],
+    ai_chat_sessions: ['s1'],
+    ai_chat_messages: ['m1'],
+    ai_chat_feedback: ['fb1'],
+  };
+  for (const [tbl, ids] of Object.entries(expectedIds)) {
+    const pkCol = tbl === 'fsrs_state' ? 'vocab_id' : tbl === 'app_settings' || tbl === 'ai_cache' ? 'key' : 'id';
+    const rows = sqlite.prepare(`SELECT ${pkCol} AS pk FROM ${tbl}`).all().map((r) => r.pk);
+    for (const id of ids) {
+      assert.ok(rows.includes(id), `Expected primary key ${id} preserved in ${tbl}`);
+    }
   }
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS c FROM vocabulary').get().c, 2);
   assert.equal(sqlite.prepare("SELECT value FROM app_settings WHERE key='quest_time'").get().value, '21:15');
@@ -278,6 +301,33 @@ test('A2: 14-table legacy v0 -> v1 -> v2 migration preserves all rows, duplicate
   assert.equal(sqlite.prepare("SELECT tw FROM offline_phrases WHERE id='s_11'").get().tw, '我想辦金融卡。');
   assert.equal(sqlite.prepare("SELECT tw FROM offline_phrases WHERE id='s_11b'").get().tw, '我想辦提款卡。');
   sqlite.close();
+
+  // Existing v2 database -> v3 upgrades cleanly and failed v2 -> v3 rolls back to version 2
+  const v2Db = new DatabaseSync(':memory:');
+  const v2Adapter = createSqliteAdapter(v2Db);
+  await runMigrations(v2Adapter);
+  v2Db.exec('DROP INDEX IF EXISTS idx_vocab_identity_tw; PRAGMA user_version = 2;');
+  assert.equal(await runMigrations(v2Adapter), 3);
+  const v2Indexes = v2Db.prepare("SELECT name, sql FROM sqlite_master WHERE type='index'").all();
+  assert.ok(v2Indexes.some((i) => i.name === 'idx_vocab_identity_tw' && !/UNIQUE/i.test(i.sql)));
+  v2Db.close();
+
+  const failV2Db = new DatabaseSync(':memory:');
+  const failV2Adapter = createSqliteAdapter(failV2Db);
+  await runMigrations(failV2Adapter);
+  failV2Db.exec('DROP INDEX IF EXISTS idx_vocab_identity_tw; PRAGMA user_version = 2;');
+  const brokenAdapter = {
+    ...failV2Adapter,
+    async runAsync(sql, params = []) {
+      if (sql.includes('idx_vocab_identity_tw')) {
+        throw new Error('Simulated v2->v3 failure');
+      }
+      return failV2Adapter.runAsync(sql, params);
+    },
+  };
+  await assert.rejects(runMigrations(brokenAdapter));
+  assert.equal(failV2Db.prepare('PRAGMA user_version;').get().user_version, 2);
+  failV2Db.close();
 });
 
 test('A1: Strict 4-tuple vocabulary identity, transactional deduplication & no duplicate FSRS states', async () => {
@@ -328,6 +378,19 @@ test('A1: Strict 4-tuple vocabulary identity, transactional deduplication & no d
 
   // Same identity in different kind -> distinct
   assert.equal(await termExistsWithDb(adapter, 'deploy', 'sentence', '部署', 'domain'), false);
+
+  // Same tw_term but different tw_traditional -> distinct (no tw_term identity fallback)
+  assert.equal(await termExistsWithDb(adapter, 'deploy', 'term', '發佈新版', 'domain'), false);
+  const diffTwSameTwTerm = await insertVocabularyWithDb(
+    adapter,
+    { ...baseItem, tw_term: '部署', tw_traditional: '發佈新版' },
+    () => `v_${seq++}`
+  );
+  assert.equal(diffTwSameTwTerm.inserted, true);
+
+  // Missing tw_traditional does not produce a false-positive match
+  assert.equal(await termExistsWithDb(adapter, 'deploy', 'term', '', 'domain'), false);
+  assert.equal(await termExistsWithDb(adapter, 'deploy', 'term', undefined, 'domain'), false);
   sqlite.close();
 });
 
@@ -423,7 +486,22 @@ test('B1 & B2: Strict category-safe offline distractors & zero Gemini calls in r
       context_sentence: '渦輪', captured_at: 1000, scope: 'domain',
     };
 
-    const quests = await buildOfflineDomainQuests(
+    // Conservative category policy: 'other' is NOT in CATEGORY_EQUIVALENCE_GROUPS
+    assert.equal(CATEGORY_EQUIVALENCE_GROUPS.other, undefined);
+    // Cache with missing category when expectedCategory is known must be rejected
+    const missingCatCache = JSON.stringify({
+      version: 1,
+      items: [
+        { tw: '掛號', vi: 'Đăng ký khám' }, // missing category -> reject
+        { tw: '門診', vi: 'Khám ngoại trú', category: 'medical' },
+      ],
+    });
+    const validatedCache = validateDistractorCache(missingCatCache, '診所', 'medical');
+    assert.equal(validatedCache.length, 1);
+    assert.equal(validatedCache[0].tw, '門診');
+
+    const quests = await buildOfflineReviewSessionQuests(
+      'domain',
       [medTarget, mfgTarget, customTarget],
       [medTarget, mfgTarget, customTarget, itPool],
       'medical'
@@ -433,12 +511,25 @@ test('B1 & B2: Strict category-safe offline distractors & zero Gemini calls in r
     assert.ok(!quests[0].options.includes('Máy chủ'));
     assert.ok(!quests[1].options.includes('Giao diện lập trình'));
     assert.equal(quests[2].kind, 'self_check'); // Unmapped custom category with <2 distractors -> self_check
+
+    const commQuests = await buildOfflineReviewSessionQuests(
+      'communication',
+      [{
+        id: 'c1', original_term: 'Hello', tw_term: '你好', tw_traditional: '你好',
+        pinyin: 'nǐ hǎo', vi: 'Xin chào', category: 'daily',
+        context_sentence: '你好', captured_at: 1000, scope: 'communication',
+      }],
+      [medTarget, itPool],
+      'daily'
+    );
+    assert.equal(fetchCalls, 0);
+    assert.equal(commQuests.length, 1);
   } finally {
     globalThis.fetch = origFetch;
   }
 });
 
-test('C: phrase_role extraction, DB save -> reload -> badge priority, and legacy NULL preservation', async () => {
+test('C: Real repository insertAiChatMessage / getAiChatMessages phrase_role & legacy NULL preservation', async () => {
   assert.equal(extractValidPhraseRole({ phrase_role: 'quote' }, undefined), 'quote');
   assert.equal(extractValidPhraseRole({}, JSON.stringify({ phrase_role: 'analysis' })), 'analysis');
   assert.equal(extractValidPhraseRole({ phrase_role: 'invalid_role' }, { phrase_role: 'also_bad' }), null);
@@ -447,28 +538,50 @@ test('C: phrase_role extraction, DB save -> reload -> badge priority, and legacy
   const sqlite = new DatabaseSync(':memory:');
   const adapter = createSqliteAdapter(sqlite);
   await runMigrations(adapter);
-  sqlite.prepare("INSERT INTO ai_chat_sessions (id, title, created_at, updated_at) VALUES ('s1', 'Chat', 1000, 1000)").run();
+  activeTestDbAdapter = adapter;
+  try {
+    sqlite.prepare("INSERT INTO ai_chat_sessions (id, title, created_at, updated_at) VALUES ('s1', 'Chat', 1000, 1000)").run();
 
-  const role1 = extractValidPhraseRole({}, JSON.stringify({ phrase_role: 'recommended' }));
-  sqlite.prepare(
-    "INSERT INTO ai_chat_messages (id, session_id, role, content, tw, phrase_role, metadata, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-  ).run('m_rec', 's1', 'assistant', 'Try this', '請問可以嗎？', role1, JSON.stringify({ phrase_role: 'recommended' }), 1000);
+    const role1 = extractValidPhraseRole({}, JSON.stringify({ phrase_role: 'recommended' }));
+    await insertAiChatMessage({
+      session_id: 's1',
+      role: 'assistant',
+      content: 'Try this',
+      tw: '請問可以嗎？',
+      phrase_role: role1 ?? undefined,
+      metadata: JSON.stringify({ phrase_role: 'recommended' }),
+    });
 
-  const roleNull = extractValidPhraseRole({}, JSON.stringify({ thought_summary: 'legacy' }));
-  sqlite.prepare(
-    "INSERT INTO ai_chat_messages (id, session_id, role, content, tw, phrase_role, metadata, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-  ).run('m_leg', 's1', 'assistant', 'đồng nghiệp nói câu này', '再看看好了', roleNull, JSON.stringify({ thought_summary: 'legacy' }), 2000);
+    const roleNull = extractValidPhraseRole({}, JSON.stringify({ thought_summary: 'legacy' }));
+    await insertAiChatMessage({
+      session_id: 's1',
+      role: 'assistant',
+      content: 'đồng nghiệp nói câu này',
+      tw: '再看看好了',
+      phrase_role: roleNull ?? undefined,
+      metadata: JSON.stringify({ thought_summary: 'legacy' }),
+    });
 
-  const loadedRec = sqlite.prepare("SELECT * FROM ai_chat_messages WHERE id='m_rec'").get();
-  const loadedLeg = sqlite.prepare("SELECT * FROM ai_chat_messages WHERE id='m_leg'").get();
-  assert.equal(loadedRec.phrase_role, 'recommended');
-  assert.equal(loadedLeg.phrase_role, null);
-  assert.equal(getPhraseBadgeInfo(loadedRec).role, 'recommended');
-  assert.equal(getPhraseBadgeInfo(loadedLeg).role, 'quote');
-  sqlite.close();
+    const messages = await getAiChatMessages('s1');
+    assert.equal(messages.length, 2);
+    const loadedRec = messages[0];
+    const loadedLeg = messages[1];
+    assert.equal(loadedRec.phrase_role, 'recommended');
+    assert.equal(loadedLeg.phrase_role, undefined);
+    assert.equal(getPhraseBadgeInfo(loadedRec).role, 'recommended');
+    assert.equal(getPhraseBadgeInfo(loadedLeg).role, 'quote');
+  } finally {
+    activeTestDbAdapter = null;
+    sqlite.close();
+  }
 });
 
-test('D1–D4: API boundary validation, safe S2T, empty model capability intersection & diagnostics', async () => {
+test('D1–D4: API boundary validation (suggestTerms, Flash/Reasoning Chat), code-switch preservation & diagnostics', async () => {
+  // C3: Direct cleanChineseSentence preserves LINE Pay, Slack, API
+  assert.equal(cleanChineseSentence('请用 LINE Pay 确认'), '請用 LINE Pay 確認');
+  assert.equal(cleanChineseSentence('Slack 上有会议通知'), 'Slack 上有會議通知');
+  assert.equal(cleanChineseSentence('请透过 API 提交资料'), '請透過 API 提交資料');
+
   // D3: Empty intersection on HTTP 200 /models returns compatible: false (no unsafe fallback)
   invalidateModelCapabilitiesCache();
   const emptyCap = await getAvailableModelsForKey('KEY_NO_MATCH', ['gemini-3.5-flash-lite'], {
@@ -488,60 +601,186 @@ test('D1–D4: API boundary validation, safe S2T, empty model capability interse
   assert.equal(netErrCap.fromNetworkFallback, true);
   assert.deepEqual(netErrCap.models, ['gemini-3.5-flash-lite']);
 
-  // D1 & D2: Actual translateInstantFirstPass boundary with mocked Gemini transport
+  // Real in-memory SQLite DB for QuotaTracker during API boundary tests (no DB mock warnings)
+  const sqlite = new DatabaseSync(':memory:');
+  const adapter = createSqliteAdapter(sqlite);
+  await runMigrations(adapter);
+  activeTestDbAdapter = adapter;
+
   await ensureGeminiKeysInitialized();
   setCustomUserKeys(['FAKE_BOUNDARY_KEY']);
   invalidateModelCapabilitiesCache();
-  setGeminiFetchOverrideForTest(async (url) => {
-    if (String(url).includes('/models?')) {
-      return new Response(
-        JSON.stringify({ models: [{ name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }] }),
-        { status: 200 }
-      );
-    }
-    return new Response(
-      JSON.stringify({
-        candidates: [{
-          content: {
-            parts: [{
-              text: JSON.stringify({
-                translation_tw: '请用 LINE Pay 确认',
-                pinyin: 'qǐng yòng LINE Pay quèrèn',
-                translation_vi: 'Vui lòng xác nhận bằng LINE Pay',
-                translation_en: 'Please confirm with LINE Pay',
-                chunks: ['请用', 'LINE Pay', '确认'],
-              }),
-            }],
-          },
-        }],
-      }),
-      { status: 200 }
-    );
-  });
+
+  const okModelsRes = () => new Response(
+    JSON.stringify({ models: [{ name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }] }),
+    { status: 200 }
+  );
 
   try {
-    const okRes = await translateInstantFirstPass('Vui lòng xác nhận', 'me', 'it');
-    assert.equal(okRes.translation_tw, '請用 LINE Pay 確認'); // Safe S2T applied, LINE Pay preserved
-    assert.equal(okRes.pinyin, 'qǐng yòng LINE Pay quèrèn'); // Pinyin untouched
-
-    // Malformed response rejected at boundary
+    // 1. translateInstantFirstPass valid & malformed
     setGeminiFetchOverrideForTest(async (url) => {
-      if (String(url).includes('/models?')) {
-        return new Response(
-          JSON.stringify({ models: [{ name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }] }),
-          { status: 200 }
-        );
-      }
+      if (String(url).includes('/models?')) return okModelsRes();
+      return new Response(
+        JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  translation_tw: '请用 LINE Pay 确认',
+                  pinyin: 'qǐng yòng LINE Pay quèrèn',
+                  translation_vi: 'Vui lòng xác nhận bằng LINE Pay',
+                  translation_en: 'Please confirm with LINE Pay',
+                  chunks: ['请用', 'LINE Pay', '确认'],
+                }),
+              }],
+            },
+          }],
+        }),
+        { status: 200 }
+      );
+    });
+    const okRes = await translateInstantFirstPass('Vui lòng xác nhận', 'me', 'it');
+    assert.equal(okRes.translation_tw, '請用 LINE Pay 確認');
+    assert.equal(okRes.pinyin, 'qǐng yòng LINE Pay quèrèn');
+
+    setGeminiFetchOverrideForTest(async (url) => {
+      if (String(url).includes('/models?')) return okModelsRes();
       return new Response(
         JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ pinyin: 123 }) }] } }] }),
         { status: 200 }
       );
     });
     await assert.rejects(translateInstantFirstPass('Test bad output', 'me', 'it'));
+
+    // 2. suggestTerms validator (partially invalid filters + diagnostic, all invalid throws)
+    clearDiagnostics();
+    setGeminiFetchOverrideForTest(async (url) => {
+      if (String(url).includes('/models?')) return okModelsRes();
+      return new Response(
+        JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  terms: [
+                    { original_term: 'API', tw_traditional: 'API 接口', pinyin: 'API jiē kǒu', vi: 'Giao diện API' },
+                    { original_term: '', tw_traditional: '無效', pinyin: 'wú xiào' },
+                  ],
+                }),
+              }],
+            },
+          }],
+        }),
+        { status: 200 }
+      );
+    });
+    const suggested = await suggestTerms('it', []);
+    assert.equal(suggested.length, 1);
+    assert.equal(suggested[0].tw_traditional, 'API 接口');
+    assert.ok(getDiagnostics().some((d) => d.errorCategory === 'vocab_term_validation' && d.guardrailWarnings?.includes('dropped_invalid_terms:1')));
+
+    // 3. sendAiChatMessage Flash mode (valid code-switch, zero-bloat, invalid rejected)
+    setGeminiFetchOverrideForTest(async (url) => {
+      if (String(url).includes('/models?')) return okModelsRes();
+      return new Response(
+        JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  content: 'Dùng LINE Pay thanh toán nhé',
+                  tw: '请用 LINE Pay 确认',
+                  pinyin: 'qǐng yòng LINE Pay quèrèn',
+                  vi: 'Vui lòng xác nhận bằng LINE Pay',
+                  phrase_role: 'recommended',
+                }),
+              }],
+            },
+          }],
+        }),
+        { status: 200 }
+      );
+    });
+    const flashReply = await sendAiChatMessage('Thanh toán LINE Pay', [], [], 'flash');
+    assert.equal(flashReply.tw, '請用 LINE Pay 確認');
+    assert.equal(flashReply.phrase_role, 'recommended');
+
+    // Zero-bloat explanation-only Flash response
+    setGeminiFetchOverrideForTest(async (url) => {
+      if (String(url).includes('/models?')) return okModelsRes();
+      return new Response(
+        JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  content: 'Ở Đài Loan tiền mừng thường dùng số chẵn.',
+                  tw: '',
+                  pinyin: '',
+                  vi: '',
+                }),
+              }],
+            },
+          }],
+        }),
+        { status: 200 }
+      );
+    });
+    const zeroBloat = await sendAiChatMessage('Tiền mừng Đài Loan', [], [], 'flash');
+    assert.equal(zeroBloat.tw, '');
+
+    // Invalid Flash response rejected
+    setGeminiFetchOverrideForTest(async (url) => {
+      if (String(url).includes('/models?')) return okModelsRes();
+      return new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ content: '' }) }] } }] }),
+        { status: 200 }
+      );
+    });
+    await assert.rejects(sendAiChatMessage('Invalid flash', [], [], 'flash'));
+
+    // 4. sendAiChatMessage Reasoning mode (valid 2-pass with Slack code-switch)
+    let pass = 0;
+    setGeminiFetchOverrideForTest(async (url) => {
+      if (String(url).includes('/models?')) return okModelsRes();
+      pass += 1;
+      if (pass === 1) {
+        return new Response(
+          JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ draft: 'Slack 上有會議通知' }) }] } }] }),
+          { status: 200 }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  content: 'Có thông báo họp trên Slack',
+                  primary_phrase: {
+                    tw: 'Slack 上有会议通知',
+                    pinyin: 'Slack shàng yǒu huìyì tōngzhī',
+                    vi: 'Trên Slack có thông báo họp',
+                    role: 'quote',
+                  },
+                }),
+              }],
+            },
+          }],
+        }),
+        { status: 200 }
+      );
+    });
+    const reasoningReply = await sendAiChatMessage('Thông báo họp Slack', [], [], 'reasoning');
+    assert.equal(reasoningReply.tw, 'Slack 上有會議通知');
+    assert.equal(reasoningReply.phrase_role, 'quote');
   } finally {
+    await flushAndClearQuotaTimerForTest();
     setGeminiFetchOverrideForTest(undefined);
     setCustomUserKeys([]);
     invalidateModelCapabilitiesCache();
+    activeTestDbAdapter = null;
+    sqlite.close();
   }
 
   // D4: Diagnostics strips extra sensitive properties and caps at 50 entries

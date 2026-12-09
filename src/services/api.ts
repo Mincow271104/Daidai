@@ -14,7 +14,7 @@ import {
   AiChatFeedback,
   PhraseRole,
 } from '../types';
-import { resolvePhraseRole } from '../utils/aiChatUi';
+import { resolvePhraseRole, extractValidPhraseRole } from '../utils/aiChatUi';
 import { buildOptions, buildOptionsWithMeta, buildOptionsWithPinyin, OptionWithMeta, shuffle } from '../utils/shuffle';
 import { getField } from '../constants/fields';
 import { getTopic } from '../constants/topics';
@@ -51,6 +51,7 @@ import {
   validateTranslationResponse,
   validateAiChatResponse,
   validateAiQuest,
+  validateVocabTerm,
 } from './validators';
 import { getAvailableModelsForKey, invalidateModelCapabilitiesCache } from './modelCapabilities';
 import { appendDiagnostic } from './diagnostics';
@@ -1786,8 +1787,8 @@ const SIMPLIFIED_TO_TRADITIONAL: Record<string, string> = {
  */
 export function cleanChineseSentence(text: string): string {
   if (!text) return '';
-  let cleaned = text.trim();
-  // 1. Chuyển đổi các chữ Giản thể thường gặp sang Phồn thể Đài Loan
+  let cleaned = normalizeSafeTraditionalCjk(text.trim());
+  // 1. Chuyển đổi các chữ Giản thể thường gặp sang Phồn thể Đài Loan (bảo toàn ASCII/tiếng Anh)
   for (const [simp, trad] of Object.entries(SIMPLIFIED_TO_TRADITIONAL)) {
     cleaned = cleaned.replaceAll(simp, trad);
   }
@@ -1798,11 +1799,10 @@ export function cleanChineseSentence(text: string): string {
       cleaned = parts[0].trim();
     }
   }
-  // 3. Loại bỏ chữ cái tiếng Anh ngẫu nhiên hoặc từ rác
-  cleaned = cleaned.replace(/\b[a-zA-Z]+\b/g, '');
-  // 4. Loại bỏ các phần chú thích tiếng Việt trong ngoặc nếu bị lọt vào câu tiếng Trung
-  cleaned = cleaned.replace(/\([a-zA-ZÀ-ỹ0-9\s/]+\)/g, '');
-  // 5. Loại bỏ khoảng trắng tùy tiện giữa các chữ Hán
+  // 3. Loại bỏ các phần chú thích tiếng Việt trong ngoặc nếu bị lọt vào câu tiếng Trung
+  // (không xóa các cụm ASCII/tiếng Anh hợp lệ như (API) hoặc code-switching như LINE Pay, Slack)
+  cleaned = cleaned.replace(/\([^)]*[À-ỹ][^)]*\)/g, '');
+  // 4. Loại bỏ khoảng trắng tùy tiện giữa các chữ Hán, giữ nguyên khoảng trắng quanh từ tiếng Anh
   while (/([\u4e00-\u9fa5])\s+([\u4e00-\u9fa5])/.test(cleaned)) {
     cleaned = cleaned.replace(/([\u4e00-\u9fa5])\s+([\u4e00-\u9fa5])/g, '$1$2');
   }
@@ -1926,26 +1926,35 @@ export async function sendAiChatMessage(
         { overrideModels: AI_CHAT_MODELS, thinkingLevel: 'minimal' }
       );
 
-      if (reply.tw) {
-        reply.tw = cleanChineseSentence(reply.tw);
-      } else {
-        reply.tw = '';
-        reply.pinyin = '';
-        reply.vi = '';
-        reply.explanation = '';
-      }
-      if (reply.pinyin) {
-        if (/[\u4e00-\u9fa5]/.test(reply.pinyin)) {
+      if (reply && typeof reply === 'object') {
+        reply.tw = reply.tw ? normalizeSafeTraditionalCjk(cleanChineseSentence(reply.tw)) : '';
+        if (!reply.tw) {
           reply.pinyin = '';
-        } else {
-          reply.pinyin = reply.pinyin.trim();
+          reply.vi = '';
+          reply.explanation = '';
+        }
+        if (typeof reply.pinyin === 'string') {
+          if (/[\u4e00-\u9fa5]/.test(reply.pinyin)) {
+            reply.pinyin = '';
+          } else {
+            reply.pinyin = reply.pinyin.trim();
+          }
         }
       }
-      if (!reply.phrase_role) {
-        reply.phrase_role = reply.tw
-          ? resolvePhraseRole({ tw: reply.tw, content: reply.content })
-          : 'vocab';
+
+      const flashCheck = validateAiChatResponse({
+        content: reply?.content,
+        tw: reply?.tw,
+        pinyin: reply?.pinyin,
+      });
+      if (!flashCheck.valid) {
+        throw new Error(`Invalid AI Chat response structure: ${flashCheck.errors.join(', ')}`);
       }
+
+      const validRole = extractValidPhraseRole(reply);
+      reply.phrase_role = validRole ?? (reply.tw
+        ? resolvePhraseRole({ tw: reply.tw, content: reply.content })
+        : 'vocab');
       return reply;
     }
 
@@ -2130,8 +2139,10 @@ export async function sendAiChatMessage(
     const finalVi = finalTw ? primaryVi : '';
     const finalExp = finalTw ? primaryExp : '';
 
-    const primaryRole = (parsed?.primary_phrase?.role as PhraseRole) ||
-      resolvePhraseRole({ tw: finalTw, content: parsed?.content });
+    const primaryRole =
+      extractValidPhraseRole({
+        phrase_role: parsed?.primary_phrase?.role ?? parsed?.primary_phrase?.phrase_role,
+      }) || resolvePhraseRole({ tw: finalTw, content: parsed?.content });
 
     const metadata = JSON.stringify({
       thought_summary: parsed?.thought_summary || '',
@@ -3189,5 +3200,45 @@ export async function suggestTerms(
     },
     1000
   );
-  return r.terms ?? [];
+  if (!r || typeof r !== 'object' || !Array.isArray(r.terms)) {
+    throw new Error('Invalid suggestTerms response: terms must be an array');
+  }
+
+  const validTerms: AITerm[] = [];
+  let droppedCount = 0;
+  for (const rawTerm of r.terms) {
+    const check = validateVocabTerm(rawTerm);
+    if (!check.valid) {
+      droppedCount++;
+      continue;
+    }
+    validTerms.push({
+      original_term: rawTerm.original_term.trim(),
+      tw_traditional: normalizeSafeTraditionalCjk(cleanChineseSentence(rawTerm.tw_traditional)),
+      pinyin: rawTerm.pinyin.trim(),
+      vi: typeof rawTerm.vi === 'string' ? rawTerm.vi.trim() : undefined,
+      category: typeof rawTerm.category === 'string' ? rawTerm.category.trim() : undefined,
+    });
+  }
+
+  if (droppedCount > 0) {
+    appendDiagnostic({
+      timestamp: Date.now(),
+      logicalCallCount: 1,
+      httpAttemptCount: 1,
+      retryCount: 0,
+      model: 'suggestTerms',
+      status: 200,
+      latencyMs: 0,
+      cacheHit: false,
+      errorCategory: 'vocab_term_validation',
+      guardrailWarnings: [`dropped_invalid_terms:${droppedCount}`, `valid_terms:${validTerms.length}`],
+    });
+  }
+
+  if (r.terms.length > 0 && validTerms.length === 0) {
+    throw new Error('Invalid suggestTerms response: all returned terms failed validation');
+  }
+
+  return validTerms;
 }

@@ -16,7 +16,12 @@ export function validateVocabTerm(term: unknown): ValidationOutcome {
   const errors: string[] = [];
   if (!isNonEmptyString(t.original_term)) errors.push('missing_original_term');
   if (!isNonEmptyString(t.tw_traditional)) errors.push('missing_tw_traditional');
-  if (typeof t.pinyin !== 'string') errors.push('invalid_pinyin_type');
+  if (typeof t.pinyin !== 'string' || /[\u4e00-\u9fa5]/.test(t.pinyin)) {
+    errors.push('invalid_pinyin_type');
+  }
+  if (t.vi !== undefined && typeof t.vi !== 'string') {
+    errors.push('invalid_vi_type');
+  }
   return { valid: errors.length === 0, errors, data: errors.length === 0 ? t : undefined };
 }
 

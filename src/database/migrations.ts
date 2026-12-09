@@ -11,7 +11,7 @@ export interface MigrationDbAdapter {
   withTransactionAsync(task: () => Promise<void>): Promise<void>;
 }
 
-export const LATEST_SCHEMA_VERSION = 2;
+export const LATEST_SCHEMA_VERSION = 3;
 
 async function getTableColumns(db: MigrationDbAdapter, tableName: string): Promise<Set<string>> {
   const rows = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${tableName});`);
@@ -304,9 +304,6 @@ async function migrateV1ToV2(db: MigrationDbAdapter): Promise<void> {
       `CREATE INDEX IF NOT EXISTS idx_vocab_identity ON vocabulary(scope, kind, normalized_key);`
     );
     await db.runAsync(
-      `CREATE INDEX IF NOT EXISTS idx_vocab_identity_tw ON vocabulary(scope, kind, normalized_key, tw_traditional);`
-    );
-    await db.runAsync(
       `CREATE INDEX IF NOT EXISTS idx_vocab_scope_topic ON vocabulary(scope, topic);`
     );
 
@@ -349,6 +346,16 @@ async function migrateV1ToV2(db: MigrationDbAdapter): Promise<void> {
   });
 }
 
+async function migrateV2ToV3(db: MigrationDbAdapter): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    // Non-unique 4-tuple identity index without modifying or deleting legacy duplicate rows
+    await db.runAsync(
+      `CREATE INDEX IF NOT EXISTS idx_vocab_identity_tw ON vocabulary(scope, kind, normalized_key, tw_traditional);`
+    );
+    await db.execAsync(`PRAGMA user_version = 3;`);
+  });
+}
+
 /**
  * Run versioned, idempotent, transactional SQLite migrations.
  * Propagates errors on failure without setting PRAGMA user_version.
@@ -363,6 +370,10 @@ export async function runMigrations(db: MigrationDbAdapter): Promise<number> {
   }
   if (version < 2) {
     await migrateV1ToV2(db);
+    version = await getUserVersion(db);
+  }
+  if (version < 3) {
+    await migrateV2ToV3(db);
     version = await getUserVersion(db);
   }
 

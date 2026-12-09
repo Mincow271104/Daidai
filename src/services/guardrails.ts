@@ -6,7 +6,7 @@
  */
 
 const SIMPLIFIED_ONLY_PATTERN =
-  /[这们为么个说话请谢发电脑网页软件车门开关问题时间会对错没还经过进行业务系统数据库确认]/;
+  /[这们为么个说话请谢发电脑网页软件车门开关问题时间会对错没还经过进行业务系统数据库确认议资]/;
 
 const UNAMBIGUOUS_S2T_MAP: Record<string, string> = {
   这: '這',
@@ -33,6 +33,8 @@ const UNAMBIGUOUS_S2T_MAP: Record<string, string> = {
   时: '時',
   间: '間',
   会: '會',
+  议: '議',
+  资: '資',
   来: '來',
   对: '對',
   错: '錯',

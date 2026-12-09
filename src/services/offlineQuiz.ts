@@ -62,19 +62,24 @@ function shuffleArray<T>(arr: T[]): T[] {
 }
 
 /**
- * Explicitly approved category-equivalence groups for offline distractor lookup.
- * Categories outside these groups match strictly on exact category only.
+ * Conservative, explicitly approved category-equivalence groups for offline distractor lookup.
+ * Default rule: exact normalized category match only.
+ * Note: 'other', specialized domains (it/medical/manufacturing/business/hospitality), and unknown/custom
+ * categories are NEVER included here and must match strictly on exact normalized category.
  */
 export const CATEGORY_EQUIVALENCE_GROUPS: Record<string, string[]> = {
-  daily: ['general', 'communication', 'other'],
-  general: ['daily', 'communication', 'other'],
-  communication: ['daily', 'general', 'other'],
-  other: ['daily', 'general', 'communication'],
+  daily: ['general', 'communication'],
+  general: ['daily', 'communication'],
+  communication: ['daily', 'general'],
 };
 
+function normalizeCategoryKey(category: string | undefined): string {
+  return (category || '').trim().toLowerCase();
+}
+
 function isCategoryCompatible(itemCategory: string | undefined, targetCategory: string): boolean {
-  const cat = (itemCategory || '').trim().toLowerCase();
-  const target = targetCategory.trim().toLowerCase();
+  const cat = normalizeCategoryKey(itemCategory);
+  const target = normalizeCategoryKey(targetCategory);
   if (!cat || !target) return false;
   if (cat === target) return true;
   const equiv = CATEGORY_EQUIVALENCE_GROUPS[target];
@@ -83,7 +88,8 @@ function isCategoryCompatible(itemCategory: string | undefined, targetCategory: 
 
 /**
  * Validate and parse stored distractors_json without fabricating missing fields.
- * If expectedCategory is provided, rejects cached items tagged with a different incompatible category.
+ * When expectedCategory is supplied, strictly rejects entries with missing, empty, invalid,
+ * or incompatible category, as well as answer-equal, duplicate, and malformed records.
  */
 export function validateDistractorCache(
   rawJson: string | null | undefined,
@@ -99,26 +105,27 @@ export function validateDistractorCache(
         ? parsed.items
         : [];
 
+    const expectedNorm = normalizeCategoryKey(expectedCategory);
     const seen = new Set<string>([answerTw.trim()]);
     const valid: DistractorItem[] = [];
     for (const item of list) {
-      if (!item || typeof item.tw !== 'string') continue;
+      if (!item || typeof item !== 'object' || typeof item.tw !== 'string') continue;
       const tw = item.tw.trim();
       if (!tw || seen.has(tw)) continue;
-      if (
-        expectedCategory &&
-        typeof item.category === 'string' &&
-        item.category.trim() &&
-        !isCategoryCompatible(item.category, expectedCategory)
-      ) {
-        continue;
+
+      const itemCat = typeof item.category === 'string' ? item.category.trim() : '';
+      if (expectedNorm) {
+        if (!itemCat || !isCategoryCompatible(itemCat, expectedNorm)) {
+          continue;
+        }
       }
+
       seen.add(tw);
       valid.push({
         tw,
         pinyin: typeof item.pinyin === 'string' && item.pinyin.trim() ? item.pinyin.trim() : undefined,
         vi: typeof item.vi === 'string' && item.vi.trim() ? item.vi.trim() : undefined,
-        category: typeof item.category === 'string' ? item.category : undefined,
+        category: itemCat || undefined,
         source: typeof item.source === 'string' ? item.source : 'cache',
       });
     }
@@ -247,11 +254,13 @@ export async function buildOfflineDomainQuests(
   for (const vocab of vocabs) {
     const answerTw = (vocab.tw_traditional || vocab.tw_term).trim();
     const answerVi = (vocab.vi || vocab.original_term || '').trim();
-    const hadValidCache = validateDistractorCache(vocab.distractors_json, answerTw).length >= 2;
+    const targetCat = normalizeCategoryKey(vocab.category || field || 'general');
+    const hadValidCache = validateDistractorCache(vocab.distractors_json, answerTw, targetCat).length >= 2;
     const distractors = collectLocalDistractors(vocab, poolVocabs, field);
+    const persistable = distractors.filter((d) => typeof d.category === 'string' && d.category.trim().length > 0);
 
-    if (!hadValidCache && distractors.length >= 2 && persistDistractorsFn) {
-      await persistDistractorsFn(vocab.id, serializeDistractorCache(distractors)).catch(() => {});
+    if (!hadValidCache && persistable.length >= 2 && persistDistractorsFn) {
+      await persistDistractorsFn(vocab.id, serializeDistractorCache(persistable)).catch(() => {});
     }
 
     if (distractors.length < 2) {
@@ -370,4 +379,21 @@ export async function buildOfflineCommunicationQuests(
   }
 
   return results;
+}
+
+/**
+ * Shared offline-first review orchestration helper used by QuestScreen.
+ * Invokes zero Gemini requests.
+ */
+export async function buildOfflineReviewSessionQuests(
+  scope: 'communication' | 'domain',
+  vocabs: VocabularyItem[],
+  poolVocabs: VocabularyItem[],
+  field: string,
+  persistDistractorsFn?: (vocabId: string, distractorsJson: string) => Promise<void>
+): Promise<AIQuest[]> {
+  if (scope === 'communication') {
+    return buildOfflineCommunicationQuests(vocabs, poolVocabs);
+  }
+  return buildOfflineDomainQuests(vocabs, poolVocabs, field, persistDistractorsFn);
 }

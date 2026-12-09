@@ -188,7 +188,7 @@ export function FieldScreen() {
       const normEn = normalizeTerm(term.original_term);
       const tw = (term.tw_traditional || '').trim();
 
-      const exists = await termExists(term.original_term, 'term', term.tw_traditional);
+      const exists = await termExists(term.original_term, 'term', term.tw_traditional, 'domain');
       if (exists) {
         setAddedTerms((prev) => {
           const next = new Set(prev);

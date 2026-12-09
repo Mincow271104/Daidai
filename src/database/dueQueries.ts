@@ -75,10 +75,13 @@ export async function getDueVocabularyRowsWithDb(
 }
 
 /**
- * Find an existing vocabulary row matching the full identity tuple:
+ * Find an existing vocabulary row matching the strict 4-field identity tuple:
  * (scope, kind, normalized_key, tw_traditional).
- * When twTraditional is omitted by a legacy lookup caller, matches on (scope, kind, normalized_key)
- * — never using OR matching between original_term and tw_traditional.
+ *
+ * Contract:
+ * - Requires both a non-empty normalized original term AND a non-empty tw_traditional.
+ * - Returns null (safe incomplete-identity result) if either is missing.
+ * - Matches strictly on tw_traditional (never falls back to tw_term or OR matching).
  */
 export async function findVocabularyByIdentityWithDb(
   db: Pick<MigrationDbAdapter, 'getAllAsync'>,
@@ -89,7 +92,7 @@ export async function findVocabularyByIdentityWithDb(
 ): Promise<any | null> {
   const norm = normalizeVocabularyKey(originalTerm);
   const normTw = normalizeTraditionalTw(twTraditional || '');
-  if (!norm) return null;
+  if (!norm || !normTw) return null;
 
   const rows = await db.getAllAsync<any>(
     `SELECT * FROM vocabulary
@@ -102,19 +105,19 @@ export async function findVocabularyByIdentityWithDb(
   for (const r of rows) {
     const rowNorm = r.normalized_key || normalizeVocabularyKey(r.original_term);
     if (rowNorm !== norm) continue;
-    if (normTw) {
-      const rTw = normalizeTraditionalTw(r.tw_traditional || '');
-      const rTwTerm = normalizeTraditionalTw(r.tw_term || '');
-      if (rTw === normTw || rTwTerm === normTw) {
-        return r;
-      }
-    } else {
+    const rTw = normalizeTraditionalTw(r.tw_traditional || '');
+    if (rTw && rTw === normTw) {
       return r;
     }
   }
   return null;
 }
 
+/**
+ * Check whether a vocabulary item exists using the strict 4-field identity tuple:
+ * (scope, kind, normalized_key, tw_traditional).
+ * Returns false if twTraditional is missing/empty (never guesses or falls back to tw_term).
+ */
 export async function termExistsWithDb(
   db: Pick<MigrationDbAdapter, 'getAllAsync'>,
   originalTerm: string,
@@ -133,9 +136,10 @@ export async function termExistsWithDb(
 }
 
 /**
- * Transactional duplicate-safe vocabulary insertion using the approved identity tuple:
+ * Transactional duplicate-safe vocabulary insertion using the strict 4-field identity tuple:
  * (scope, kind, normalized_key, tw_traditional).
- * Returns the existing record (preserving ID & FSRS state) if a duplicate already exists.
+ * Uses item.tw_traditional directly (never substitutes item.tw_term).
+ * Returns the existing record (preserving ID, FSRS state, quest history & metadata) if a duplicate exists.
  */
 export async function insertVocabularyWithDb(
   db: MigrationDbAdapter,
@@ -146,7 +150,7 @@ export async function insertVocabularyWithDb(
   const kind = item.kind ?? 'term';
   const topic = item.topic && item.topic.trim() ? item.topic.trim() : 'other';
   const normalized_key = item.normalized_key || normalizeVocabularyKey(item.original_term);
-  const twTarget = item.tw_traditional || item.tw_term;
+  const twTarget = item.tw_traditional || '';
   const chunksJson = item.chunks && item.chunks.length > 0 ? JSON.stringify(item.chunks) : null;
 
   let resultRow: any = null;

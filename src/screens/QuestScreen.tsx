@@ -23,10 +23,7 @@ import {
   getTotalStats,
   updateVocabularyDistractors,
 } from '../database/repository';
-import {
-  buildOfflineCommunicationQuests,
-  buildOfflineDomainQuests,
-} from '../services/offlineQuiz';
+import { buildOfflineReviewSessionQuests } from '../services/offlineQuiz';
 import { cancelStreakSaverAlert } from '../services/notifications';
 import { getRandomPhrase } from '../constants/phrases';
 import { VocabularyItem, AIQuest } from '../types';
@@ -125,17 +122,13 @@ export function QuestScreen() {
 
         setIsReviewingOld(isOldMode);
 
-        let quests: AIQuest[] = [];
-        if (activeTab === 'communication') {
-          quests = await buildOfflineCommunicationQuests(vocabs, allWords);
-        } else {
-          quests = await buildOfflineDomainQuests(
-            vocabs,
-            allWords,
-            field,
-            updateVocabularyDistractors
-          );
-        }
+        const quests = await buildOfflineReviewSessionQuests(
+          activeTab,
+          vocabs,
+          allWords,
+          field,
+          updateVocabularyDistractors
+        );
 
         setSessions(vocabs.map((vocab, i) => ({ vocab, quest: quests[i] })));
         setCurrentIndex(0);
