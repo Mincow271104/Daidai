@@ -6,10 +6,11 @@
 **Code Commit SHA (Initial):** [`4981cfcfa2fb65ddaf486e2f07e8852b504bfda6`](https://github.com/Mincow271104/Daidai/commit/4981cfcfa2fb65ddaf486e2f07e8852b504bfda6) (Ubuntu CI [`48345242879`](https://github.com/Mincow271104/Daidai/actions/runs/48345242879))  
 **Code Commit SHA (Review Corrections 1):** [`ff55094d9a0b8ba3d2b9ed440069e77e2cb0d125`](https://github.com/Mincow271104/Daidai/commit/ff55094d9a0b8ba3d2b9ed440069e77e2cb0d125) (Ubuntu CI [`48350849674`](https://github.com/Mincow271104/Daidai/actions/runs/48350849674))  
 **Code Commit SHA (Final Corrections):** [`e4363ceb0976838d9c8307afd659691ee64cebb8`](https://github.com/Mincow271104/Daidai/commit/e4363ceb0976838d9c8307afd659691ee64cebb8) (Ubuntu CI [`48353827190`](https://github.com/Mincow271104/Daidai/actions/runs/48353827190) — Node tests & Expo checks only)  
-**Code Commit SHA (Acceptance Gap Closure):** [`1d47f2bb0d2ccf0cd7339714414402a6964f1948`](https://github.com/Mincow271104/Daidai/commit/1d47f2bb0d2ccf0cd7339714414402a6964f1948)  
-**Latest Ubuntu CI Run:** [`48355987956`](https://github.com/Mincow271104/Daidai/actions/runs/48355987956) (`completed`, `success`, 46s — includes both Node `npm test` and Python `tests/test_gpu_auth.py`)
+**Code Commit SHA (Acceptance Gap Closure):** [`1d47f2bb0d2ccf0cd7339714414402a6964f1948`](https://github.com/Mincow271104/Daidai/commit/1d47f2bb0d2ccf0cd7339714414402a6964f1948) (Ubuntu CI [`48355987956`](https://github.com/Mincow271104/Daidai/actions/runs/48355987956))  
+**Code Commit SHA (Evidence Consistency Pass):** [`b6a2847f87672b26b836a83db0dd5ed9b6ed31eb`](https://github.com/Mincow271104/Daidai/commit/b6a2847f87672b26b836a83db0dd5ed9b6ed31eb)  
+**Latest Ubuntu CI Run:** [`48357471289`](https://github.com/Mincow271104/Daidai/actions/runs/48357471289) (`completed`, `success`, 43s — Node `npm test` + pinned Python `tests/requirements-gpu-auth.txt` `tests/test_gpu_auth.py`)
 
-**Review Status:** `FINAL ACCEPTANCE GAPS CLOSED — AWAITING INDEPENDENT ACCEPTANCE`
+**Review Status:** `PACKAGE 3 EVIDENCE CONSISTENCY VERIFIED — AWAITING PRODUCT OWNER ACCEPTANCE`
 
 ---
 
@@ -133,4 +134,12 @@ Three remaining acceptance gaps identified on `e4363ce` were closed in commits `
    - Normalized accepted distractors via `normalizeSafeTraditionalCjk(cleanChineseSentence(...))`, preserving English code-switching (`LINE Pay`, `Slack`, `API`, `server`, `deploy`), removing empty/duplicate/normalized-answer-equal items, and retaining local fallback distractors without inventing Pinyin or Vietnamese meanings.
    - Added mocked-transport tests calling the real `generateQuests()` function.
 3. **Gap C — Exact 14-Table Migration Preservation Assertions (`tests/package3_learning_test.mjs`):**
-   - Recorded pre-migration row counts and sorted primary-key arrays across all 14 legacy tables; verified exact row counts and `assert.deepEqual` sorted primary-key sets for all non-seed tables, exact preservation of pre-existing rows in seed-augmented tables (`app_settings`, `offline_phrases`, `user_topics`), all foreign-key links (`fsrs_state`, `quest_history`, `conversation_messages`, `ai_chat_messages`, `ai_chat_feedback`), and `PRAGMA foreign_key_check` returning `[]`.
+   - Recorded pre-migration row counts and sorted primary-key arrays across all 14 legacy tables; verified exact row counts and `assert.deepEqual` sorted primary-key sets for all 11 non-seed tables plus exact expected seed keys (`app_settings`, `offline_phrases`, `user_topics`), all foreign-key links (`fsrs_state`, `quest_history`, `conversation_messages`, `ai_chat_messages`, `ai_chat_feedback`), and `PRAGMA foreign_key_check` returning `[]`.
+
+---
+
+## 6. Final Evidence Consistency Pass (`b6a2847`)
+
+- **Pinned Minimal Python CI Dependencies (`tests/requirements-gpu-auth.txt`, `.github/workflows/test.yml`):** Captured exact versions from verified Run `48355987956` (`fastapi==0.166.0`, `python-multipart==0.0.34`, `starlette==1.10.0`, `pydantic==2.14.4`, `pydantic-core==2.50.5`, `anyio==4.16.0`, etc., zero CUDA/PyTorch/Whisper packages) and switched CI to `pip install --no-deps -r tests/requirements-gpu-auth.txt`.
+- **Explicit Negative `generateQuests()` Boundary Tests (`tests/package3_learning_test.mjs`):** Added mocked-transport tests exercising the real `generateQuests()` function for malformed root `items: null`, malformed item `wrong: null`, and out-of-range item indices (`99`, `-1`), verifying safe local fallback without crashes.
+- **Exact Seed-Table Assertions (`tests/package3_learning_test.mjs`):** Replaced `>= count` checks on `app_settings`, `offline_phrases`, and `user_topics` with exact expected primary-key set construction from `migrations.ts`, `OFFLINE_PHRASES`, and `DEFAULT_TOPICS` and `assert.deepEqual` + exact row-count checks across all 14 tables.
