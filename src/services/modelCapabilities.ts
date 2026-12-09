@@ -5,6 +5,12 @@ interface CapabilityCacheEntry {
   expiresAt: number;
 }
 
+export interface ModelCapabilityResult {
+  models: string[];
+  compatible: boolean;
+  fromNetworkFallback: boolean;
+}
+
 const DEFAULT_TTL_MS = 10 * 60 * 1000;
 const capabilityCache = new Map<string, CapabilityCacheEntry>();
 
@@ -18,7 +24,10 @@ export function invalidateModelCapabilitiesCache(apiKey?: string): void {
 
 /**
  * Filter configured models to those reported as supporting generateContent for the key.
- * Caches by key fingerprint (never raw key) with TTL; returns configuredPool safely on network errors.
+ * - Successful /models response with >=1 intersection -> compatible: true, models: intersection.
+ * - Successful /models response with 0 intersection -> compatible: false, models: [] (no unsafe fallback).
+ * - Network / timeout / server failure -> compatible: true, fromNetworkFallback: true, models: configuredPool.
+ * Cache is keyed strictly by SHA-256 fingerprint (never raw API key).
  */
 export async function getAvailableModelsForKey(
   apiKey: string,
@@ -28,10 +37,10 @@ export async function getAvailableModelsForKey(
     fetchImpl?: typeof fetch;
     nowMs?: number;
   }
-): Promise<string[]> {
+): Promise<ModelCapabilityResult> {
   const trimmedKey = apiKey.trim();
   if (!trimmedKey || configuredPool.length === 0) {
-    return [...configuredPool];
+    return { models: [...configuredPool], compatible: configuredPool.length > 0, fromNetworkFallback: false };
   }
 
   const fp = getKeyFingerprint(trimmedKey);
@@ -40,7 +49,11 @@ export async function getAvailableModelsForKey(
   if (cached && cached.expiresAt > now) {
     const allowed = new Set(cached.models);
     const filtered = configuredPool.filter((m) => allowed.has(m));
-    return filtered.length > 0 ? filtered : [...configuredPool];
+    return {
+      models: filtered,
+      compatible: filtered.length > 0,
+      fromNetworkFallback: false,
+    };
   }
 
   const fetchFn = options?.fetchImpl ?? fetch;
@@ -58,7 +71,11 @@ export async function getAvailableModelsForKey(
     clearTimeout(timer);
 
     if (!res.ok) {
-      return [...configuredPool];
+      return {
+        models: [...configuredPool],
+        compatible: true,
+        fromNetworkFallback: true,
+      };
     }
 
     const data: any = await res.json();
@@ -72,10 +89,6 @@ export async function getAvailableModelsForKey(
       )
       .map((m) => String(m.name).replace(/^models\//, ''));
 
-    if (supportedNames.length === 0) {
-      return [...configuredPool];
-    }
-
     capabilityCache.set(fp, {
       models: supportedNames,
       expiresAt: now + (options?.ttlMs ?? DEFAULT_TTL_MS),
@@ -83,9 +96,16 @@ export async function getAvailableModelsForKey(
 
     const allowedSet = new Set(supportedNames);
     const filtered = configuredPool.filter((m) => allowedSet.has(m));
-    return filtered.length > 0 ? filtered : [...configuredPool];
+    return {
+      models: filtered,
+      compatible: filtered.length > 0,
+      fromNetworkFallback: false,
+    };
   } catch {
-    // Handle network failures without permanently disabling valid models
-    return [...configuredPool];
+    return {
+      models: [...configuredPool],
+      compatible: true,
+      fromNetworkFallback: true,
+    };
   }
 }

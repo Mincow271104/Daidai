@@ -68,7 +68,7 @@ export function HomeScreen() {
           if (!term.original_term || !term.tw_traditional) continue;
           if (!selectedTermKeys.has(term.original_term.toLowerCase())) continue;
 
-          const exists = await termExists(term.original_term, 'term');
+          const exists = await termExists(term.original_term, 'term', term.tw_traditional, 'domain');
           if (!exists) {
             const savedTerm = await insertVocabulary({
               original_term: term.original_term,
@@ -92,7 +92,7 @@ export function HomeScreen() {
         const isSentenceSelected = saveSentenceIndices ? saveSentenceIndices.has(idx) : true;
 
         if (isSentenceSelected) {
-          const sentenceExists = await termExists(item.sentence_en, 'sentence');
+          const sentenceExists = await termExists(item.sentence_en, 'sentence', item.sentence_tw, 'communication');
           if (!sentenceExists) {
             const savedSentence = await insertVocabulary({
               original_term: item.sentence_en,

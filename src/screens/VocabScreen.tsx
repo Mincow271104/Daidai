@@ -77,7 +77,7 @@ export function VocabScreen() {
     }
 
     // 2. Lọc theo trạng thái
-    if (filter === 'mastered' && item.status !== 'mastered') return false;
+    if (filter === 'mastered' && item.status === 'review') return false;
     if (filter === 'due' && item.status !== 'review') return false;
     if (filter === 'favorites' && item.is_favorite !== 1) return false;
 
@@ -120,11 +120,11 @@ export function VocabScreen() {
               <View
                 style={[
                   styles.statusDot,
-                  item.status === 'mastered' ? styles.dotMastered : styles.dotDue,
+                  item.status !== 'review' ? styles.dotMastered : styles.dotDue,
                 ]}
               />
               <Text style={styles.statusText}>
-                {item.status === 'mastered' ? 'Đã thành thạo' : 'Cần ôn tập'}
+                {item.status !== 'review' ? 'Chưa đến hạn' : 'Cần ôn tập'}
               </Text>
             </View>
 
@@ -234,7 +234,7 @@ export function VocabScreen() {
           onPress={() => setFilter('mastered')}
         >
           <Text style={[styles.statNumber, { color: '#059669' }]}>{stats.mastered}</Text>
-          <Text style={styles.statLabel}>Đã thuộc</Text>
+          <Text style={styles.statLabel}>Chưa đến hạn</Text>
         </Pressable>
         <Pressable
           style={[styles.statBox, filter === 'due' && styles.statBoxActive]}

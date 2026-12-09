@@ -268,7 +268,7 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
   const handleSaveRecapSentence = async (s: { tw: string; pinyin: string; vi: string; en: string }) => {
     if (!activeScenario) return;
     try {
-      const exists = await termExists(s.en, 'sentence');
+      const exists = await termExists(s.en, 'sentence', s.tw, 'communication');
       if (exists) {
         setSavedTwSet((prev) => new Set(prev).add(s.tw));
         return;

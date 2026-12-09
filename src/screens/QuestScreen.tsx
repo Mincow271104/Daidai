@@ -350,7 +350,7 @@ export function QuestScreen() {
               </View>
               <View style={[styles.statBox, { borderColor: '#A7F3D0', backgroundColor: '#ECFDF5' }]}>
                 <Text style={[styles.statNumber, { color: '#059669' }]}>{vocabStats.mastered}</Text>
-                <Text style={styles.statLabel}>Đã thành thạo</Text>
+                <Text style={styles.statLabel}>Chưa đến hạn</Text>
               </View>
               <View style={[styles.statBox, { borderColor: '#C7D2FE', backgroundColor: '#EEF2FF' }]}>
                 <Text style={[styles.statNumber, { color: '#4F46E5' }]}>{vocabStats.total}</Text>
@@ -377,7 +377,7 @@ export function QuestScreen() {
               {/* Thanh tiến độ thành thạo */}
               <View style={styles.progressBarSection}>
                 <View style={styles.progressLabelRow}>
-                  <Text style={styles.progressLabel}>Tiến độ thành thạo</Text>
+                  <Text style={styles.progressLabel}>Tiến độ ôn tập</Text>
                   <Text style={styles.progressPercent}>
                     {masteredPercent}% ({vocabStats.mastered}/{vocabStats.total} câu)
                   </Text>

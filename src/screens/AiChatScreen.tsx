@@ -39,7 +39,7 @@ import {
 import { sendAiChatMessage, transcribeSpeech } from '../services/api';
 import { useRecorder } from '../hooks/useRecorder';
 import { speakChinese } from '../utils/speak';
-import { getPhraseBadgeInfo } from '../utils/aiChatUi';
+import { getPhraseBadgeInfo, extractValidPhraseRole } from '../utils/aiChatUi';
 import { ensureOnline } from '../services/network';
 import { ClickableSentence } from '../components/ClickableSentence';
 import { WordContextModal } from '../components/WordContextModal';
@@ -293,6 +293,8 @@ export function AiChatScreen() {
       // Gọi API Gemini (Flash hoặc Reasoning)
       const reply = await sendAiChatMessage(text, rollingHistory, recentFeedbacks, aiChatMode);
 
+      const validPhraseRole = extractValidPhraseRole(reply, reply.metadata);
+
       // Lưu câu trả lời của trợ lý
       const botMsg = await insertAiChatMessage({
         session_id: session.id,
@@ -302,6 +304,7 @@ export function AiChatScreen() {
         pinyin: reply.pinyin,
         vi: reply.vi,
         explanation: reply.explanation,
+        phrase_role: validPhraseRole ?? undefined,
         metadata: reply.metadata,
       });
 

@@ -62,11 +62,33 @@ function shuffleArray<T>(arr: T[]): T[] {
 }
 
 /**
+ * Explicitly approved category-equivalence groups for offline distractor lookup.
+ * Categories outside these groups match strictly on exact category only.
+ */
+export const CATEGORY_EQUIVALENCE_GROUPS: Record<string, string[]> = {
+  daily: ['general', 'communication', 'other'],
+  general: ['daily', 'communication', 'other'],
+  communication: ['daily', 'general', 'other'],
+  other: ['daily', 'general', 'communication'],
+};
+
+function isCategoryCompatible(itemCategory: string | undefined, targetCategory: string): boolean {
+  const cat = (itemCategory || '').trim().toLowerCase();
+  const target = targetCategory.trim().toLowerCase();
+  if (!cat || !target) return false;
+  if (cat === target) return true;
+  const equiv = CATEGORY_EQUIVALENCE_GROUPS[target];
+  return Array.isArray(equiv) && equiv.includes(cat);
+}
+
+/**
  * Validate and parse stored distractors_json without fabricating missing fields.
+ * If expectedCategory is provided, rejects cached items tagged with a different incompatible category.
  */
 export function validateDistractorCache(
   rawJson: string | null | undefined,
-  answerTw: string
+  answerTw: string,
+  expectedCategory?: string
 ): DistractorItem[] {
   if (!rawJson || typeof rawJson !== 'string') return [];
   try {
@@ -83,6 +105,14 @@ export function validateDistractorCache(
       if (!item || typeof item.tw !== 'string') continue;
       const tw = item.tw.trim();
       if (!tw || seen.has(tw)) continue;
+      if (
+        expectedCategory &&
+        typeof item.category === 'string' &&
+        item.category.trim() &&
+        !isCategoryCompatible(item.category, expectedCategory)
+      ) {
+        continue;
+      }
       seen.add(tw);
       valid.push({
         tw,
@@ -162,18 +192,18 @@ function collectLocalDistractors(
   poolVocabs: VocabularyItem[],
   fallbackCategory: string
 ): DistractorItem[] {
+  const targetCat = (vocab.category || fallbackCategory || 'general').toLowerCase();
   const answerTw = (vocab.tw_traditional || vocab.tw_term).trim();
-  const cached = validateDistractorCache(vocab.distractors_json, answerTw);
+  const cached = validateDistractorCache(vocab.distractors_json, answerTw, targetCat);
   const seenTw = new Set<string>([answerTw, ...cached.map((c) => c.tw)]);
   const assembled = [...cached];
 
-  // 2. Same category / scope entries from local saved vocabulary
-  const targetCat = (vocab.category || fallbackCategory || 'general').toLowerCase();
+  // 2. Same category (or explicitly approved equivalent category) from local saved vocabulary
+  // Never match merely because two unrelated categories share scope === 'domain'.
   const sameCategory = poolVocabs.filter((p) => {
     const pTw = (p.tw_traditional || p.tw_term).trim();
     if (!pTw || seenTw.has(pTw)) return false;
-    const pCat = (p.category || '').toLowerCase();
-    return pCat === targetCat || (p.scope || 'domain') === (vocab.scope || 'domain');
+    return isCategoryCompatible(p.category, targetCat);
   });
 
   for (const item of sameCategory) {

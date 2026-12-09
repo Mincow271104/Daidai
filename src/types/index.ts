@@ -12,8 +12,8 @@ export interface VocabularyItem {
   captured_at: number;
   source?: string;
   is_favorite?: number;
-  /** 'mastered' = lần trả lời gần nhất đúng; 'review' = chưa làm hoặc trả lời sai */
-  status?: 'mastered' | 'review';
+  /** 'review' = đến hạn ôn tập theo FSRS/sai gần nhất; 'not_due' = chưa đến hạn ('mastered' giữ tương thích cũ) */
+  status?: 'review' | 'not_due' | 'mastered';
   scope?: 'domain' | 'communication';
   kind?: 'term' | 'sentence';
   topic?: string;

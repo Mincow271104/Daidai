@@ -46,7 +46,12 @@ import {
   executeGeminiJsonPost,
   getGeminiHttpDiagnostics,
 } from './geminiTransport';
-import { validateTaiwanOutput } from './guardrails';
+import { validateTaiwanOutput, normalizeSafeTraditionalCjk } from './guardrails';
+import {
+  validateTranslationResponse,
+  validateAiChatResponse,
+  validateAiQuest,
+} from './validators';
 import { getAvailableModelsForKey, invalidateModelCapabilitiesCache } from './modelCapabilities';
 import { appendDiagnostic } from './diagnostics';
 import { shuffleReorderChunks, buildSelfCheckQuest } from './offlineQuiz';
@@ -77,6 +82,11 @@ export {
 let customUserKeys: string[] = [];
 let keyInitPromise: Promise<void> | null = null;
 let cachedLocalGpuUrl = '';
+let geminiFetchOverrideForTest: typeof fetch | undefined = undefined;
+
+export function setGeminiFetchOverrideForTest(fetchFn?: typeof fetch): void {
+  geminiFetchOverrideForTest = fetchFn;
+}
 
 export function setCustomUserKeys(keys: string[]): void {
   customUserKeys = keys.map((k) => k.trim()).filter(Boolean);
@@ -656,13 +666,25 @@ async function callGemini<T>(
     recordRateLimit: (key: string, bodyText: string) => {
       recordGemini429(key, bodyText);
     },
+    fetchImpl: geminiFetchOverrideForTest,
   };
 
   // Lặp qua tất cả API Keys có sẵn (nếu key hiện tại lỗi hoặc hết quota, chuyển sang key tiếp theo)
   const totalKeysToTry = Math.max(1, keys.length);
   for (let k = 0; k < totalKeysToTry; k++) {
     const currentKey = getActiveGeminiKey();
-    const activeModels = await getAvailableModelsForKey(currentKey, baseModels);
+    const capResult = await getAvailableModelsForKey(currentKey, baseModels, {
+      fetchImpl: geminiFetchOverrideForTest,
+    });
+    if (!capResult.compatible || capResult.models.length === 0) {
+      lastError = 'No compatible configured Gemini models available for this API key.';
+      if (keys.length > 1 && k < totalKeysToTry - 1) {
+        rotateGeminiKey();
+        continue;
+      }
+      break;
+    }
+    const activeModels = [...capResult.models];
     let keySucceeded = false;
     let quotaHitOnThisKey = false;
 
@@ -2070,9 +2092,9 @@ export async function sendAiChatMessage(
       console.log('[Reasoning Audit Delta]:', parsed.audit_notes);
     }
 
-    // LƯỢT 3: Phễu lọc an toàn bằng Code (Programmatic Sanitizer - 0ms)
+    // LƯỢT 3: Phễu lọc an toàn bằng Code (Programmatic Sanitizer + Safe S2T + Schema Validation)
     const rawTw = (parsed?.primary_phrase?.tw || '').trim();
-    const primaryTw = rawTw ? cleanChineseSentence(rawTw) : '';
+    const primaryTw = rawTw ? normalizeSafeTraditionalCjk(cleanChineseSentence(rawTw)) : '';
     let primaryPinyin = (parsed?.primary_phrase?.pinyin || '').trim();
     if (/[\u4e00-\u9fa5]/.test(primaryPinyin)) {
       primaryPinyin = '';
@@ -2081,17 +2103,26 @@ export async function sendAiChatMessage(
     const primaryExp = (parsed?.primary_phrase?.explanation || '').trim();
 
     const variations = (parsed?.variations || []).map((v: any) => ({
-      tw: cleanChineseSentence(v.tw || ''),
+      tw: normalizeSafeTraditionalCjk(cleanChineseSentence(v.tw || '')),
       pinyin: (v.pinyin || '').trim(),
       vi: (v.vi || '').trim(),
       tag: (v.tag || '').trim(),
     })).filter((v: any) => !!v.tw);
 
     const keyWords = (parsed?.key_words || []).map((k: any) => ({
-      word: cleanChineseSentence(k.word || ''),
+      word: normalizeSafeTraditionalCjk(cleanChineseSentence(k.word || '')),
       pinyin: (k.pinyin || '').trim(),
       meaning: (k.meaning || '').trim(),
     })).filter((k: any) => !!k.word);
+
+    const chatCheck = validateAiChatResponse({
+      content: parsed?.content,
+      tw: primaryTw,
+      pinyin: primaryPinyin,
+    });
+    if (!chatCheck.valid) {
+      throw new Error(`Invalid AI Chat response structure: ${chatCheck.errors.join(', ')}`);
+    }
 
     // Nếu primaryTw rỗng thì pinyin, vi, explanation cũng rỗng (ẩn hoàn toàn card trên giao diện)
     const finalTw = primaryTw;
@@ -2301,10 +2332,15 @@ export async function translateInstantFirstPass(
     800
   );
 
-  const cleanTw = (res?.translation_tw || trimmed).trim();
+  const validation = validateTranslationResponse(res);
+  if (!validation.valid) {
+    throw new Error(`Invalid translation response structure: ${validation.errors.join(', ')}`);
+  }
+
+  const cleanTw = normalizeSafeTraditionalCjk((res?.translation_tw || trimmed).trim());
   let validChunks: string[] = [];
   if (Array.isArray(res?.chunks)) {
-    const rawChunks = res.chunks.map((c) => String(c).trim()).filter(Boolean);
+    const rawChunks = res.chunks.map((c) => normalizeSafeTraditionalCjk(String(c).trim())).filter(Boolean);
     if (rawChunks.length > 0) {
       const joinedCleaned = cleanChineseText(rawChunks.join(''));
       const targetCleaned = cleanChineseText(cleanTw);
@@ -2970,7 +3006,20 @@ export async function generateQuests(
     }
   }
 
-  return quests;
+  return quests.map((q, idx) =>
+    validateAiQuest(q).valid
+      ? q
+      : buildSelfCheckQuest({
+          id: `fallback_${idx}`,
+          original_term: items[idx].original_term,
+          tw_term: items[idx].tw_traditional,
+          tw_traditional: items[idx].tw_traditional,
+          pinyin: items[idx].pinyin || '',
+          vi: items[idx].vi,
+          context_sentence: items[idx].original_term,
+          captured_at: 0,
+        })
+  );
 }
 
 // ─── Tạo bài tập cho Câu giao tiếp (Communication) ─────────────────────────
@@ -3110,7 +3159,7 @@ export async function generateSentenceQuests(
     }
   }
 
-  return quests;
+  return quests.map((q, idx) => (validateAiQuest(q).valid ? q : buildSelfCheckQuest(sentences[idx])));
 }
 
 /** Đề xuất thuật ngữ theo ngành */

@@ -7,6 +7,44 @@ export interface PhraseBadgeInfo {
   textStyleKey: 'phraseBadgeTextRecommended' | 'phraseBadgeTextQuote' | 'phraseBadgeTextAnalysis' | 'phraseBadgeTextVocab';
 }
 
+export const VALID_PHRASE_ROLES: readonly PhraseRole[] = [
+  'recommended',
+  'quote',
+  'analysis',
+  'vocab',
+];
+
+export function isValidPhraseRole(val: unknown): val is PhraseRole {
+  return typeof val === 'string' && (VALID_PHRASE_ROLES as readonly string[]).includes(val);
+}
+
+/**
+ * Extract phrase_role from an AI reply or metadata (object or JSON string)
+ * ONLY if it belongs to the approved PhraseRole union. Returns null otherwise.
+ */
+export function extractValidPhraseRole(
+  item?: { phrase_role?: unknown } | null,
+  metadata?: string | AiChatMetadata | null
+): PhraseRole | null {
+  if (item && isValidPhraseRole(item.phrase_role)) {
+    return item.phrase_role;
+  }
+  let metaObj: AiChatMetadata | null = null;
+  if (typeof metadata === 'string' && metadata.trim()) {
+    try {
+      metaObj = JSON.parse(metadata);
+    } catch {
+      metaObj = null;
+    }
+  } else if (metadata && typeof metadata === 'object') {
+    metaObj = metadata;
+  }
+  if (metaObj && isValidPhraseRole(metaObj.phrase_role)) {
+    return metaObj.phrase_role;
+  }
+  return null;
+}
+
 /**
  * Xác định chính xác vai trò của nội dung tiếng Hoa trong phản hồi AI Chatbot:
  * - 'recommended': Câu khuyên người học nói / sử dụng trong giao tiếp chuẩn Đài Loan.

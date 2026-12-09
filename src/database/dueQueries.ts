@@ -1,4 +1,5 @@
 import { MigrationDbAdapter } from './migrations';
+import { VocabularyItem } from '../types';
 import { normalizeTraditionalTw, normalizeVocabularyKey } from '../utils/vocabNormalize';
 
 /**
@@ -18,7 +19,7 @@ export const DUE_PREDICATE_SQL = `(
 )`;
 
 export function buildStatusCaseSql(): string {
-  return `CASE WHEN ${DUE_PREDICATE_SQL} THEN 'review' ELSE 'mastered' END AS status`;
+  return `CASE WHEN ${DUE_PREDICATE_SQL} THEN 'review' ELSE 'not_due' END AS status`;
 }
 
 export async function getDueVocabularyCountWithDb(
@@ -74,8 +75,46 @@ export async function getDueVocabularyRowsWithDb(
 }
 
 /**
- * Scope- and kind-aware duplicate check using normalized_key and Traditional Chinese identity.
+ * Find an existing vocabulary row matching the full identity tuple:
+ * (scope, kind, normalized_key, tw_traditional).
+ * When twTraditional is omitted by a legacy lookup caller, matches on (scope, kind, normalized_key)
+ * — never using OR matching between original_term and tw_traditional.
  */
+export async function findVocabularyByIdentityWithDb(
+  db: Pick<MigrationDbAdapter, 'getAllAsync'>,
+  originalTerm: string,
+  kind: 'term' | 'sentence' = 'term',
+  twTraditional?: string,
+  scope: 'domain' | 'communication' = 'domain'
+): Promise<any | null> {
+  const norm = normalizeVocabularyKey(originalTerm);
+  const normTw = normalizeTraditionalTw(twTraditional || '');
+  if (!norm) return null;
+
+  const rows = await db.getAllAsync<any>(
+    `SELECT * FROM vocabulary
+     WHERE COALESCE(scope, 'domain') = ?
+       AND COALESCE(kind, 'term') = ?
+       AND COALESCE(normalized_key, '') IN (?, '')`,
+    [scope, kind, norm]
+  );
+
+  for (const r of rows) {
+    const rowNorm = r.normalized_key || normalizeVocabularyKey(r.original_term);
+    if (rowNorm !== norm) continue;
+    if (normTw) {
+      const rTw = normalizeTraditionalTw(r.tw_traditional || '');
+      const rTwTerm = normalizeTraditionalTw(r.tw_term || '');
+      if (rTw === normTw || rTwTerm === normTw) {
+        return r;
+      }
+    } else {
+      return r;
+    }
+  }
+  return null;
+}
+
 export async function termExistsWithDb(
   db: Pick<MigrationDbAdapter, 'getAllAsync'>,
   originalTerm: string,
@@ -83,41 +122,103 @@ export async function termExistsWithDb(
   twTraditional?: string,
   scope?: 'domain' | 'communication'
 ): Promise<boolean> {
-  const norm = normalizeVocabularyKey(originalTerm);
-  const normTw = normalizeTraditionalTw(twTraditional || '');
-  if (!norm && !normTw) return false;
+  const match = await findVocabularyByIdentityWithDb(
+    db,
+    originalTerm,
+    kind ?? 'term',
+    twTraditional,
+    scope ?? 'domain'
+  );
+  return match !== null;
+}
 
-  const conditions: string[] = [];
-  const params: any[] = [];
-  if (kind) {
-    conditions.push(`COALESCE(kind, 'term') = ?`);
-    params.push(kind);
-  }
-  if (scope) {
-    conditions.push(`COALESCE(scope, 'domain') = ?`);
-    params.push(scope);
-  }
+/**
+ * Transactional duplicate-safe vocabulary insertion using the approved identity tuple:
+ * (scope, kind, normalized_key, tw_traditional).
+ * Returns the existing record (preserving ID & FSRS state) if a duplicate already exists.
+ */
+export async function insertVocabularyWithDb(
+  db: MigrationDbAdapter,
+  item: Omit<VocabularyItem, 'id' | 'captured_at'>,
+  generateId: () => string
+): Promise<{ row: any; inserted: boolean }> {
+  const scope = item.scope ?? 'domain';
+  const kind = item.kind ?? 'term';
+  const topic = item.topic && item.topic.trim() ? item.topic.trim() : 'other';
+  const normalized_key = item.normalized_key || normalizeVocabularyKey(item.original_term);
+  const twTarget = item.tw_traditional || item.tw_term;
+  const chunksJson = item.chunks && item.chunks.length > 0 ? JSON.stringify(item.chunks) : null;
 
-  let sql = `SELECT original_term, normalized_key, tw_traditional, tw_term FROM vocabulary`;
-  if (conditions.length > 0) {
-    sql += ` WHERE ` + conditions.join(' AND ');
-  }
+  let resultRow: any = null;
+  let wasInserted = false;
 
-  const rows = await db.getAllAsync<{
-    original_term: string;
-    normalized_key?: string | null;
-    tw_traditional?: string | null;
-    tw_term?: string | null;
-  }>(sql, params);
-
-  return rows.some((r) => {
-    const rowNorm = r.normalized_key || normalizeVocabularyKey(r.original_term);
-    if (norm && rowNorm === norm) return true;
-    if (normTw) {
-      const rTw = normalizeTraditionalTw(r.tw_traditional || '');
-      const rTwTerm = normalizeTraditionalTw(r.tw_term || '');
-      if (rTw === normTw || rTwTerm === normTw) return true;
+  await db.withTransactionAsync(async () => {
+    const existing = await findVocabularyByIdentityWithDb(
+      db,
+      item.original_term,
+      kind,
+      twTarget,
+      scope
+    );
+    if (existing) {
+      resultRow = existing;
+      wasInserted = false;
+      return;
     }
-    return false;
+
+    const id = generateId();
+    const captured_at = Date.now();
+
+    await db.runAsync(
+      `INSERT INTO vocabulary (
+        id, original_term, tw_term, tw_traditional, cn_simplified, pinyin, vi, category,
+        context_sentence, context_note, captured_at, source, scope, kind, topic, chunks,
+        natural_tw, natural_pinyin, natural_note, distractors_json, normalized_key
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        item.original_term,
+        item.tw_term,
+        item.tw_traditional,
+        item.cn_simplified ?? null,
+        item.pinyin,
+        item.vi ?? null,
+        item.category ?? 'general',
+        item.context_sentence,
+        item.context_note ?? null,
+        captured_at,
+        item.source ?? 'voice',
+        scope,
+        kind,
+        topic,
+        chunksJson,
+        item.natural_tw ?? null,
+        item.natural_pinyin ?? null,
+        item.natural_note ?? null,
+        item.distractors_json ?? null,
+        normalized_key,
+      ]
+    );
+
+    const nextReview = captured_at;
+    await db.runAsync(
+      `INSERT INTO fsrs_state (vocab_id, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review, next_review)
+       VALUES (?, 0, 0, 0, 0, 0, 0, 0, ?, ?)`,
+      [id, null, nextReview]
+    );
+
+    resultRow = {
+      id,
+      captured_at,
+      ...item,
+      chunks: chunksJson,
+      scope,
+      kind,
+      topic,
+      normalized_key,
+    };
+    wasInserted = true;
   });
+
+  return { row: resultRow, inserted: wasInserted };
 }

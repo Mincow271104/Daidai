@@ -304,6 +304,9 @@ async function migrateV1ToV2(db: MigrationDbAdapter): Promise<void> {
       `CREATE INDEX IF NOT EXISTS idx_vocab_identity ON vocabulary(scope, kind, normalized_key);`
     );
     await db.runAsync(
+      `CREATE INDEX IF NOT EXISTS idx_vocab_identity_tw ON vocabulary(scope, kind, normalized_key, tw_traditional);`
+    );
+    await db.runAsync(
       `CREATE INDEX IF NOT EXISTS idx_vocab_scope_topic ON vocabulary(scope, topic);`
     );
 

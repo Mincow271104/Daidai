@@ -185,7 +185,7 @@ export function ConversationScreen() {
     Haptics.selectionAsync();
     const termField = msgField || term.category || field;
     const key = term.original_term.toLowerCase();
-    const exists = await termExists(term.original_term, 'term');
+    const exists = await termExists(term.original_term, 'term', term.tw_traditional, 'domain');
     if (!exists) {
       let termTopic = 'other';
       try {

@@ -16,24 +16,28 @@ export interface DiagnosticEntry {
 
 const ringBuffer: DiagnosticEntry[] = [];
 
+function boundSafeCode(value: unknown, maxLen: number = 64): string {
+  return String(value ?? '').replace(/[\r\n]/g, ' ').trim().slice(0, maxLen);
+}
+
 /**
- * Append a strictly non-sensitive diagnostic entry to the 50-entry in-memory ring buffer.
+ * Append a strictly non-sensitive, allowlisted diagnostic entry to the 50-entry in-memory ring buffer.
  */
 export function appendDiagnostic(entry: DiagnosticEntry): void {
   const sanitized: DiagnosticEntry = {
-    timestamp: entry.timestamp,
-    logicalCallCount: entry.logicalCallCount,
-    httpAttemptCount: entry.httpAttemptCount,
-    retryCount: entry.retryCount,
-    model: String(entry.model || 'unknown'),
+    timestamp: Number(entry.timestamp) || Date.now(),
+    logicalCallCount: Number(entry.logicalCallCount) || 0,
+    httpAttemptCount: Number(entry.httpAttemptCount) || 0,
+    retryCount: Number(entry.retryCount) || 0,
+    model: boundSafeCode(entry.model || 'unknown', 64),
     status: entry.status ?? null,
-    latencyMs: Math.max(0, Math.round(entry.latencyMs)),
+    latencyMs: Math.max(0, Math.round(Number(entry.latencyMs) || 0)),
     cacheHit: Boolean(entry.cacheHit),
-    sttSource: entry.sttSource ? String(entry.sttSource) : undefined,
+    sttSource: entry.sttSource ? boundSafeCode(entry.sttSource, 32) : undefined,
     guardrailWarnings: Array.isArray(entry.guardrailWarnings)
-      ? entry.guardrailWarnings.map(String)
+      ? entry.guardrailWarnings.slice(0, 10).map((w) => boundSafeCode(w, 64)).filter(Boolean)
       : undefined,
-    errorCategory: entry.errorCategory ? String(entry.errorCategory) : undefined,
+    errorCategory: entry.errorCategory ? boundSafeCode(entry.errorCategory, 64) : undefined,
   };
 
   ringBuffer.push(sanitized);

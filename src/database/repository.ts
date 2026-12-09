@@ -18,6 +18,7 @@ import {
   buildStatusCaseSql,
   getDueVocabularyCountWithDb,
   getDueVocabularyRowsWithDb,
+  insertVocabularyWithDb,
   termExistsWithDb,
 } from './dueQueries';
 import { Topic, registerTopics, DEFAULT_TOPICS } from '../constants/topics';
@@ -57,62 +58,8 @@ export async function insertVocabulary(
   item: Omit<VocabularyItem, 'id' | 'captured_at'>
 ): Promise<VocabularyItem> {
   const db = await getReadyDatabase();
-  const id = uuidv4();
-  const captured_at = Date.now();
-  const chunksJson = item.chunks && item.chunks.length > 0 ? JSON.stringify(item.chunks) : null;
-  const scope = item.scope ?? 'domain';
-  const kind = item.kind ?? 'term';
-  const topic = (item.topic && item.topic.trim()) ? item.topic.trim() : 'other';
-  const normalized_key = item.normalized_key || normalizeVocabularyKey(item.original_term);
-
-  await db.runAsync(
-    `INSERT INTO vocabulary (
-      id, original_term, tw_term, tw_traditional, cn_simplified, pinyin, vi, category,
-      context_sentence, context_note, captured_at, source, scope, kind, topic, chunks,
-      natural_tw, natural_pinyin, natural_note, distractors_json, normalized_key
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      id,
-      item.original_term,
-      item.tw_term,
-      item.tw_traditional,
-      item.cn_simplified ?? null,
-      item.pinyin,
-      item.vi ?? null,
-      item.category ?? 'general',
-      item.context_sentence,
-      item.context_note ?? null,
-      captured_at,
-      item.source ?? 'voice',
-      scope,
-      kind,
-      topic,
-      chunksJson,
-      item.natural_tw ?? null,
-      item.natural_pinyin ?? null,
-      item.natural_note ?? null,
-      item.distractors_json ?? null,
-      normalized_key,
-    ]
-  );
-
-  // Insert default FSRS state
-  const nextReview = Date.now(); // Due immediately
-  await db.runAsync(
-    `INSERT INTO fsrs_state (vocab_id, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review, next_review)
-     VALUES (?, 0, 0, 0, 0, 0, 0, 0, ?, ?)`,
-    [id, null, nextReview]
-  );
-
-  return {
-    id,
-    captured_at,
-    ...item,
-    scope,
-    kind,
-    topic,
-    normalized_key,
-  };
+  const { row } = await insertVocabularyWithDb(db, item, () => uuidv4());
+  return mapVocabRow(row);
 }
 
 export async function updateVocabularyDistractors(
@@ -475,10 +422,12 @@ export async function recordQuestCompletion(hasCorrectAnswer: boolean = true): P
 
 export async function getTotalStats(
   scope?: 'domain' | 'communication'
-): Promise<{ total: number; mastered: number; due: number }> {
+): Promise<{ total: number; mastered: number; notDue: number; due: number }> {
   const all = await getAllVocabulary(scope);
   const due = all.filter((v) => v.status === 'review').length;
-  return { total: all.length, mastered: all.length - due, due };
+  const notDue = all.length - due;
+  // `mastered` retained as transitional compatibility alias for `notDue`
+  return { total: all.length, mastered: notDue, notDue, due };
 }
 
 export function normalizeTerm(str: string): string {
