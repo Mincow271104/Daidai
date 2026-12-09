@@ -156,7 +156,7 @@ whisper_model = None
 opencc_converter = None
 active_device = "cpu"
 active_compute_type = "int8"
-cuda_count = ctranslate2.get_cuda_device_count()
+cuda_count = ctranslate2.get_cuda_device_count() if ctranslate2 is not None else 0
 
 # ─── BƯỚC 1: BẢNG NGỮ CẢNH SONG NGỮ THEO NGÀNH (INITIAL PROMPT) ────────────
 # Chỉ dùng từ khóa thuần túy, tuyệt đối không dùng câu văn mô tả dài dòng để tránh Whisper bị hallucinate
