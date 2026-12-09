@@ -18,17 +18,18 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
 # 1. Vá lỗi PyAV 14+ / 19+ (loại bỏ tham số metadata_errors mà faster_whisper gọi)
-import av
+try:
+    import av
 
-_orig_av_open = av.open
+    _orig_av_open = av.open
 
+    def _safe_av_open(*args, **kwargs):
+        kwargs.pop("metadata_errors", None)
+        return _orig_av_open(*args, **kwargs)
 
-def _safe_av_open(*args, **kwargs):
-    kwargs.pop("metadata_errors", None)
-    return _orig_av_open(*args, **kwargs)
-
-
-av.open = _safe_av_open
+    av.open = _safe_av_open
+except ImportError:
+    av = None
 
 # 2. Tự động thêm đường dẫn DLL NVIDIA (nếu có nvidia-cublas-cu12, nvidia-cudnn) vào search path và preload
 import ctypes
@@ -57,12 +58,24 @@ import secrets
 import tempfile
 from contextlib import asynccontextmanager
 from typing import Optional
-import numpy as np
-import ctranslate2
-import httpx
+try:
+    import numpy as np
+except ImportError:
+    np = None
+try:
+    import ctranslate2
+except ImportError:
+    ctranslate2 = None
+try:
+    import httpx
+except ImportError:
+    httpx = None
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-import uvicorn
+try:
+    import uvicorn
+except ImportError:
+    uvicorn = None
 
 AUTH_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "gpu_auth_config.json")
 PROXY_HEADERS = ("x-forwarded-for", "cf-connecting-ip", "x-real-ip", "forwarded", "x-forwarded-host")

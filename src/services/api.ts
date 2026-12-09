@@ -2941,7 +2941,34 @@ export async function generateQuests(
       DISTRACTOR_SCHEMA,
       60 + items.length * 40
     );
-    (r.items ?? []).forEach((x) => (wrongByIndex[x.i] = x.wrong ?? []));
+    if (r && typeof r === 'object' && Array.isArray(r.items)) {
+      for (const x of r.items) {
+        if (
+          !x ||
+          typeof x !== 'object' ||
+          typeof x.i !== 'number' ||
+          !Number.isInteger(x.i) ||
+          x.i < 0 ||
+          x.i >= items.length ||
+          !Array.isArray(x.wrong)
+        ) {
+          continue;
+        }
+        const answerTw =
+          normalizeSafeTraditionalCjk(cleanChineseSentence(items[x.i].tw_traditional)) ||
+          items[x.i].tw_traditional.trim();
+        const seen = new Set<string>([answerTw]);
+        const normalizedWrong: string[] = [];
+        for (const rawW of x.wrong) {
+          if (typeof rawW !== 'string') continue;
+          const normW = normalizeSafeTraditionalCjk(cleanChineseSentence(rawW));
+          if (!normW || seen.has(normW)) continue;
+          seen.add(normW);
+          normalizedWrong.push(normW);
+        }
+        wrongByIndex[x.i] = normalizedWrong;
+      }
+    }
   } catch {
     wrongByIndex = {};
   }
@@ -2950,10 +2977,27 @@ export async function generateQuests(
 
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
-    let wrongTw = (wrongByIndex[i] ?? []).filter((w) => w && w !== it.tw_traditional);
-    if (wrongTw.length < 3) wrongTw = [...wrongTw, ...localDistractors(it.tw_traditional, pool)];
+    const answerTw =
+      normalizeSafeTraditionalCjk(cleanChineseSentence(it.tw_traditional)) ||
+      it.tw_traditional.trim();
+    const seenWrong = new Set<string>([answerTw]);
+    const wrongTw: string[] = [];
+    for (const w of wrongByIndex[i] ?? []) {
+      if (!w || seenWrong.has(w)) continue;
+      seenWrong.add(w);
+      wrongTw.push(w);
+    }
+    if (wrongTw.length < 3) {
+      for (const fb of localDistractors(answerTw, pool)) {
+        const normFb = normalizeSafeTraditionalCjk(cleanChineseSentence(fb)) || fb.trim();
+        if (!normFb || seenWrong.has(normFb)) continue;
+        seenWrong.add(normFb);
+        wrongTw.push(normFb);
+        if (wrongTw.length >= 3) break;
+      }
+    }
 
-    const wrongPairs: OptionWithMeta[] = wrongTw.map((tw) => ({
+    const wrongPairs: OptionWithMeta[] = wrongTw.slice(0, 3).map((tw) => ({
       text: tw,
       pinyin: pinyinMap.get(tw) || DEFAULT_FILLER_META[tw]?.pinyin || '',
       vi: viMap.get(tw) || DEFAULT_FILLER_META[tw]?.vi || '',

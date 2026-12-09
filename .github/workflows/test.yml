@@ -23,11 +23,22 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Install dependencies
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install npm dependencies
         run: npm ci
+
+      - name: Install minimal Python dependencies for GPU auth tests
+        run: python -m pip install --upgrade pip && pip install "fastapi>=0.110.0" "python-multipart>=0.0.9"
 
       - name: Run automated tests
         run: npm test
+
+      - name: Run Python GPU auth tests
+        run: python tests/test_gpu_auth.py
 
       - name: TypeScript typecheck
         run: npx tsc --noEmit

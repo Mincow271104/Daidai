@@ -140,6 +140,7 @@ const {
   translateInstantFirstPass,
   sendAiChatMessage,
   suggestTerms,
+  generateQuests,
   cleanChineseSentence,
   setCustomUserKeys,
   setGeminiFetchOverrideForTest,
@@ -253,37 +254,62 @@ test('A2: 14-table legacy v0 -> v1 -> v2 migration preserves all rows, duplicate
     VALUES ('fb1', 'm1', 'q', 'b', 'c', 1000);
   `);
 
+  // Record baseline counts & primary keys BEFORE migration for all 14 legacy tables
+  const all14Tables = [
+    ['vocabulary', 'id'],
+    ['fsrs_state', 'vocab_id'],
+    ['quest_history', 'id'],
+    ['conversation_messages', 'id'],
+    ['conversation_sessions', 'id'],
+    ['app_settings', 'key'],
+    ['ai_cache', 'key'],
+    ['phrase_corrections', 'id'],
+    ['custom_scenarios', 'id'],
+    ['offline_phrases', 'id'],
+    ['user_topics', 'id'],
+    ['ai_chat_sessions', 'id'],
+    ['ai_chat_messages', 'id'],
+    ['ai_chat_feedback', 'id'],
+  ];
+  const preMigration = {};
+  for (const [tbl, pkCol] of all14Tables) {
+    const pks = sqlite.prepare(`SELECT ${pkCol} AS pk FROM ${tbl}`).all().map((r) => r.pk).sort();
+    preMigration[tbl] = { count: pks.length, pks };
+  }
+
   assert.equal(await runMigrations(adapter), LATEST_SCHEMA_VERSION);
   assert.equal(LATEST_SCHEMA_VERSION, 3);
   assert.equal(sqlite.prepare('PRAGMA user_version;').get().user_version, 3);
   // Idempotency
   assert.equal(await runMigrations(adapter), 3);
 
-  // Verify ALL 14 tables preserved exact row counts & primary keys
-  const expectedIds = {
-    vocabulary: ['dup1', 'dup2'],
-    fsrs_state: ['dup1', 'dup2'],
-    quest_history: ['qh1'],
-    conversation_messages: ['cm1'],
-    conversation_sessions: ['cs1'],
-    app_settings: ['quest_time'],
-    ai_cache: ['k1'],
-    phrase_corrections: ['pc1'],
-    custom_scenarios: ['sc1'],
-    offline_phrases: ['s_11'],
-    user_topics: ['ut1'],
-    ai_chat_sessions: ['s1'],
-    ai_chat_messages: ['m1'],
-    ai_chat_feedback: ['fb1'],
-  };
-  for (const [tbl, ids] of Object.entries(expectedIds)) {
-    const pkCol = tbl === 'fsrs_state' ? 'vocab_id' : tbl === 'app_settings' || tbl === 'ai_cache' ? 'key' : 'id';
-    const rows = sqlite.prepare(`SELECT ${pkCol} AS pk FROM ${tbl}`).all().map((r) => r.pk);
-    for (const id of ids) {
-      assert.ok(rows.includes(id), `Expected primary key ${id} preserved in ${tbl}`);
+  // Verify exact row counts & exact sorted primary-key arrays for all non-seed tables,
+  // and exact preservation of pre-existing rows in seed-augmented tables (app_settings, offline_phrases, user_topics)
+  const seedAugmentedTables = new Set(['app_settings', 'offline_phrases', 'user_topics']);
+  for (const [tbl, pkCol] of all14Tables) {
+    const actualPks = sqlite.prepare(`SELECT ${pkCol} AS pk FROM ${tbl}`).all().map((r) => r.pk).sort();
+    if (!seedAugmentedTables.has(tbl)) {
+      assert.equal(actualPks.length, preMigration[tbl].count, `Exact row count mismatch in ${tbl}`);
+      assert.deepEqual(actualPks, preMigration[tbl].pks, `Exact PK set mismatch in ${tbl}`);
+    } else {
+      assert.ok(actualPks.length >= preMigration[tbl].count, `Row count shrank in ${tbl}`);
+      for (const pk of preMigration[tbl].pks) {
+        assert.ok(actualPks.includes(pk), `Pre-existing PK ${pk} missing in ${tbl}`);
+      }
     }
   }
-  assert.equal(sqlite.prepare('SELECT COUNT(*) AS c FROM vocabulary').get().c, 2);
+
+  // Verify foreign-key relationships & important persisted values
+  assert.deepEqual(
+    sqlite.prepare('SELECT vocab_id FROM fsrs_state ORDER BY vocab_id').all().map((r) => r.vocab_id),
+    ['dup1', 'dup2']
+  );
+  assert.equal(sqlite.prepare("SELECT vocab_id FROM quest_history WHERE id='qh1'").get().vocab_id, 'dup2');
+  assert.equal(sqlite.prepare("SELECT session_id FROM conversation_messages WHERE id='cm1'").get().session_id, 'cs1');
+  assert.equal(sqlite.prepare("SELECT session_id FROM ai_chat_messages WHERE id='m1'").get().session_id, 's1');
+  assert.equal(sqlite.prepare("SELECT message_id FROM ai_chat_feedback WHERE id='fb1'").get().message_id, 'm1');
+  assert.deepEqual(sqlite.prepare('PRAGMA foreign_key_check;').all(), []);
+
   assert.equal(sqlite.prepare("SELECT value FROM app_settings WHERE key='quest_time'").get().value, '21:15');
   assert.equal(sqlite.prepare("SELECT difficulty FROM fsrs_state WHERE vocab_id='dup1'").get().difficulty, 0);
   assert.equal(sqlite.prepare("SELECT difficulty FROM fsrs_state WHERE vocab_id='dup2'").get().difficulty, 4.2);
@@ -774,6 +800,72 @@ test('D1–D4: API boundary validation (suggestTerms, Flash/Reasoning Chat), cod
     const reasoningReply = await sendAiChatMessage('Thông báo họp Slack', [], [], 'reasoning');
     assert.equal(reasoningReply.tw, 'Slack 上有會議通知');
     assert.equal(reasoningReply.phrase_role, 'quote');
+
+    // 5. generateQuests() normalizes Simplified->Traditional distractors, preserves code-switching,
+    //    deduplicates normalized distractors, removes normalized answer-equal distractors, and falls back safely.
+    setGeminiFetchOverrideForTest(async (url) => {
+      if (String(url).includes('/models?')) return okModelsRes();
+      return new Response(
+        JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  items: [
+                    {
+                      i: 0,
+                      wrong: [
+                        '请用 LINE Pay 确认', // equals normalized answer -> must be removed!
+                        'Slack 上有会议通知', // S2T -> Slack 上有會議通知 (code-switch intact)
+                        'Slack 上有會議通知', // duplicate after normalization -> deduplicated!
+                        'server 部署 API', // preserves English code-switching
+                        '请透过 API 提交资料', // S2T -> 請透過 API 提交資料
+                      ],
+                    },
+                  ],
+                }),
+              }],
+            },
+          }],
+        }),
+        { status: 200 }
+      );
+    });
+    const [qNorm] = await generateQuests(
+      [{ original_term: 'Confirm', tw_traditional: '請用 LINE Pay 確認', pinyin: 'qǐng yòng LINE Pay quèrèn' }],
+      'it'
+    );
+    assert.equal(qNorm.options.length, 4);
+    assert.equal(qNorm.options[qNorm.correct_index], '請用 LINE Pay 確認');
+    assert.equal(qNorm.options.filter((o) => o === '請用 LINE Pay 確認').length, 1);
+    assert.ok(qNorm.options.includes('Slack 上有會議通知'));
+    assert.ok(qNorm.options.includes('server 部署 API'));
+    assert.ok(qNorm.options.includes('請透過 API 提交資料'));
+    assert.equal(new Set(qNorm.options).size, 4);
+
+    // Malformed items / wrong arrays safely fall back to local distractors
+    setGeminiFetchOverrideForTest(async (url) => {
+      if (String(url).includes('/models?')) return okModelsRes();
+      return new Response(
+        JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({ items: [{ i: 0, wrong: [123, null, ''] }] }),
+              }],
+            },
+          }],
+        }),
+        { status: 200 }
+      );
+    });
+    const [qFallback] = await generateQuests(
+      [{ original_term: 'Deploy', tw_traditional: '部署', pinyin: 'bù shǔ' }],
+      'it'
+    );
+    assert.equal(qFallback.options.length, 4);
+    assert.equal(qFallback.options[qFallback.correct_index], '部署');
+    assert.ok(qFallback.options.every((o) => typeof o === 'string' && o.trim().length > 0));
   } finally {
     await flushAndClearQuotaTimerForTest();
     setGeminiFetchOverrideForTest(undefined);
