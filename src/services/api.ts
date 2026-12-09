@@ -48,6 +48,7 @@ import {
 } from './geminiTransport';
 import { validateTaiwanOutput } from './guardrails';
 import {
+  initializeQuotaLedger,
   recordGeminiRequest,
   recordGemini429,
   checkAndNotifyLastKeyQuota,
@@ -91,6 +92,7 @@ export function ensureGeminiKeysInitialized(): Promise<void> {
         clearLegacyKeys: clearLegacySqlApiKeys,
       });
       setCustomUserKeys(res.keys);
+      await initializeQuotaLedger(res.keys).catch(() => {});
       const savedGpuUrl = await getLocalGpuUrlSetting().catch(() => '');
       if (savedGpuUrl) {
         setLocalGpuUrlCache(savedGpuUrl);

@@ -1,5 +1,6 @@
 import { getDatabase, initDatabase } from '../database/schema';
 import { sendQuotaWarningNotification } from './notifications';
+import { getKeyFingerprint, isKeyFingerprint } from '../utils/keyFingerprint';
 
 // ─── Advisory Local Quota Estimates (actual limits vary by model & Google AI Studio tier) ──
 export const GEMINI_RPM_LIMIT = 15; // Advisory RPM reference
@@ -118,68 +119,167 @@ export function getNextPacificMidnight(): {
 
 // ─── Tải & Lưu dữ liệu bền vững (SQLite app_settings) ─────────────────────────
 
-let isLoadedFromDb = false;
-let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+export interface LedgerStorageAdapter {
+  readRaw(): Promise<string | null>;
+  writeRaw(value: string): Promise<void>;
+  deleteRaw(): Promise<void>;
+}
 
-async function loadPersistedLedger(): Promise<void> {
-  if (isLoadedFromDb) return;
-  try {
+const defaultLedgerStorage: LedgerStorageAdapter = {
+  async readRaw() {
     await initDatabase();
     const db = getDatabase();
     const row = await db.getFirstAsync<{ value: string }>(
       `SELECT value FROM app_settings WHERE key = 'gemini_quota_ledger';`
     );
-    if (row && row.value) {
-      const parsed = JSON.parse(row.value);
-      const currentPtDate = getPacificDateString();
-      if (parsed.pacificDate === currentPtDate && parsed.keys) {
-        for (const [key, data] of Object.entries<any>(parsed.keys)) {
-          keyRecordsMap.set(key, {
-            timestamps: [],
-            dailyCount: typeof data.dailyCount === 'number' ? data.dailyCount : 0,
-            lastDailyResetDate: currentPtDate,
-            exhaustedType: data.exhaustedType ?? null,
-            exhaustedUntil: typeof data.exhaustedUntil === 'number' ? data.exhaustedUntil : 0,
-          });
-        }
-      }
-    }
-    isLoadedFromDb = true;
-  } catch (err) {
-    console.warn('[QuotaTracker] Lỗi khi nạp dữ liệu quota từ SQLite:', err);
-    isLoadedFromDb = true;
+    return row?.value ?? null;
+  },
+  async writeRaw(value: string) {
+    await initDatabase();
+    const db = getDatabase();
+    await db.runAsync(
+      `INSERT OR REPLACE INTO app_settings (key, value) VALUES ('gemini_quota_ledger', ?);`,
+      [value]
+    );
+  },
+  async deleteRaw() {
+    await initDatabase();
+    const db = getDatabase();
+    await db.runAsync(`DELETE FROM app_settings WHERE key = 'gemini_quota_ledger';`);
+  },
+};
+
+let activeLedgerStorage: LedgerStorageAdapter = defaultLedgerStorage;
+let isLoadedFromDb = false;
+let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+function buildSerializedLedgerPayload(): string {
+  const currentPtDate = getPacificDateString();
+  const keysObj: Record<string, any> = {};
+
+  for (const [k, rec] of keyRecordsMap.entries()) {
+    const fp = getKeyFingerprint(k);
+    keysObj[fp] = {
+      dailyCount: rec.dailyCount,
+      exhaustedType: rec.exhaustedType,
+      exhaustedUntil: rec.exhaustedUntil,
+    };
   }
+
+  return JSON.stringify({
+    version: 2,
+    pacificDate: currentPtDate,
+    keys: keysObj,
+  });
 }
 
-// Tự động nạp khi khởi động
-loadPersistedLedger().catch(() => {});
+export async function flushQuotaLedger(
+  storage: LedgerStorageAdapter = activeLedgerStorage
+): Promise<void> {
+  const payload = buildSerializedLedgerPayload();
+  await storage.writeRaw(payload);
+}
+
+export function resetQuotaTrackerMemoryForTest(): void {
+  if (saveDebounceTimer) {
+    clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = null;
+  }
+  keyRecordsMap.clear();
+  isLoadedFromDb = false;
+  activeLedgerStorage = defaultLedgerStorage;
+}
+
+/**
+ * Load quota ledger from SQLite and safely migrate any legacy raw-key entries
+ * to one-way SHA-256 fingerprints. Never persists raw API keys.
+ */
+export async function initializeQuotaLedger(
+  verifiedSecureKeys: string[] = [],
+  storage: LedgerStorageAdapter = defaultLedgerStorage
+): Promise<{ migrated: number; scrubbed: number }> {
+  activeLedgerStorage = storage;
+  let migrated = 0;
+  let scrubbed = 0;
+
+  try {
+    const raw = await storage.readRaw();
+    if (!raw) {
+      isLoadedFromDb = true;
+      return { migrated: 0, scrubbed: 0 };
+    }
+
+    const parsed = JSON.parse(raw);
+    const currentPtDate = getPacificDateString();
+    let hadLegacyRawKeys = false;
+
+    if (parsed && parsed.pacificDate === currentPtDate && parsed.keys && typeof parsed.keys === 'object') {
+      const verifiedFpSet = new Set(
+        verifiedSecureKeys.map((k) => k.trim()).filter(Boolean).map(getKeyFingerprint)
+      );
+
+      for (const [entryKey, data] of Object.entries<any>(parsed.keys)) {
+        if (isKeyFingerprint(entryKey)) {
+          keyRecordsMap.set(entryKey, {
+            timestamps: [],
+            dailyCount: typeof data?.dailyCount === 'number' ? data.dailyCount : 0,
+            lastDailyResetDate: currentPtDate,
+            exhaustedType: data?.exhaustedType ?? null,
+            exhaustedUntil: typeof data?.exhaustedUntil === 'number' ? data.exhaustedUntil : 0,
+          });
+        } else {
+          hadLegacyRawKeys = true;
+          const fp = getKeyFingerprint(entryKey);
+          if (verifiedFpSet.has(fp)) {
+            keyRecordsMap.set(fp, {
+              timestamps: [],
+              dailyCount: typeof data?.dailyCount === 'number' ? data.dailyCount : 0,
+              lastDailyResetDate: currentPtDate,
+              exhaustedType: data?.exhaustedType ?? null,
+              exhaustedUntil: typeof data?.exhaustedUntil === 'number' ? data.exhaustedUntil : 0,
+            });
+            migrated += 1;
+          } else {
+            scrubbed += 1;
+          }
+        }
+      }
+    } else if (parsed && parsed.keys && typeof parsed.keys === 'object') {
+      hadLegacyRawKeys = Object.keys(parsed.keys).some((k) => !isKeyFingerprint(k));
+    }
+
+    if (hadLegacyRawKeys) {
+      if (keyRecordsMap.size > 0) {
+        try {
+          await flushQuotaLedger(storage);
+        } catch {
+          await storage.deleteRaw().catch(() => {});
+          keyRecordsMap.clear();
+          console.warn('[QuotaTracker] Legacy ledger rewrite failed; scrubbed SQLite ledger and reset local quota estimates.');
+        }
+      } else {
+        await storage.deleteRaw().catch(() => {});
+      }
+      if (scrubbed > 0) {
+        console.warn(`[QuotaTracker] Scrubbed ${scrubbed} unmapped legacy quota entry(s); local quota estimates reset.`);
+      }
+    }
+
+    isLoadedFromDb = true;
+    return { migrated, scrubbed };
+  } catch (err) {
+    console.warn('[QuotaTracker] Lỗi khi nạp dữ liệu quota từ SQLite:', err);
+    await storage.deleteRaw().catch(() => {});
+    isLoadedFromDb = true;
+    return { migrated: 0, scrubbed: 0 };
+  }
+}
 
 function scheduleSaveLedger(): void {
   if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
   saveDebounceTimer = setTimeout(async () => {
     try {
-      await initDatabase();
-      const db = getDatabase();
-      const currentPtDate = getPacificDateString();
-      const keysObj: Record<string, any> = {};
-
-      for (const [k, rec] of keyRecordsMap.entries()) {
-        keysObj[k] = {
-          dailyCount: rec.dailyCount,
-          exhaustedType: rec.exhaustedType,
-          exhaustedUntil: rec.exhaustedUntil,
-        };
-      }
-
-      const payload = JSON.stringify({
-        pacificDate: currentPtDate,
-        keys: keysObj,
-      });
-
-      await db.runAsync(
-        `INSERT OR REPLACE INTO app_settings (key, value) VALUES ('gemini_quota_ledger', ?);`,
-        [payload]
-      );
+      await flushQuotaLedger(activeLedgerStorage);
     } catch (err) {
       console.warn('[QuotaTracker] Lỗi khi lưu dữ liệu quota vào SQLite:', err);
     }
@@ -187,8 +287,9 @@ function scheduleSaveLedger(): void {
 }
 
 function getOrInitRecord(key: string): KeyMemoryRecord {
+  const fp = getKeyFingerprint(key);
   const currentPtDate = getPacificDateString();
-  let rec = keyRecordsMap.get(key);
+  let rec = keyRecordsMap.get(fp);
   if (!rec) {
     rec = {
       timestamps: [],
@@ -197,7 +298,7 @@ function getOrInitRecord(key: string): KeyMemoryRecord {
       exhaustedType: null,
       exhaustedUntil: 0,
     };
-    keyRecordsMap.set(key, rec);
+    keyRecordsMap.set(fp, rec);
   } else if (rec.lastDailyResetDate !== currentPtDate) {
     // Đã qua ngày mới theo giờ Pacific -> Reset số lượng gọi trong ngày
     rec.dailyCount = 0;

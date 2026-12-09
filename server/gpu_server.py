@@ -69,25 +69,31 @@ PROXY_HEADERS = ("x-forwarded-for", "cf-connecting-ip", "x-real-ip", "forwarded"
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 
 
-def load_or_create_bearer_token() -> str:
+def load_or_create_bearer_token(config_path: str = AUTH_CONFIG_PATH) -> str:
     env_token = os.environ.get("DAIDAI_GPU_TOKEN", "").strip()
     if env_token:
         return env_token
-    if os.path.exists(AUTH_CONFIG_PATH):
+    if os.path.exists(config_path):
         try:
-            with open(AUTH_CONFIG_PATH, "r", encoding="utf-8") as f:
+            with open(config_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 tok = str(data.get("bearer_token", "")).strip()
                 if tok:
                     return tok
-        except Exception:
-            pass
+        except Exception as e:
+            raise RuntimeError(
+                f"Failed to read GPU auth config at {config_path}: {e}. "
+                "Fix/remove the unreadable file or set DAIDAI_GPU_TOKEN."
+            ) from e
     token = secrets.token_urlsafe(32)
     try:
-        with open(AUTH_CONFIG_PATH, "w", encoding="utf-8") as f:
+        with open(config_path, "w", encoding="utf-8") as f:
             json.dump({"bearer_token": token}, f, indent=2)
     except Exception as e:
-        print(f"[DaiDai AI] Warning: could not persist auth config file: {e}")
+        raise RuntimeError(
+            f"Failed to persist generated GPU Bearer token to {config_path}: {e}. "
+            "Cannot start server without a retrievable token; fix permissions or set DAIDAI_GPU_TOKEN."
+        ) from e
     return token
 
 
