@@ -1,0 +1,14 @@
+# Minimal pinned Python dependencies for tests/test_gpu_auth.py in CI (Python 3.12)
+# Captured from verified Ubuntu CI Run 48355987956 (no CUDA, PyTorch, or Whisper packages)
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+fastapi==0.166.0
+idna==3.21
+opentelemetry-api==1.46.1
+pydantic==2.14.4
+pydantic-core==2.50.5
+python-multipart==0.0.34
+starlette==1.10.0
+typing-extensions==4.16.0
+typing-inspection==0.4.5

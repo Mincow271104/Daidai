@@ -97,6 +97,8 @@ Module._load = function (request, parent, isMain) {
 
 const req = Module.createRequire(import.meta.url);
 const { runMigrations, LATEST_SCHEMA_VERSION } = req(path.join(outDir, 'database', 'migrations.js'));
+const { OFFLINE_PHRASES } = req(path.join(outDir, 'constants', 'offlinePhrases.js'));
+const { DEFAULT_TOPICS } = req(path.join(outDir, 'constants', 'topics.js'));
 const {
   getDueVocabularyCountWithDb,
   getDueVocabularyRowsWithDb,
@@ -247,7 +249,7 @@ test('A2: 14-table legacy v0 -> v1 -> v2 migration preserves all rows, duplicate
     INSERT INTO phrase_corrections (id, original_phrase, native_sample, created_at) VALUES ('pc1', '銀行卡', '金融卡', 1000);
     INSERT INTO custom_scenarios (id, title, prompt, turns_json, created_at) VALUES ('sc1', 'Cafe', 'Order', '[]', 1000);
     INSERT INTO offline_phrases (id, vi, tw, pinyin, category, normalized_vi) VALUES ('s_11', 'old', '我想辦銀行卡。', 'old', 'shopping', 'old');
-    INSERT INTO user_topics (id, key, label, is_default, created_at) VALUES ('ut1', 'work', 'Work', 1, 1000);
+    INSERT INTO user_topics (id, key, label, is_default, created_at) VALUES ('ut1', 'legacy_custom_topic', 'Legacy Custom', 0, 1000);
     INSERT INTO ai_chat_sessions (id, title, created_at, updated_at) VALUES ('s1', 'Chat', 1000, 1000);
     INSERT INTO ai_chat_messages (id, session_id, role, content, created_at) VALUES ('m1', 's1', 'assistant', 'Hi', 1000);
     INSERT INTO ai_chat_feedback (id, message_id, original_query, bot_response, user_correction, created_at)
@@ -283,20 +285,34 @@ test('A2: 14-table legacy v0 -> v1 -> v2 migration preserves all rows, duplicate
   // Idempotency
   assert.equal(await runMigrations(adapter), 3);
 
-  // Verify exact row counts & exact sorted primary-key arrays for all non-seed tables,
-  // and exact preservation of pre-existing rows in seed-augmented tables (app_settings, offline_phrases, user_topics)
-  const seedAugmentedTables = new Set(['app_settings', 'offline_phrases', 'user_topics']);
+  // Verify exact row counts & exact sorted primary-key arrays across ALL 14 tables
+  // (including exact expected seed keys for app_settings, offline_phrases, and user_topics)
+  const expectedSeededPks = {
+    app_settings: Array.from(new Set([
+      ...preMigration.app_settings.pks,
+      'quest_time',
+      'streak',
+      'last_streak_date',
+      'onboarding_done',
+      'auto_speak_enabled',
+      'gemini_keys',
+      'model_tier',
+    ])).sort(),
+    offline_phrases: Array.from(new Set([
+      ...preMigration.offline_phrases.pks,
+      ...OFFLINE_PHRASES.map((p) => p.id),
+    ])).sort(),
+    user_topics: Array.from(new Set([
+      ...preMigration.user_topics.pks,
+      ...DEFAULT_TOPICS.map((t) => `default_${t.key}`),
+    ])).sort(),
+  };
+
   for (const [tbl, pkCol] of all14Tables) {
     const actualPks = sqlite.prepare(`SELECT ${pkCol} AS pk FROM ${tbl}`).all().map((r) => r.pk).sort();
-    if (!seedAugmentedTables.has(tbl)) {
-      assert.equal(actualPks.length, preMigration[tbl].count, `Exact row count mismatch in ${tbl}`);
-      assert.deepEqual(actualPks, preMigration[tbl].pks, `Exact PK set mismatch in ${tbl}`);
-    } else {
-      assert.ok(actualPks.length >= preMigration[tbl].count, `Row count shrank in ${tbl}`);
-      for (const pk of preMigration[tbl].pks) {
-        assert.ok(actualPks.includes(pk), `Pre-existing PK ${pk} missing in ${tbl}`);
-      }
-    }
+    const expectedPks = expectedSeededPks[tbl] ?? preMigration[tbl].pks;
+    assert.equal(actualPks.length, expectedPks.length, `Exact row count mismatch in ${tbl}`);
+    assert.deepEqual(actualPks, expectedPks, `Exact PK set mismatch in ${tbl}`);
   }
 
   // Verify foreign-key relationships & important persisted values
@@ -866,6 +882,54 @@ test('D1–D4: API boundary validation (suggestTerms, Flash/Reasoning Chat), cod
     assert.equal(qFallback.options.length, 4);
     assert.equal(qFallback.options[qFallback.correct_index], '部署');
     assert.ok(qFallback.options.every((o) => typeof o === 'string' && o.trim().length > 0));
+
+    // A. Root items is malformed (items: null) -> safe local fallback, no crash
+    setGeminiFetchOverrideForTest(async (url) => {
+      if (String(url).includes('/models?')) return okModelsRes();
+      return new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ items: null }) }] } }] }),
+        { status: 200 }
+      );
+    });
+    const [qNullRoot] = await generateQuests(
+      [{ original_term: 'Cache', tw_traditional: '快取', pinyin: 'kuài qǔ' }],
+      'it'
+    );
+    assert.equal(qNullRoot.options.length, 4);
+    assert.equal(qNullRoot.options[qNullRoot.correct_index], '快取');
+    assert.ok(qNullRoot.options.every((o) => typeof o === 'string' && o.trim().length > 0));
+
+    // B. Item wrong is malformed (wrong: null) and out-of-range index -> ignored safely, local fallback works
+    setGeminiFetchOverrideForTest(async (url) => {
+      if (String(url).includes('/models?')) return okModelsRes();
+      return new Response(
+        JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  items: [
+                    { i: 0, wrong: null },
+                    { i: 99, wrong: ['不該使用'] },
+                    { i: -1, wrong: ['也不該使用'] },
+                  ],
+                }),
+              }],
+            },
+          }],
+        }),
+        { status: 200 }
+      );
+    });
+    const [qNullWrong] = await generateQuests(
+      [{ original_term: 'Latency', tw_traditional: '延遲', pinyin: 'yán chí' }],
+      'it'
+    );
+    assert.equal(qNullWrong.options.length, 4);
+    assert.equal(qNullWrong.options[qNullWrong.correct_index], '延遲');
+    assert.ok(!qNullWrong.options.includes('不該使用'));
+    assert.ok(!qNullWrong.options.includes('也不該使用'));
+    assert.ok(qNullWrong.options.every((o) => typeof o === 'string' && o.trim().length > 0));
   } finally {
     await flushAndClearQuotaTimerForTest();
     setGeminiFetchOverrideForTest(undefined);

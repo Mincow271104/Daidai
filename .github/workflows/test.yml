@@ -32,7 +32,7 @@ jobs:
         run: npm ci
 
       - name: Install minimal Python dependencies for GPU auth tests
-        run: python -m pip install --upgrade pip && pip install "fastapi>=0.110.0" "python-multipart>=0.0.9"
+        run: python -m pip install --upgrade pip && pip install --no-deps -r tests/requirements-gpu-auth.txt
 
       - name: Run automated tests
         run: npm test
