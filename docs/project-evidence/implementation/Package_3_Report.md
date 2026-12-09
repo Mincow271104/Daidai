@@ -4,10 +4,11 @@
 **Proposal Traceability:** [Proposal_Traceability.md](../final-submission/Proposal_Traceability.md)  
 **Code Branch:** `feature/package-3-database-learning` (branched from `feature/package-2-ai-security` @ `b9a9b331e27a8d05bb35de19ca3f6b2a550a9c69`)  
 **Code Commit SHA (Initial):** [`4981cfcfa2fb65ddaf486e2f07e8852b504bfda6`](https://github.com/Mincow271104/Daidai/commit/4981cfcfa2fb65ddaf486e2f07e8852b504bfda6) (Ubuntu CI [`48345242879`](https://github.com/Mincow271104/Daidai/actions/runs/48345242879))  
-**Code Commit SHA (Review Corrections):** [`ff55094d9a0b8ba3d2b9ed440069e77e2cb0d125`](https://github.com/Mincow271104/Daidai/commit/ff55094d9a0b8ba3d2b9ed440069e77e2cb0d125)  
-**Latest Ubuntu CI Run:** [`48350849674`](https://github.com/Mincow271104/Daidai/actions/runs/48350849674) (`completed`, `success`, 33s)
+**Code Commit SHA (Review Corrections 1):** [`ff55094d9a0b8ba3d2b9ed440069e77e2cb0d125`](https://github.com/Mincow271104/Daidai/commit/ff55094d9a0b8ba3d2b9ed440069e77e2cb0d125) (Ubuntu CI [`48350849674`](https://github.com/Mincow271104/Daidai/actions/runs/48350849674))  
+**Code Commit SHA (Final Corrections):** [`e4363ceb0976838d9c8307afd659691ee64cebb8`](https://github.com/Mincow271104/Daidai/commit/e4363ceb0976838d9c8307afd659691ee64cebb8)  
+**Latest Ubuntu CI Run:** [`48353827190`](https://github.com/Mincow271104/Daidai/actions/runs/48353827190) (`completed`, `success`, 34s)
 
-**Review Status:** `CORRECTIONS IMPLEMENTED — AWAITING INDEPENDENT REVIEW`
+**Review Status:** `FINAL CORRECTIONS IMPLEMENTED — AWAITING INDEPENDENT ACCEPTANCE`
 
 ---
 
@@ -75,3 +76,43 @@ Following independent source-level review of commit `4981cfc`, five correction g
 ### Group E — Dependency Audit, Expanded Test Suite & CI
 - **E1 (`npm audit` & Safe `npm audit fix`):** Pre-fix `npm audit --json` reported 9 vulnerabilities (2 critical `cross-spawn`/`shell-quote`, 1 high `ws`, 6 moderate). Running `npm audit fix` (without `--force`) updated 4 packages in `package-lock.json` and resolved all critical and high issues. Post-fix `npm audit --json` reports 5 moderate residual vulnerabilities (`minimatch` via `@expo/fingerprint` -> `expo@~57.0.34`, where `--force` would downgrade to `expo@52.0.49` and break SDK 57; and `uuid` via dev-only `@expo/ngrok`). Residual moderate advisories are documented as accepted risk.
 - **E2/E3 (Expanded Tests & Ubuntu CI):** Extended `tests/package3_learning_test.mjs` to 7 test cases covering 14-table migrations, 4-tuple identity, `not_due` vs `review`, category-safe offline distractors with mocked `fetch`, `phrase_role` end-to-end persistence, D1–D4 API boundary validation/capability/diagnostics checks, and FSRS/2-chunk reorder invariants. Ubuntu CI Run [`48350849674`](https://github.com/Mincow271104/Daidai/actions/runs/48350849674) passed in 33s.
+
+---
+
+## 4. Final Review Corrections
+
+A second independent review of `ff55094` identified remaining implementation and verification gaps. All were resolved in commit [`e4363ceb0976838d9c8307afd659691ee64cebb8`](https://github.com/Mincow271104/Daidai/commit/e4363ceb0976838d9c8307afd659691ee64cebb8):
+
+### A. Strict 4-Tuple Vocabulary Identity & Database Migration v3 (`src/database/dueQueries.ts`, `src/database/migrations.ts`, `src/screens/FieldScreen.tsx`)
+- **Review Finding & Root Cause:** `findVocabularyByIdentityWithDb()` still permitted `rTw === normTw || rTwTerm === normTw` fallback and matched on `(scope, kind, normalized_key)` when `twTraditional` was empty; `insertVocabularyWithDb()` fell back to `item.tw_term`; and `idx_vocab_identity_tw` was added inside `migrateV1ToV2()` while `LATEST_SCHEMA_VERSION` remained `2` (so existing `user_version = 2` databases would never create the index).
+- **Final Implementation:**
+  - `findVocabularyByIdentityWithDb()` now strictly requires non-empty `normalized_key` and non-empty `tw_traditional`, matching `tw_traditional` only (`tw_term` fallback removed); missing `tw_traditional` returns `null`.
+  - `insertVocabularyWithDb()` uses `item.tw_traditional` directly without substituting `item.tw_term`, preserving existing IDs, FSRS state, quest history, and metadata on duplicates.
+  - Updated `FieldScreen.tsx` to pass `'domain'` explicitly to `termExists()`.
+  - Added transactional, idempotent `migrateV2ToV3()` creating non-unique `idx_vocab_identity_tw ON vocabulary(scope, kind, normalized_key, tw_traditional)` and setting `LATEST_SCHEMA_VERSION = 3` (`PRAGMA user_version = 3` only on commit; rolls back to `2` on failure).
+
+### B. Conservative Category Matching & Cache Validation (`src/services/offlineQuiz.ts`, `src/screens/QuestScreen.tsx`)
+- **Review Finding & Root Cause:** `CATEGORY_EQUIVALENCE_GROUPS` included `'other'`, and `validateDistractorCache()` accepted cached entries with missing `category` even when `expectedCategory` was supplied.
+- **Final Implementation:**
+  - Removed `'other'` from `CATEGORY_EQUIVALENCE_GROUPS` (only `daily`, `general`, and `communication` remain mutually compatible; `'other'`, specialized fields, and custom categories match strictly on exact normalized category).
+  - `validateDistractorCache()` now strictly rejects missing/empty/invalid/incompatible `category` entries whenever `expectedCategory` is supplied, and `buildOfflineDomainQuests()` passes `targetCat` into cache validation and only persists entries with non-empty `category`.
+  - Extracted `buildOfflineReviewSessionQuests()` in `src/services/offlineQuiz.ts` and wired `QuestScreen.tsx` to call it directly so tests exercise the exact production orchestration helper with zero Gemini HTTP calls.
+
+### C. AI Validators & Mixed-Language Preservation (`src/services/api.ts`, `src/services/validators.ts`, `src/services/guardrails.ts`)
+- **Review Finding & Root Cause:** `suggestTerms()` returned `r.terms ?? []` without calling `validateVocabTerm()`; Flash `sendAiChatMessage()` did not call `validateAiChatResponse()`; Reasoning `primary_phrase.role` was not mapped into `extractValidPhraseRole()`; and `cleanChineseSentence()` stripped all standalone English words (`/\b[a-zA-Z]+\b/g`), breaking `LINE Pay`, `Slack`, and `API`.
+- **Final Implementation:**
+  - `validateVocabTerm()` now also rejects CJK characters in `pinyin` and non-string `vi`. `suggestTerms()` validates the root `terms` array and every item, filters invalid items with a diagnostic warning (`appendDiagnostic`), and throws if all returned items are invalid.
+  - Both Flash and Reasoning `sendAiChatMessage()` paths now enforce `validateAiChatResponse()` (preserving zero-bloat explanation-only replies with empty `tw`/`pinyin`/`vi`) and extract valid `phrase_role` values.
+  - Removed `/\b[a-zA-Z]+\b/g` from `cleanChineseSentence()`, restricted parenthetical stripping to Vietnamese diacritics (`/\([^)]*[À-ỹ][^)]*\)/g`), added `议`/`资` to `UNAMBIGUOUS_S2T_MAP`, and applied `normalizeSafeTraditionalCjk()` consistently in both Flash and Reasoning paths without touching Pinyin or Vietnamese/English fields.
+
+### D. Repository Integration Tests, Clean Mocks & Dependency Audit (`tests/package3_learning_test.mjs`, `src/services/quotaTracker.ts`)
+- **Review Finding & Root Cause:** `phrase_role` tests used raw SQL instead of `insertAiChatMessage()` / `getAiChatMessages()`; `QuotaTracker` emitted `DB mock not expected` warnings during API boundary tests; and `npm audit` residual advisories needed full documentation.
+- **Final Implementation:**
+  - Wired `tests/package3_learning_test.mjs` to a real `node:sqlite` `DatabaseSync` adapter for `database/schema` and removed the `database/repository` mock, exercising the actual `insertAiChatMessage()` and `getAiChatMessages()` repository functions and eliminating all `DB mock not expected` warnings.
+  - Added `flushAndClearQuotaTimerForTest()` in `src/services/quotaTracker.ts` to prevent open debounce timers across tests.
+  - Strengthened the 14-table legacy migration test to assert exact primary keys across all 14 tables plus `v2 -> v3` upgrade and rollback-on-failure.
+  - Documented the `npm audit` / `npm audit --json` results (exit `1`; 5 moderate residual advisories, 0 high, 0 critical) in [Package_3_Dependency_Audit.md](../testing/Package_3_Dependency_Audit.md) and [Package_3_npm_audit.json](../testing/Package_3_npm_audit.json).
+
+### Remaining Limitations
+- Node `node:sqlite` (`DatabaseSync`) tests verify SQLite schema, migrations, FSRS, and repository SQL logic deterministically, but are not equivalent to `expo-sqlite` on physical iOS/Android hardware (`T-P3-07`, `NOT TESTED` per owner build policy).
+- Packages 4 & 5 remain `PLANNED` (not started).
