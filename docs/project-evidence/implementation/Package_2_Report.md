@@ -30,8 +30,10 @@
 - **Secret Audit:** Untracked `.env` (`git rm --cached .env`), added `.env` and `server/gpu_auth_config.json` to `.gitignore`, and created `.env.example`. `git log --all -p -- .env` showed 5 historical lines with non-empty `EXPO_PUBLIC_GEMINI_API_KEY=`; owner key rotation in Google AI Studio is required (history was not rewritten).
 - **Local GPU Auth (`server/gpu_server.py`):** Enforces persistent Bearer authentication (`DAIDAI_GPU_TOKEN` or `server/gpu_auth_config.json`) on LAN and Cloudflare Tunnel traffic (detecting proxy headers `CF-Connecting-IP`, `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `X-Forwarded-Host` and non-loopback `Host`), while keeping direct localhost no-auth dev mode unless `DAIDAI_REQUIRE_AUTH=1`. Updated `load_or_create_bearer_token()` to **fail safely** (`RuntimeError` with non-secret message) if persisting a newly generated token to `gpu_auth_config.json` fails.
 
-### E. iOS IPA Workflow Dispatch (`build-ios.yml`)
-- Triggered `Build iOS IPA (Free Sideload)` on `feature/package-2-ai-security` (`b9a9b33`): Run ID [`48338194124`](https://github.com/Mincow271104/Daidai/actions/runs/48338194124). At report time, GitHub Actions reports `status: queued` (`runner_id: null`, `steps: []`) after 10 minutes waiting for a `macos-26` runner; artifact ID and expiry are pending runner acquisition.
+### E. iOS IPA Workflow Dispatch (`build-ios.yml`) & Revised Build Policy
+- Triggered `Build iOS IPA (Free Sideload)` on `feature/package-2-ai-security` (`b9a9b33`): Run ID [`48338194124`](https://github.com/Mincow271104/Daidai/actions/runs/48338194124).
+- **GitHub Hosted Runner Incident:** GitHub reported a hosted `macos-26` (ARM64) runner acquisition failure (*"The job was not acquired by Runner of type hosted even after multiple attempts"*, *"Internal server error"*, *"Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times"*). No Xcode compilation steps ran, and no IPA artifact was produced — this was a GitHub infrastructure failure, not an application build failure.
+- **Owner-Approved Build Policy:** Until Packages 1–5 and one consolidated UX polish session are completed, iOS IPA (`build-ios.yml`) and Android EAS APK builds are intentionally deferred; automated verification runs on `ubuntu-latest` (`test.yml`).
 
 ---
 
