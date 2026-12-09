@@ -3,21 +3,24 @@ import { View, Text, StyleSheet, Pressable, Animated } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { AIQuest } from '../types';
+import { UserFsrsRating } from '../services/fsrs';
 import { speakChinese } from '../utils/speak';
 
 interface QuestCardProps {
   quest: AIQuest;
-  onAnswer: (selectedIndex: number, isCorrect: boolean, timeTakenMs: number) => void;
+  onAnswer: (selectedIndex: number, isCorrect: boolean, timeTakenMs: number, rating: UserFsrsRating) => void;
   englishTerm: string;
 }
 
 export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
   const [selected, setSelected] = useState<number | null>(null);
   const [revealed, setRevealed] = useState(false);
+  const [selfCheckRevealed, setSelfCheckRevealed] = useState(false);
   const [timeLeft, setTimeLeft] = useState(30);
   const startTime = useRef(Date.now());
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const revealedRef = useRef(false);
+  const submittedRef = useRef(false);
   const shakeAnim = useRef(new Animated.Value(0)).current;
   const opacityAnim = useRef(new Animated.Value(0)).current;
 
@@ -135,15 +138,28 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
     setAvailableChunks(quest.chunks_shuffled ? [...quest.chunks_shuffled] : []);
   }, [quest.chunks_shuffled]);
 
-  const handleContinue = useCallback(() => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    if (pendingAnswerRef.current) {
-      const { selectedIndex, isCorrect, timeTakenMs } = pendingAnswerRef.current;
-      onAnswer(selectedIndex, isCorrect, timeTakenMs);
-    } else {
-      onAnswer(-1, false, 30000);
-    }
-  }, [onAnswer]);
+  const handleSubmitWithRating = useCallback(
+    (rating: UserFsrsRating) => {
+      if (submittedRef.current) return;
+      submittedRef.current = true;
+      Haptics.selectionAsync();
+
+      if (quest.kind === 'self_check') {
+        const isCorrect = rating !== 'again';
+        const timeTaken = Date.now() - startTime.current;
+        onAnswer(isCorrect ? 0 : -1, isCorrect, timeTaken, rating);
+        return;
+      }
+
+      if (pendingAnswerRef.current) {
+        const { selectedIndex, isCorrect, timeTakenMs } = pendingAnswerRef.current;
+        onAnswer(selectedIndex, isCorrect, timeTakenMs, isCorrect ? rating : 'again');
+      } else {
+        onAnswer(-1, false, 30000, 'again');
+      }
+    },
+    [onAnswer, quest.kind]
+  );
 
   useEffect(() => {
     Animated.timing(opacityAnim, { toValue: 1, duration: 300, useNativeDriver: true }).start();
@@ -156,6 +172,7 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
   }, [quest.kind, quest.audio_text, playAudio]);
 
   useEffect(() => {
+    if (quest.kind === 'self_check') return;
     timerRef.current = setInterval(() => {
       setTimeLeft((t) => {
         if (t <= 1) {
@@ -187,7 +204,9 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
   const timerColor = timeLeft > 15 ? '#10B981' : timeLeft > 5 ? '#F59E0B' : '#EF4444';
 
   const kindLabel =
-    quest.kind === 'reorder'
+    quest.kind === 'self_check'
+      ? 'Thẻ tự kiểm tra'
+      : quest.kind === 'reorder'
       ? 'Sắp xếp cụm'
       : quest.kind === 'fill_blank'
       ? 'Điền chỗ trống'
@@ -205,11 +224,50 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
         <View style={styles.badge}>
           <Text style={styles.badgeText}>{kindLabel}</Text>
         </View>
-        <Text style={[styles.timer, { color: timerColor }]}>{timeLeft}s</Text>
+        {quest.kind !== 'self_check' ? (
+          <Text style={[styles.timer, { color: timerColor }]}>{timeLeft}s</Text>
+        ) : null}
       </View>
 
-      {/* ── BÀI SẮP XẾP CỤM (REORDER) ── */}
-      {quest.kind === 'reorder' ? (
+      {/* ── FLASHCARD SELF-CHECK FALLBACK (OFFLINE-FIRST) ── */}
+      {quest.kind === 'self_check' ? (
+        <View style={styles.selfCheckSection}>
+          <View style={styles.sentenceCard}>
+            <View style={styles.revealedAnswerHeader}>
+              <Text style={styles.blankedSentenceText}>{quest.target_sentence || quest.question}</Text>
+              {quest.audio_text ? (
+                <Pressable style={styles.revealedSpeakerBtn} onPress={playAudio} hitSlop={8}>
+                  <Feather name="volume-2" size={18} color="#6366F1" />
+                </Pressable>
+              ) : null}
+            </View>
+            {selfCheckRevealed ? (
+              <View style={{ marginTop: 10 }}>
+                {quest.prompt_pinyin ? (
+                  <Text style={styles.sentencePinyinText}>{quest.prompt_pinyin}</Text>
+                ) : null}
+                {quest.prompt_text ? (
+                  <Text style={[styles.optionViText, { marginTop: 6, fontSize: 15 }]}>
+                    {quest.prompt_text}
+                  </Text>
+                ) : null}
+              </View>
+            ) : (
+              <Pressable
+                style={[styles.continueBtn, { marginTop: 16 }]}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  setSelfCheckRevealed(true);
+                  setRevealed(true);
+                }}
+              >
+                <Feather name="eye" size={16} color="#FFFFFF" />
+                <Text style={styles.continueBtnText}>Xem đáp án</Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      ) : quest.kind === 'reorder' ? (
         <View style={styles.reorderSection}>
           <Text style={styles.reorderPrompt}>{quest.prompt_text}</Text>
           {quest.prompt_pinyin ? (
@@ -639,13 +697,40 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
         </View>
       )}
 
-      {/* ── NÚT TIẾP TỤC: Hiện khi đã trả lời xong để người dùng chủ động xem pinyin, nghĩa và nghe phát âm ── */}
-      {revealed && (
-        <Pressable style={styles.continueBtn} onPress={handleContinue}>
+      {/* ── FSRS RATING BAR / CONTINUE ACTION ── */}
+      {quest.kind === 'self_check' && selfCheckRevealed ? (
+        <View style={styles.fsrsBar}>
+          <Pressable style={[styles.fsrsBtn, styles.fsrsBtnAgain]} onPress={() => handleSubmitWithRating('again')}>
+            <Text style={styles.fsrsBtnAgainText}>Quên</Text>
+          </Pressable>
+          <Pressable style={[styles.fsrsBtn, styles.fsrsBtnHard]} onPress={() => handleSubmitWithRating('hard')}>
+            <Text style={styles.fsrsBtnHardText}>Khó</Text>
+          </Pressable>
+          <Pressable style={[styles.fsrsBtn, styles.fsrsBtnGood]} onPress={() => handleSubmitWithRating('good')}>
+            <Text style={styles.fsrsBtnGoodText}>Tốt</Text>
+          </Pressable>
+          <Pressable style={[styles.fsrsBtn, styles.fsrsBtnEasy]} onPress={() => handleSubmitWithRating('easy')}>
+            <Text style={styles.fsrsBtnEasyText}>Dễ</Text>
+          </Pressable>
+        </View>
+      ) : revealed && pendingAnswerRef.current?.isCorrect ? (
+        <View style={styles.fsrsBar}>
+          <Pressable style={[styles.fsrsBtn, styles.fsrsBtnHard]} onPress={() => handleSubmitWithRating('hard')}>
+            <Text style={styles.fsrsBtnHardText}>Khó</Text>
+          </Pressable>
+          <Pressable style={[styles.fsrsBtn, styles.fsrsBtnGood]} onPress={() => handleSubmitWithRating('good')}>
+            <Text style={styles.fsrsBtnGoodText}>Tốt (Tiếp)</Text>
+          </Pressable>
+          <Pressable style={[styles.fsrsBtn, styles.fsrsBtnEasy]} onPress={() => handleSubmitWithRating('easy')}>
+            <Text style={styles.fsrsBtnEasyText}>Dễ</Text>
+          </Pressable>
+        </View>
+      ) : revealed ? (
+        <Pressable style={styles.continueBtn} onPress={() => handleSubmitWithRating('again')}>
           <Text style={styles.continueBtnText}>Tiếp tục</Text>
           <Feather name="arrow-right" size={18} color="#FFFFFF" />
         </Pressable>
-      )}
+      ) : null}
     </Animated.View>
   );
 }
@@ -942,6 +1027,60 @@ const styles = StyleSheet.create({
   continueBtnText: {
     color: '#FFFFFF',
     fontSize: 16,
+    fontWeight: '800',
+  },
+  selfCheckSection: {
+    marginTop: 4,
+  },
+  fsrsBar: {
+    marginTop: 18,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  fsrsBtn: {
+    flex: 1,
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fsrsBtnAgain: {
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+  },
+  fsrsBtnAgainText: {
+    color: '#B91C1C',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  fsrsBtnHard: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+  },
+  fsrsBtnHardText: {
+    color: '#B45309',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  fsrsBtnGood: {
+    backgroundColor: '#6366F1',
+    flex: 1.35,
+  },
+  fsrsBtnGoodText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  fsrsBtnEasy: {
+    backgroundColor: '#D1FAE5',
+    borderWidth: 1,
+    borderColor: '#6EE7B7',
+  },
+  fsrsBtnEasyText: {
+    color: '#047857',
+    fontSize: 14,
     fontWeight: '800',
   },
 });

@@ -291,12 +291,21 @@ export const OFFLINE_PHRASES: OfflinePhrase[] = [
   },
   {
     id: 's_11',
-    vi: 'Tôi muốn làm thẻ ngân hàng.',
-    tw: '我想辦銀行卡。',
-    pinyin: 'wǒ xiǎng bàn yín háng kǎ.',
-    en: 'I want to apply for a bank card.',
+    vi: 'Tôi muốn làm thẻ ngân hàng (thẻ tài chính).',
+    tw: '我想辦金融卡。',
+    pinyin: 'wǒ xiǎng bàn jīn róng kǎ.',
+    en: 'I want to apply for a bank debit card.',
     category: 'shopping',
-    keywords: ['làm thẻ ngân hàng', 'mở tài khoản ngân hàng', 'làm thẻ'],
+    keywords: ['làm thẻ ngân hàng', 'thẻ tài chính', 'mở tài khoản ngân hàng', 'làm thẻ'],
+  },
+  {
+    id: 's_11b',
+    vi: 'Tôi muốn làm thẻ rút tiền ATM.',
+    tw: '我想辦提款卡。',
+    pinyin: 'wǒ xiǎng bàn tí kuǎn kǎ.',
+    en: 'I want to apply for an ATM card.',
+    category: 'shopping',
+    keywords: ['làm thẻ atm', 'thẻ rút tiền', 'rút tiền ngân hàng'],
   },
 
   // ─── 4. CÔNG NGHỆ THÔNG TIN & LẬP TRÌNH (IT) ──────────────────────────────

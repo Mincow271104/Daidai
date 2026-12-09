@@ -11,17 +11,22 @@ import { ApiKeySettingsModal } from '../components/ApiKeySettingsModal';
 import { useMascotStore } from '../store/mascotStore';
 import { useVocabularyStore } from '../store/vocabularyStore';
 import { useFieldStore } from '../store/fieldStore';
-import { recordAnswer } from '../services/fsrs';
+import { recordAnswer, UserFsrsRating } from '../services/fsrs';
 import {
   insertQuestHistory,
   getQuestStreak,
   recordQuestCompletion,
   getDueVocabulary,
+  getDueVocabularyCount,
   getOldVocabulary,
   getAllVocabulary,
   getTotalStats,
+  updateVocabularyDistractors,
 } from '../database/repository';
-import { generateQuests, generateSentenceQuests } from '../services/api';
+import {
+  buildOfflineCommunicationQuests,
+  buildOfflineDomainQuests,
+} from '../services/offlineQuiz';
 import { cancelStreakSaverAlert } from '../services/notifications';
 import { getRandomPhrase } from '../constants/phrases';
 import { VocabularyItem, AIQuest } from '../types';
@@ -63,16 +68,16 @@ export function QuestScreen() {
   const refreshCounts = useCallback(async () => {
     try {
       const allWords = await getAllVocabulary(activeTab);
-      const dueWords = await getDueVocabulary(5, activeTab);
+      const totalDueCount = await getDueVocabularyCount(activeTab);
       const stats = await getTotalStats(activeTab);
-      setDueCount(dueWords.length);
+      setDueCount(totalDueCount);
       setVocabStats(stats);
       setHasOldWords(allWords.length > 0);
       setStreak(await getQuestStreak());
       setMascotState(
         'idle',
-        dueWords.length > 0
-          ? `Hôm nay bạn có ${dueWords.length} câu cần củng cố phản xạ!`
+        totalDueCount > 0
+          ? `Hôm nay bạn có ${totalDueCount} câu cần củng cố phản xạ!`
           : 'Hôm nay bạn đã ôn tập rất tốt!'
       );
     } catch (err: any) {
@@ -122,9 +127,14 @@ export function QuestScreen() {
 
         let quests: AIQuest[] = [];
         if (activeTab === 'communication') {
-          quests = await generateSentenceQuests(vocabs);
+          quests = await buildOfflineCommunicationQuests(vocabs, allWords);
         } else {
-          quests = await generateQuests(vocabs, field);
+          quests = await buildOfflineDomainQuests(
+            vocabs,
+            allWords,
+            field,
+            updateVocabularyDistractors
+          );
         }
 
         setSessions(vocabs.map((vocab, i) => ({ vocab, quest: quests[i] })));
@@ -166,11 +176,11 @@ export function QuestScreen() {
   };
 
   const handleAnswer = useCallback(
-    async (selectedIndex: number, isCorrect: boolean, timeTakenMs: number) => {
+    async (selectedIndex: number, isCorrect: boolean, timeTakenMs: number, rating: UserFsrsRating) => {
       const current = sessions[currentIndex];
       if (!current) return;
 
-      await recordAnswer(current.vocab.id, isCorrect, timeTakenMs);
+      await recordAnswer(current.vocab.id, isCorrect, timeTakenMs, rating);
 
       let questType: 'listening' | 'multiple_choice' | 'reorder' = 'multiple_choice';
       if (current.quest.kind === 'listen_to_tw' || current.quest.kind === 'listen_to_vi') {

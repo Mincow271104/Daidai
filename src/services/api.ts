@@ -47,6 +47,9 @@ import {
   getGeminiHttpDiagnostics,
 } from './geminiTransport';
 import { validateTaiwanOutput } from './guardrails';
+import { getAvailableModelsForKey, invalidateModelCapabilitiesCache } from './modelCapabilities';
+import { appendDiagnostic } from './diagnostics';
+import { shuffleReorderChunks, buildSelfCheckQuest } from './offlineQuiz';
 import {
   initializeQuotaLedger,
   recordGeminiRequest,
@@ -77,6 +80,7 @@ let cachedLocalGpuUrl = '';
 
 export function setCustomUserKeys(keys: string[]): void {
   customUserKeys = keys.map((k) => k.trim()).filter(Boolean);
+  invalidateModelCapabilitiesCache();
   console.log(`[Gemini] Đã nạp ${customUserKeys.length} API Key từ bộ nhớ an toàn`);
 }
 
@@ -637,7 +641,11 @@ async function callGemini<T>(
 
   let lastError = '';
   let hadQuotaExceeded = false;
-  const activeModels =
+  let logicalCallCount = 1;
+  let httpAttemptCount = 0;
+  let retryCount = 0;
+  const callStartedAt = Date.now();
+  const baseModels =
     overrideModels && overrideModels.length > 0 ? [...overrideModels] : [...MODEL_POOL];
 
   const transportHooks = {
@@ -654,6 +662,7 @@ async function callGemini<T>(
   const totalKeysToTry = Math.max(1, keys.length);
   for (let k = 0; k < totalKeysToTry; k++) {
     const currentKey = getActiveGeminiKey();
+    const activeModels = await getAvailableModelsForKey(currentKey, baseModels);
     let keySucceeded = false;
     let quotaHitOnThisKey = false;
 
@@ -675,6 +684,7 @@ async function callGemini<T>(
       }
 
       try {
+        httpAttemptCount += 1;
         const res = await executeGeminiJsonPost(
           {
             model,
@@ -697,6 +707,8 @@ async function callGemini<T>(
           // Nếu lỗi 400 do model dự phòng không hỗ trợ thinkingConfig/thinkingLevel, thử lại riêng không có thinking
           if (res.status === 400 && thinkingLevel && (body.includes('thinkingConfig') || body.includes('thinkingLevel') || body.includes('Unknown field'))) {
             console.warn(`[Gemini] Model ${model} không hỗ trợ thinkingLevel="${thinkingLevel}". Tự động thử lại không kèm thinkingConfig...`);
+            httpAttemptCount += 1;
+            retryCount += 1;
             const retryRes = await executeGeminiJsonPost(
               {
                 model,
@@ -719,12 +731,25 @@ async function callGemini<T>(
               const retryRaw = retryData?.candidates?.[0]?.content?.parts?.[0]?.text;
               if (retryRaw) {
                 const parsed = cleanAndParseJson<T>(retryRaw);
+                let warnings: string[] | undefined;
                 if (parsed && typeof parsed === 'object') {
                   const guard = validateTaiwanOutput(parsed as any);
                   if (!guard.valid) {
+                    warnings = guard.warnings;
                     console.warn('[TaiwanGuard]', guard.warnings.join(', '));
                   }
                 }
+                appendDiagnostic({
+                  timestamp: Date.now(),
+                  logicalCallCount,
+                  httpAttemptCount,
+                  retryCount,
+                  model,
+                  status: retryRes.status,
+                  latencyMs: Date.now() - callStartedAt,
+                  cacheHit: false,
+                  guardrailWarnings: warnings,
+                });
                 if (i > 0) {
                   activeModels.splice(i, 1);
                   activeModels.unshift(model);
@@ -750,6 +775,17 @@ async function callGemini<T>(
             console.warn(`[Gemini] Model ${model} gặp lỗi status ${res.status}, chuyển model kế tiếp...`);
             continue;
           }
+          appendDiagnostic({
+            timestamp: Date.now(),
+            logicalCallCount,
+            httpAttemptCount,
+            retryCount,
+            model,
+            status: res.status,
+            latencyMs: Date.now() - callStartedAt,
+            cacheHit: false,
+            errorCategory: `http_${res.status}`,
+          });
           throw new Error(lastError);
         }
 
@@ -763,12 +799,25 @@ async function callGemini<T>(
 
         try {
           const parsed = cleanAndParseJson<T>(raw);
+          let warnings: string[] | undefined;
           if (parsed && typeof parsed === 'object') {
             const guard = validateTaiwanOutput(parsed as any);
             if (!guard.valid) {
+              warnings = guard.warnings;
               console.warn('[TaiwanGuard]', guard.warnings.join(', '));
             }
           }
+          appendDiagnostic({
+            timestamp: Date.now(),
+            logicalCallCount,
+            httpAttemptCount,
+            retryCount,
+            model,
+            status: res.status,
+            latencyMs: Date.now() - callStartedAt,
+            cacheHit: false,
+            guardrailWarnings: warnings,
+          });
           // Đưa model thành công lên đầu danh sách cục bộ
           if (i > 0) {
             activeModels.splice(i, 1);
@@ -784,6 +833,17 @@ async function callGemini<T>(
       } catch (e: any) {
         lastError = e?.message ?? String(e);
         if (lastError.includes('Network request failed') || lastError.includes('Failed to fetch')) {
+          appendDiagnostic({
+            timestamp: Date.now(),
+            logicalCallCount,
+            httpAttemptCount,
+            retryCount,
+            model,
+            status: null,
+            latencyMs: Date.now() - callStartedAt,
+            cacheHit: false,
+            errorCategory: 'network_failure',
+          });
           throw new Error('Không có kết nối Internet. Vui lòng kiểm tra lại kết nối Wi-Fi hoặc 4G/5G.');
         }
         console.warn(`[Gemini] Model ${model} gặp ngoại lệ (${lastError}), đang đổi model...`);
@@ -2952,23 +3012,22 @@ export async function generateSentenceQuests(
     const kind = eligibleKinds[Math.floor(Math.random() * eligibleKinds.length)];
 
     if (kind === 'reorder' && chunks.length >= 2) {
-      let shuffled = shuffle([...chunks]);
-      // Đảm bảo không trùng 100% thứ tự ban đầu nếu có từ 3 cụm
-      if (chunks.length > 2 && shuffled.every((c, idx) => c === chunks[idx])) {
-        shuffled = shuffle([...chunks]);
+      const reordered = shuffleReorderChunks(chunks);
+      if (reordered.valid) {
+        quests.push({
+          kind: 'reorder',
+          prompt_text: s.vi || s.original_term,
+          prompt_pinyin: s.pinyin,
+          question: 'Sắp xếp các cụm từ theo đúng thứ tự câu tiếng Trung:',
+          options: [],
+          correct_index: 0,
+          chunks_shuffled: reordered.shuffled,
+          answer_chunks: chunks,
+          target_sentence: s.tw_traditional,
+        });
+      } else {
+        quests.push(buildSelfCheckQuest(s));
       }
-
-      quests.push({
-        kind: 'reorder',
-        prompt_text: s.vi || s.original_term,
-        prompt_pinyin: s.pinyin,
-        question: 'Sắp xếp các cụm từ theo đúng thứ tự câu tiếng Trung:',
-        options: [],
-        correct_index: 0,
-        chunks_shuffled: shuffled,
-        answer_chunks: chunks,
-        target_sentence: s.tw_traditional,
-      });
     } else if (kind === 'fill_blank' && chunks.length >= 2) {
       const blankIndex = Math.floor(Math.random() * chunks.length);
       const targetChunk = chunks[blankIndex];

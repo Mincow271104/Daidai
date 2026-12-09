@@ -1,0 +1,16 @@
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+
+const root = path.resolve(import.meta.dirname, '..');
+
+console.log('=== Running Package 2 Security Suite ===');
+execFileSync(process.execPath, ['tests/package2_security_test.mjs'], {
+  cwd: root,
+  stdio: 'inherit',
+});
+
+console.log('=== Running Package 3 Database, FSRS, Offline Quiz & AI Validation Suite ===');
+execFileSync(process.execPath, ['--test', 'tests/package3_learning_test.mjs'], {
+  cwd: root,
+  stdio: 'inherit',
+});

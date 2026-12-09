@@ -13,6 +13,13 @@ import {
   AiChatFeedback,
 } from '../types';
 import { normalizeSearchText, levenshteinDistance, cleanChineseText } from '../utils/similarity';
+import { normalizeVocabularyKey } from '../utils/vocabNormalize';
+import {
+  buildStatusCaseSql,
+  getDueVocabularyCountWithDb,
+  getDueVocabularyRowsWithDb,
+  termExistsWithDb,
+} from './dueQueries';
 import { Topic, registerTopics, DEFAULT_TOPICS } from '../constants/topics';
 import { Field, setCustomFieldsCache } from '../constants/fields';
 import 'react-native-get-random-values';
@@ -56,13 +63,14 @@ export async function insertVocabulary(
   const scope = item.scope ?? 'domain';
   const kind = item.kind ?? 'term';
   const topic = (item.topic && item.topic.trim()) ? item.topic.trim() : 'other';
+  const normalized_key = item.normalized_key || normalizeVocabularyKey(item.original_term);
 
   await db.runAsync(
     `INSERT INTO vocabulary (
       id, original_term, tw_term, tw_traditional, cn_simplified, pinyin, vi, category,
       context_sentence, context_note, captured_at, source, scope, kind, topic, chunks,
-      natural_tw, natural_pinyin, natural_note
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      natural_tw, natural_pinyin, natural_note, distractors_json, normalized_key
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       item.original_term,
@@ -83,6 +91,8 @@ export async function insertVocabulary(
       item.natural_tw ?? null,
       item.natural_pinyin ?? null,
       item.natural_note ?? null,
+      item.distractors_json ?? null,
+      normalized_key,
     ]
   );
 
@@ -101,24 +111,36 @@ export async function insertVocabulary(
     scope,
     kind,
     topic,
+    normalized_key,
   };
+}
+
+export async function updateVocabularyDistractors(
+  vocabId: string,
+  distractorsJson: string
+): Promise<void> {
+  const db = await getReadyDatabase();
+  await db.runAsync(`UPDATE vocabulary SET distractors_json = ? WHERE id = ?`, [
+    distractorsJson,
+    vocabId,
+  ]);
 }
 
 export async function getAllVocabulary(
   scope?: 'domain' | 'communication'
 ): Promise<VocabularyItem[]> {
   const db = await getReadyDatabase();
+  const now = Date.now();
   let query = `
     SELECT v.*,
-      CASE WHEN (SELECT q.is_correct FROM quest_history q
-                 WHERE q.vocab_id = v.id ORDER BY q.completed_at DESC LIMIT 1) = 1
-           THEN 'mastered' ELSE 'review' END AS status
+      ${buildStatusCaseSql()}
     FROM vocabulary v
+    LEFT JOIN fsrs_state f ON v.id = f.vocab_id
   `;
-  const params: any[] = [];
+  const params: any[] = [now];
 
   if (scope) {
-    query += ` WHERE v.scope = ? `;
+    query += ` WHERE COALESCE(v.scope, 'domain') = ? `;
     params.push(scope);
   }
 
@@ -174,43 +196,19 @@ export async function lookupLocalVocabulary(term: string): Promise<VocabularyIte
   return row ? mapVocabRow(row) : null;
 }
 
+export async function getDueVocabularyCount(
+  scope?: 'domain' | 'communication'
+): Promise<number> {
+  const db = await getReadyDatabase();
+  return getDueVocabularyCountWithDb(db, scope);
+}
+
 export async function getDueVocabulary(
   limit: number = 5,
   scope?: 'domain' | 'communication'
 ): Promise<VocabularyItem[]> {
   const db = await getReadyDatabase();
-  const now = Date.now();
-  let query = `
-    SELECT v.*,
-      CASE WHEN (SELECT q.is_correct FROM quest_history q
-                 WHERE q.vocab_id = v.id ORDER BY q.completed_at DESC LIMIT 1) = 1
-           THEN 'mastered' ELSE 'review' END AS status
-    FROM vocabulary v
-    JOIN fsrs_state f ON v.id = f.vocab_id
-    WHERE (
-      f.next_review <= ?
-      OR (
-        SELECT q.is_correct FROM quest_history q
-        WHERE q.vocab_id = v.id ORDER BY q.completed_at DESC LIMIT 1
-      ) = 0
-    )
-  `;
-  const params: any[] = [now];
-
-  if (scope) {
-    query += ` AND v.scope = ? `;
-    params.push(scope);
-  }
-
-  query += `
-    ORDER BY
-      CASE WHEN (SELECT q.is_correct FROM quest_history q WHERE q.vocab_id = v.id ORDER BY q.completed_at DESC LIMIT 1) = 0 THEN 0 ELSE 1 END,
-      f.next_review ASC
-    LIMIT ?
-  `;
-  params.push(limit);
-
-  const rows = await db.getAllAsync<any>(query, params);
+  const rows = await getDueVocabularyRowsWithDb(db, limit, scope);
   return rows.map(mapVocabRow);
 }
 
@@ -479,17 +477,12 @@ export async function getTotalStats(
   scope?: 'domain' | 'communication'
 ): Promise<{ total: number; mastered: number; due: number }> {
   const all = await getAllVocabulary(scope);
-  const mastered = all.filter((v) => v.status === 'mastered').length;
-  return { total: all.length, mastered, due: all.length - mastered };
+  const due = all.filter((v) => v.status === 'review').length;
+  return { total: all.length, mastered: all.length - due, due };
 }
 
 export function normalizeTerm(str: string): string {
-  if (!str) return '';
-  return str
-    .trim()
-    .toLowerCase()
-    .replace(/[.,/#!$%^&*;:{}=\-_`~()?]/g, '')
-    .replace(/\s+/g, ' ');
+  return normalizeVocabularyKey(str);
 }
 
 export async function termExists(
@@ -499,31 +492,7 @@ export async function termExists(
   scope?: 'domain' | 'communication'
 ): Promise<boolean> {
   const db = await getReadyDatabase();
-  const norm = normalizeTerm(originalTerm);
-  const normTw = (twTraditional || '').trim();
-  if (!norm && !normTw) return false;
-
-  let query = `SELECT original_term, tw_traditional, tw_term FROM vocabulary`;
-  const conditions: string[] = [];
-  const params: any[] = [];
-  if (kind) {
-    conditions.push(`kind = ?`);
-    params.push(kind);
-  }
-  if (scope) {
-    conditions.push(`COALESCE(scope, 'domain') = ?`);
-    params.push(scope);
-  }
-  if (conditions.length > 0) {
-    query += ` WHERE ` + conditions.join(' AND ');
-  }
-
-  const rows = await db.getAllAsync<{ original_term: string; tw_traditional?: string; tw_term?: string }>(query, params);
-  return rows.some((r) => {
-    if (norm && normalizeTerm(r.original_term) === norm) return true;
-    if (normTw && (r.tw_traditional?.trim() === normTw || r.tw_term?.trim() === normTw)) return true;
-    return false;
-  });
+  return termExistsWithDb(db, originalTerm, kind, twTraditional, scope);
 }
 
 // ─── Settings & Cache ──────────────────────────────────────────
@@ -1550,10 +1519,14 @@ export async function pruneAiChatSessions(keepCount = 5): Promise<void> {
 
 export async function getAiChatMessages(sessionId: string): Promise<AiChatMessage[]> {
   const db = await getReadyDatabase();
-  return await db.getAllAsync<AiChatMessage>(
+  const rows = await db.getAllAsync<any>(
     `SELECT * FROM ai_chat_messages WHERE session_id = ? ORDER BY created_at ASC`,
     [sessionId]
   );
+  return rows.map((row) => ({
+    ...row,
+    phrase_role: row.phrase_role ?? undefined,
+  }));
 }
 
 export async function insertAiChatMessage(
@@ -1563,8 +1536,8 @@ export async function insertAiChatMessage(
   const id = uuidv4();
   const now = Date.now();
   await db.runAsync(
-    `INSERT INTO ai_chat_messages (id, session_id, role, content, tw, pinyin, vi, explanation, metadata, created_at, feedback, feedback_note)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO ai_chat_messages (id, session_id, role, content, tw, pinyin, vi, explanation, phrase_role, metadata, created_at, feedback, feedback_note)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       msg.session_id,
@@ -1574,6 +1547,7 @@ export async function insertAiChatMessage(
       msg.pinyin ?? null,
       msg.vi ?? null,
       msg.explanation ?? null,
+      msg.phrase_role ?? null,
       msg.metadata ?? null,
       now,
       msg.feedback ?? 0,

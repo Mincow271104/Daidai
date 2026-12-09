@@ -1,0 +1,343 @@
+import { AIQuest, VocabularyItem } from '../types';
+
+export interface DistractorItem {
+  tw: string;
+  pinyin?: string;
+  vi?: string;
+  category?: string;
+  source?: string;
+}
+
+export interface DistractorCachePayload {
+  version: 1;
+  items: DistractorItem[];
+}
+
+const CATEGORY_FALLBACK_DISTRACTORS: Record<string, DistractorItem[]> = {
+  it: [
+    { tw: '伺服器', pinyin: 'sì fú qì', vi: 'Máy chủ', category: 'it', source: 'category_fallback' },
+    { tw: '資料庫', pinyin: 'zī liào kù', vi: 'Cơ sở dữ liệu', category: 'it', source: 'category_fallback' },
+    { tw: '程式碼', pinyin: 'chéng shì mǎ', vi: 'Mã nguồn', category: 'it', source: 'category_fallback' },
+    { tw: '除錯', pinyin: 'chú cuò', vi: 'Gỡ lỗi', category: 'it', source: 'category_fallback' },
+  ],
+  medical: [
+    { tw: '掛號', pinyin: 'guà hào', vi: 'Đăng ký khám', category: 'medical', source: 'category_fallback' },
+    { tw: '處方箋', pinyin: 'chǔ fāng jiān', vi: 'Đơn thuốc', category: 'medical', source: 'category_fallback' },
+    { tw: '健保卡', pinyin: 'jiàn bǎo kǎ', vi: 'Thẻ bảo hiểm y tế', category: 'medical', source: 'category_fallback' },
+    { tw: '診所', pinyin: 'zhěn suǒ', vi: 'Phòng khám', category: 'medical', source: 'category_fallback' },
+  ],
+  manufacturing: [
+    { tw: '品管', pinyin: 'pǐn guǎn', vi: 'Kiểm soát chất lượng', category: 'manufacturing', source: 'category_fallback' },
+    { tw: '產線', pinyin: 'chǎn xiàn', vi: 'Dây chuyền sản xuất', category: 'manufacturing', source: 'category_fallback' },
+    { tw: '良率', pinyin: 'liáng lǜ', vi: 'Tỷ lệ đạt chuẩn', category: 'manufacturing', source: 'category_fallback' },
+    { tw: '模具', pinyin: 'mó jù', vi: 'Khuôn mẫu', category: 'manufacturing', source: 'category_fallback' },
+  ],
+  business: [
+    { tw: '報價單', pinyin: 'bào jià dān', vi: 'Bảng báo giá', category: 'business', source: 'category_fallback' },
+    { tw: '合約', pinyin: 'hé yuē', vi: 'Hợp đồng', category: 'business', source: 'category_fallback' },
+    { tw: '會議記錄', pinyin: 'huì yì jì lù', vi: 'Biên bản họp', category: 'business', source: 'category_fallback' },
+    { tw: '截止日期', pinyin: 'jié zhǐ rì qī', vi: 'Hạn chót', category: 'business', source: 'category_fallback' },
+  ],
+  hospitality: [
+    { tw: '訂房', pinyin: 'dìng fáng', vi: 'Đặt phòng', category: 'hospitality', source: 'category_fallback' },
+    { tw: '退房', pinyin: 'tuì fáng', vi: 'Trả phòng', category: 'hospitality', source: 'category_fallback' },
+    { tw: '櫃檯', pinyin: 'guì tái', vi: 'Quầy lễ tân', category: 'hospitality', source: 'category_fallback' },
+    { tw: '收據', pinyin: 'shōu jù', vi: 'Biên lai', category: 'hospitality', source: 'category_fallback' },
+  ],
+  daily: [
+    { tw: '捷運站', pinyin: 'jié yùn zhàn', vi: 'Trạm tàu điện', category: 'daily', source: 'category_fallback' },
+    { tw: '便利商店', pinyin: 'biàn lì shāng diàn', vi: 'Cửa hàng tiện lợi', category: 'daily', source: 'category_fallback' },
+    { tw: '統一發票', pinyin: 'tǒng yī fā piào', vi: 'Hóa đơn thống nhất', category: 'daily', source: 'category_fallback' },
+    { tw: '行動電源', pinyin: 'xíng dòng diàn yuán', vi: 'Sạc dự phòng', category: 'daily', source: 'category_fallback' },
+  ],
+};
+
+function shuffleArray<T>(arr: T[]): T[] {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+/**
+ * Validate and parse stored distractors_json without fabricating missing fields.
+ */
+export function validateDistractorCache(
+  rawJson: string | null | undefined,
+  answerTw: string
+): DistractorItem[] {
+  if (!rawJson || typeof rawJson !== 'string') return [];
+  try {
+    const parsed = JSON.parse(rawJson);
+    const list: any[] = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object' && Array.isArray(parsed.items)
+        ? parsed.items
+        : [];
+
+    const seen = new Set<string>([answerTw.trim()]);
+    const valid: DistractorItem[] = [];
+    for (const item of list) {
+      if (!item || typeof item.tw !== 'string') continue;
+      const tw = item.tw.trim();
+      if (!tw || seen.has(tw)) continue;
+      seen.add(tw);
+      valid.push({
+        tw,
+        pinyin: typeof item.pinyin === 'string' && item.pinyin.trim() ? item.pinyin.trim() : undefined,
+        vi: typeof item.vi === 'string' && item.vi.trim() ? item.vi.trim() : undefined,
+        category: typeof item.category === 'string' ? item.category : undefined,
+        source: typeof item.source === 'string' ? item.source : 'cache',
+      });
+    }
+    return valid;
+  } catch {
+    return [];
+  }
+}
+
+export function serializeDistractorCache(items: DistractorItem[]): string {
+  const payload: DistractorCachePayload = {
+    version: 1,
+    items,
+  };
+  return JSON.stringify(payload);
+}
+
+/**
+ * Guarantee meaningful chunk reordering:
+ * - Returns valid: false if < 2 chunks or all chunks are identical.
+ * - For 2 distinct chunks, always swaps them so shuffled !== original.
+ * - For >= 3 chunks, guarantees shuffled.join('') !== answerChunks.join('').
+ */
+export function shuffleReorderChunks(answerChunks: string[]): {
+  shuffled: string[];
+  valid: boolean;
+} {
+  const clean = answerChunks.map((c) => c.trim()).filter(Boolean);
+  if (clean.length < 2) {
+    return { shuffled: [], valid: false };
+  }
+  if (new Set(clean).size < 2) {
+    return { shuffled: [], valid: false };
+  }
+  if (clean.length === 2) {
+    return { shuffled: [clean[1], clean[0]], valid: true };
+  }
+
+  const originalJoined = clean.join('');
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const candidate = shuffleArray(clean);
+    if (candidate.join('') !== originalJoined) {
+      return { shuffled: candidate, valid: true };
+    }
+  }
+  // Deterministic rotation fallback
+  return { shuffled: [...clean.slice(1), clean[0]], valid: true };
+}
+
+export function buildSelfCheckQuest(vocab: VocabularyItem): AIQuest {
+  const targetTw = (vocab.natural_tw || vocab.tw_traditional || vocab.tw_term).trim();
+  const targetPinyin = (vocab.natural_pinyin || vocab.pinyin || '').trim();
+  const targetVi = (vocab.vi || vocab.original_term || '').trim();
+
+  return {
+    kind: 'self_check',
+    question: targetTw,
+    prompt_text: targetVi || vocab.context_sentence || targetTw,
+    target_sentence: targetTw,
+    prompt_pinyin: targetPinyin || undefined,
+    options: [targetTw],
+    options_vi: targetVi ? [targetVi] : undefined,
+    options_pinyin: targetPinyin ? [targetPinyin] : undefined,
+    correct_index: 0,
+    audio_text: targetTw,
+  };
+}
+
+function collectLocalDistractors(
+  vocab: VocabularyItem,
+  poolVocabs: VocabularyItem[],
+  fallbackCategory: string
+): DistractorItem[] {
+  const answerTw = (vocab.tw_traditional || vocab.tw_term).trim();
+  const cached = validateDistractorCache(vocab.distractors_json, answerTw);
+  const seenTw = new Set<string>([answerTw, ...cached.map((c) => c.tw)]);
+  const assembled = [...cached];
+
+  // 2. Same category / scope entries from local saved vocabulary
+  const targetCat = (vocab.category || fallbackCategory || 'general').toLowerCase();
+  const sameCategory = poolVocabs.filter((p) => {
+    const pTw = (p.tw_traditional || p.tw_term).trim();
+    if (!pTw || seenTw.has(pTw)) return false;
+    const pCat = (p.category || '').toLowerCase();
+    return pCat === targetCat || (p.scope || 'domain') === (vocab.scope || 'domain');
+  });
+
+  for (const item of sameCategory) {
+    const tw = (item.tw_traditional || item.tw_term).trim();
+    if (seenTw.has(tw)) continue;
+    seenTw.add(tw);
+    assembled.push({
+      tw,
+      pinyin: item.pinyin || undefined,
+      vi: item.vi || item.original_term || undefined,
+      category: item.category,
+      source: 'local_vocab',
+    });
+    if (assembled.length >= 3) break;
+  }
+
+  // 3. Category-matched local fallback pool (never cross-contaminate into unrelated or custom categories)
+  if (assembled.length < 3 && CATEGORY_FALLBACK_DISTRACTORS[targetCat]) {
+    for (const fb of CATEGORY_FALLBACK_DISTRACTORS[targetCat]) {
+      if (seenTw.has(fb.tw)) continue;
+      seenTw.add(fb.tw);
+      assembled.push(fb);
+      if (assembled.length >= 3) break;
+    }
+  }
+
+  return assembled.slice(0, 3);
+}
+
+/**
+ * Offline-first domain quest builder (zero Gemini API calls).
+ */
+export async function buildOfflineDomainQuests(
+  vocabs: VocabularyItem[],
+  poolVocabs: VocabularyItem[],
+  field: string,
+  persistDistractorsFn?: (vocabId: string, distractorsJson: string) => Promise<void>
+): Promise<AIQuest[]> {
+  const results: AIQuest[] = [];
+
+  for (const vocab of vocabs) {
+    const answerTw = (vocab.tw_traditional || vocab.tw_term).trim();
+    const answerVi = (vocab.vi || vocab.original_term || '').trim();
+    const hadValidCache = validateDistractorCache(vocab.distractors_json, answerTw).length >= 2;
+    const distractors = collectLocalDistractors(vocab, poolVocabs, field);
+
+    if (!hadValidCache && distractors.length >= 2 && persistDistractorsFn) {
+      await persistDistractorsFn(vocab.id, serializeDistractorCache(distractors)).catch(() => {});
+    }
+
+    if (distractors.length < 2) {
+      results.push(buildSelfCheckQuest(vocab));
+      continue;
+    }
+
+    const useViOptions = Boolean(answerVi) && distractors.every((d) => Boolean(d.vi));
+    if (useViOptions) {
+      const optionObjs = shuffleArray([
+        { text: answerVi, pinyin: vocab.pinyin || '', vi: answerVi, isAnswer: true },
+        ...distractors.slice(0, 3).map((d) => ({
+          text: d.vi!,
+          pinyin: d.pinyin || '',
+          vi: d.vi!,
+          isAnswer: false,
+        })),
+      ]);
+      results.push({
+        kind: 'tw_to_vi',
+        question: answerTw,
+        prompt_text: answerTw,
+        prompt_pinyin: vocab.pinyin || undefined,
+        options: optionObjs.map((o) => o.text),
+        options_pinyin: optionObjs.map((o) => o.pinyin),
+        options_vi: optionObjs.map((o) => o.vi),
+        correct_index: optionObjs.findIndex((o) => o.isAnswer),
+        audio_text: answerTw,
+      });
+    } else {
+      const optionObjs = shuffleArray([
+        { text: answerTw, pinyin: vocab.pinyin || '', vi: answerVi, isAnswer: true },
+        ...distractors.slice(0, 3).map((d) => ({
+          text: d.tw,
+          pinyin: d.pinyin || '',
+          vi: d.vi || '',
+          isAnswer: false,
+        })),
+      ]);
+      results.push({
+        kind: 'en_to_tw',
+        question: answerVi || vocab.original_term,
+        prompt_text: answerVi || vocab.original_term,
+        options: optionObjs.map((o) => o.text),
+        options_pinyin: optionObjs.map((o) => o.pinyin),
+        options_vi: optionObjs.map((o) => o.vi),
+        correct_index: optionObjs.findIndex((o) => o.isAnswer),
+        audio_text: answerTw,
+      });
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Offline-first communication quest builder (zero Gemini API calls).
+ */
+export async function buildOfflineCommunicationQuests(
+  vocabs: VocabularyItem[],
+  poolVocabs: VocabularyItem[]
+): Promise<AIQuest[]> {
+  const results: AIQuest[] = [];
+
+  for (const vocab of vocabs) {
+    const answerTw = (vocab.natural_tw || vocab.tw_traditional || vocab.tw_term).trim();
+    const answerPinyin = (vocab.natural_pinyin || vocab.pinyin || '').trim();
+    const answerVi = (vocab.vi || vocab.original_term || '').trim();
+
+    if (vocab.chunks && vocab.chunks.length >= 2) {
+      const reordered = shuffleReorderChunks(vocab.chunks);
+      if (reordered.valid) {
+        results.push({
+          kind: 'reorder',
+          question: answerVi || vocab.context_sentence || answerTw,
+          prompt_text: answerVi || vocab.context_sentence || answerTw,
+          target_sentence: answerTw,
+          prompt_pinyin: answerPinyin || undefined,
+          chunks_shuffled: reordered.shuffled,
+          answer_chunks: vocab.chunks.map((c) => c.trim()).filter(Boolean),
+          options: [answerTw],
+          correct_index: 0,
+          audio_text: answerTw,
+        });
+        continue;
+      }
+    }
+
+    const distractors = collectLocalDistractors(vocab, poolVocabs, vocab.topic || 'daily');
+    if (distractors.length < 2 || !answerVi || !distractors.every((d) => Boolean(d.vi))) {
+      results.push(buildSelfCheckQuest(vocab));
+      continue;
+    }
+
+    const optionObjs = shuffleArray([
+      { text: answerVi, pinyin: answerPinyin, vi: answerVi, isAnswer: true },
+      ...distractors.slice(0, 3).map((d) => ({
+        text: d.vi!,
+        pinyin: d.pinyin || '',
+        vi: d.vi!,
+        isAnswer: false,
+      })),
+    ]);
+
+    results.push({
+      kind: 'tw_to_vi',
+      question: answerTw,
+      prompt_text: answerTw,
+      prompt_pinyin: answerPinyin || undefined,
+      options: optionObjs.map((o) => o.text),
+      options_pinyin: optionObjs.map((o) => o.pinyin),
+      options_vi: optionObjs.map((o) => o.vi),
+      correct_index: optionObjs.findIndex((o) => o.isAnswer),
+      audio_text: answerTw,
+    });
+  }
+
+  return results;
+}

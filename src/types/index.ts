@@ -21,6 +21,8 @@ export interface VocabularyItem {
   natural_tw?: string;
   natural_pinyin?: string;
   natural_note?: string;
+  distractors_json?: string;
+  normalized_key?: string;
 }
 
 export interface FSRSState {
@@ -75,7 +77,7 @@ export interface AIQuest {
   question: string;
   options: string[];
   correct_index: number;
-  kind?: 'en_to_tw' | 'tw_to_vi' | 'listen_to_tw' | 'listen_to_vi' | 'reorder' | 'fill_blank';
+  kind?: 'en_to_tw' | 'tw_to_vi' | 'listen_to_tw' | 'listen_to_vi' | 'reorder' | 'fill_blank' | 'self_check';
   audio_text?: string;
   prompt_text?: string;
   target_sentence?: string;
