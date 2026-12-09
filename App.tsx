@@ -45,7 +45,7 @@ function resolveNotificationRoute(data: unknown): keyof RootTabParamList | null 
   if (type === 'evening_quest' || type === 'streak_saver') return 'Quests';
   if (type === 'morning_phrase') return 'Vocab';
   if (type === 'quota_warning') return 'Home';
-  return 'Home';
+  return null;
 }
 
 const Tab = createBottomTabNavigator<RootTabParamList>();

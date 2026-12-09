@@ -495,7 +495,8 @@ export function normalizeTerm(str: string): string {
 export async function termExists(
   originalTerm: string,
   kind?: 'term' | 'sentence',
-  twTraditional?: string
+  twTraditional?: string,
+  scope?: 'domain' | 'communication'
 ): Promise<boolean> {
   const db = await getReadyDatabase();
   const norm = normalizeTerm(originalTerm);
@@ -503,10 +504,18 @@ export async function termExists(
   if (!norm && !normTw) return false;
 
   let query = `SELECT original_term, tw_traditional, tw_term FROM vocabulary`;
+  const conditions: string[] = [];
   const params: any[] = [];
   if (kind) {
-    query += ` WHERE kind = ?`;
+    conditions.push(`kind = ?`);
     params.push(kind);
+  }
+  if (scope) {
+    conditions.push(`COALESCE(scope, 'domain') = ?`);
+    params.push(scope);
+  }
+  if (conditions.length > 0) {
+    query += ` WHERE ` + conditions.join(' AND ');
   }
 
   const rows = await db.getAllAsync<{ original_term: string; tw_traditional?: string; tw_term?: string }>(query, params);

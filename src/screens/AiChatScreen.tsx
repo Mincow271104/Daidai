@@ -394,7 +394,7 @@ export function AiChatScreen() {
         tw.length <= 4 && !/[，。！？,?!]/.test(tw) ? 'term' : 'sentence';
       const originalTerm = msg.vi?.trim() || tw;
 
-      const exists = await termExists(originalTerm, kind, tw);
+      const exists = await termExists(originalTerm, kind, tw, 'communication');
       if (exists) {
         showToast('Đã có trong Kho từ vựng!');
         return;
