@@ -1,0 +1,11 @@
+# Mapping from Original Round 3 Work Packages (WP-01..WP-08) to Five Approved Implementation Packages
+
+> **Note:** [DaiDai_2.0_Final_Blueprint.md](./DaiDai_2.0_Final_Blueprint.md) preserves the original eight-work-package (`WP-01` through `WP-08`) Round 3 architecture plan verbatim. For semester execution and incremental GitHub review, the Project Owner and Advisor grouped those eight work packages into five implementation Packages:
+
+| Approved Package | Original Round 3 Work Package(s) | Scope Summary |
+|---|---|---|
+| **Package 1** | **WP-01** *(Android Build, Expo Compatibility, and Core Bug Fixes)* | Expo SDK 57 compatibility, `eas.json` Android APK profile, startup Field Store hydration, custom fields in picker, Conversation `turn_count` & Pass 2 persistence, AI Chat vocab/modal/session fixes, notification navigation & `quest_time`, docs & dead-code cleanup. |
+| **Package 2** *(Planned)* | **WP-02** *(Security, BYOK, SecureStore, and Local GPU Authentication)* | `expo-secure-store` API key migration, `x-goog-api-key` header, `.env` client fallback removal, Git history secret audit, and persistent Bearer authentication for `server/gpu_server.py`. |
+| **Package 3** *(Planned)* | **WP-03** *(Database Migration, Automated Testing, and AI Validation)* + **WP-05** *(Offline-First Quiz Engine and FSRS Improvement)* | Versioned `PRAGMA user_version` SQLite migrations, `phrase_role`, `distractors_json`, composite deduplication, automated unit/integration tests, Taiwan Guardrails, unified FSRS due queries, streamlined `Hard / Good / Easy` + auto-`Again` rating bar, and offline quiz engine. |
+| **Package 4** *(Planned)* | **WP-04** *(Speech Processing Reliability)* + **WP-07** *(Context-Aware Conversation and Situational Roleplay)* | Empirical 16 kHz vs 44.1 kHz audio preset benchmarking, recorder/file cleanup, non-blocking FastAPI Whisper inference, 2-turn conversation context, polite/casual register, and situational roleplay expansion. |
+| **Package 5** *(Planned)* | **WP-06** *(Learning Analytics, Vocabulary Backup, and Personalization)* + **WP-08** *(Pronunciation Attempt History and Live AI Evaluation)* | Learning analytics dashboard, vocabulary export/import backup, pronunciation attempt history, and final academic evaluation. |

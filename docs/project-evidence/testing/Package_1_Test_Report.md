@@ -2,7 +2,8 @@
 
 **Date:** 2026-12-09  
 **Code Branch:** `feature/package-1-app-foundation`  
-**Code Commit SHA:** `3f17d47863966525941994e2098b9271938dffb8`
+**Latest Code Commit SHA:** `4cee4f708c010545de86f3014242cd4405723ad0`  
+**Base `master` Commit:** `5c997ad`
 
 ---
 
@@ -10,18 +11,20 @@
 
 | Check | Reported result | Status |
 |---|---|---|
-| TypeScript (`npx tsc --noEmit`) | Exit 0 | Passed |
-| Expo Doctor (`npx expo-doctor`) | 21/21 checks passed (Exit 0) | Passed |
-| Expo public config (`npx expo config --type public`) | Exit 0 | Passed |
+| TypeScript (`npx tsc --noEmit`) | Exit 0 (re-run after review fixes `4cee4f7`) | Passed |
+| Expo Doctor (`npx expo-doctor`) | 21/21 checks passed, Exit 0 (re-run after review fixes `4cee4f7`) | Passed |
+| Expo public config (`npx expo config --type public`) | Exit 0 (verified on `3f17d47`, `app.json` unchanged in `4cee4f7`) | Passed |
 | Android APK build (`eas build --platform android --profile preview --non-interactive`) | EAS Project ID missing (`EAS_BUILD_EXIT=1`) | Blocked |
 | Physical-device regression | Not executed | Pending |
 | iOS physical build | Not executed | Pending |
+
+> **Verification Note:** TypeScript compilation confirms static type safety only; it does not verify runtime SQLite query behavior, React Navigation transitions, or physical-device notification delivery.
 
 ---
 
 ## 2. Executed Commands & Sanitized Logs
 
-### TypeScript & Expo Doctor
+### Post-Review TypeScript & Expo Doctor (`4cee4f7`)
 ```powershell
 npx tsc --noEmit
 # TSC_EXIT=0
@@ -32,7 +35,7 @@ npx expo-doctor
 # DOCTOR_EXIT=0
 ```
 
-### Expo Public Config
+### Expo Public Config (`3f17d47`)
 ```powershell
 npx expo config --type public
 # Exited with code 0; validated SDK 57.0.0, userInterfaceStyle: "light",
@@ -63,9 +66,9 @@ npx eas-cli@latest build --platform android --profile preview --non-interactive
 2. Switching between built-in fields and user-created custom fields in `FieldPickerModal`.
 3. Conversation session `turn_count` increments by exactly `1` per inserted message.
 4. Background Pass 2 (`chunks`, `terms`, `natural_note`) persists across leaving and reopening a conversation.
-5. AI Chat vocabulary saving deduplicates via `termExists`, sets `scope: 'communication'`, and preserves available `vi`/metadata.
+5. AI Chat vocabulary saving deduplicates via `termExists(..., 'communication')` without blocking identical terms stored in `domain`, sets `scope: 'communication'`, and preserves available `vi`/metadata.
 6. `WordContextModal` in AI Chat uses the active field from `useFieldStore`.
 7. AI Chat session switching does not trigger repeated `loadSessions` loops.
-8. Notification tap navigation works for foreground, background, and cold-start launches without duplicate navigation.
+8. Notification tap navigation works for `evening_quest`/`streak_saver` → `Quests`, `morning_phrase` → `Vocab`, `quota_warning` → `Home`, and ignores `'test'` / unknown / malformed payloads without unintended navigation.
 9. Changing `quest_time` updates the scheduled evening quest notification time.
 10. Android `.apk` installation and startup on physical device after `eas init`.

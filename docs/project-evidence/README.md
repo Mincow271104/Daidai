@@ -9,8 +9,10 @@ This directory stores the academic development evidence, architecture blueprint,
 
 ## Directory Structure
 
-- `architecture/` — Approved DaiDai 2.0 Round 3 final architecture blueprint.
-- `prompts/` — Exact package prompts given to the implementation agent (Packages 2–5 are `PLANNED — NOT YET IMPLEMENTED`).
+- `architecture/`
+  - `DaiDai_2.0_Final_Blueprint.md` — Full archival Round 3 Final Consolidated Architecture Blueprint (`WP-01` through `WP-08`).
+  - `WP_to_Package_Mapping.md` — Mapping from the original eight Round 3 Work Packages to the five approved implementation Packages.
+- `prompts/` — Exact verbatim package prompts given to the implementation agent (Packages 2–5 are `PLANNED — NOT YET IMPLEMENTED`).
 - `implementation/` — Per-package implementation reports linked to exact code commit SHAs.
 - `testing/` — Per-package verification and test execution reports.
 - `screenshots/` — Real application and AI prompt/result screenshots captured per package (no synthetic placeholders).
