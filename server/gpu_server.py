@@ -52,15 +52,85 @@ for sp in site_packages:
                 except Exception:
                     pass
 
+import json
+import secrets
 import tempfile
 from contextlib import asynccontextmanager
 from typing import Optional
 import numpy as np
 import ctranslate2
 import httpx
-from fastapi import FastAPI, File, Form, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
+
+AUTH_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "gpu_auth_config.json")
+PROXY_HEADERS = ("x-forwarded-for", "cf-connecting-ip", "x-real-ip", "forwarded", "x-forwarded-host")
+LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+
+
+def load_or_create_bearer_token() -> str:
+    env_token = os.environ.get("DAIDAI_GPU_TOKEN", "").strip()
+    if env_token:
+        return env_token
+    if os.path.exists(AUTH_CONFIG_PATH):
+        try:
+            with open(AUTH_CONFIG_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                tok = str(data.get("bearer_token", "")).strip()
+                if tok:
+                    return tok
+        except Exception:
+            pass
+    token = secrets.token_urlsafe(32)
+    try:
+        with open(AUTH_CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump({"bearer_token": token}, f, indent=2)
+    except Exception as e:
+        print(f"[DaiDai AI] Warning: could not persist auth config file: {e}")
+    return token
+
+
+SERVER_BEARER_TOKEN = load_or_create_bearer_token()
+
+
+def is_direct_localhost_request(request: Request) -> bool:
+    if os.environ.get("DAIDAI_REQUIRE_AUTH", "").strip() == "1":
+        return False
+    client_host = request.client.host if request.client else ""
+    if client_host not in LOOPBACK_HOSTS:
+        return False
+    for h in PROXY_HEADERS:
+        if request.headers.get(h):
+            return False
+    host_header = request.headers.get("host", "").strip().lower()
+    if host_header:
+        host_only = host_header.split(":")[0]
+        if host_only.startswith("[") and host_header.startswith("[::1]"):
+            host_only = "::1"
+        if host_only not in LOOPBACK_HOSTS:
+            return False
+    return True
+
+
+def verify_bearer_auth(request: Request) -> None:
+    if is_direct_localhost_request(request):
+        return
+    auth_header = request.headers.get("authorization", "")
+    parts = auth_header.split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        raise HTTPException(
+            status_code=401,
+            detail="Unauthorized: Bearer token required for remote access",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    provided = parts[1].strip()
+    if not provided or not secrets.compare_digest(provided, SERVER_BEARER_TOKEN):
+        raise HTTPException(
+            status_code=401,
+            detail="Unauthorized: Invalid Bearer token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 WHISPER_MODEL_NAME = "large-v3-turbo"
 whisper_model = None
@@ -191,7 +261,7 @@ app.add_middleware(
 )
 
 
-@app.get("/health")
+@app.get("/health", dependencies=[Depends(verify_bearer_auth)])
 async def health():
     return {
         "status": "ready" if whisper_model is not None else "loading",
@@ -203,7 +273,7 @@ async def health():
     }
 
 
-@app.post("/transcribe")
+@app.post("/transcribe", dependencies=[Depends(verify_bearer_auth)])
 async def transcribe(
     audio: UploadFile = File(...),
     language: Optional[str] = Form(None),
@@ -415,6 +485,8 @@ if __name__ == "__main__":
     if args.public:
         tunnel_proc, public_url = start_tunnel()
 
+    print(f"• Auth (LAN / Cloudflare Tunnel): Bearer token required (config: {AUTH_CONFIG_PATH})")
+    print("• Auth (Direct localhost): No-auth local development mode enabled unless DAIDAI_REQUIRE_AUTH=1")
     print("=" * 60)
     print("🚀 DAIDAI LOCAL AI ACCELERATOR (Bilingual EN/VI + zh-TW Practice)")
     print(f"• Thiết bị: {active_device.upper()} ({active_compute_type})")
@@ -426,6 +498,8 @@ if __name__ == "__main__":
     else:
         print(f"• Cấu hình trong file .env: EXPO_PUBLIC_LOCAL_AI_URL=http://{local_ip}:8000")
         print(f"• Mẹo: Chạy 'python gpu_server.py --public' để dùng được qua 4G khi lên lớp!")
+    print(f"• Auth (LAN / Cloudflare Tunnel): Bearer token required (config: {AUTH_CONFIG_PATH})")
+    print("• Auth (Direct localhost): No-auth local development mode enabled unless DAIDAI_REQUIRE_AUTH=1")
     print("=" * 60)
 
     try:

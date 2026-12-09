@@ -8,6 +8,7 @@ import { Feather } from '@expo/vector-icons';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { initDatabase } from './src/database/schema';
+import { ensureGeminiKeysInitialized } from './src/services/api';
 import { useFieldStore } from './src/store/fieldStore';
 import { requestNotificationPermission, syncAllSmartNotifications } from './src/services/notifications';
 import { initNetworkListener } from './src/services/network';
@@ -91,6 +92,7 @@ export default function App() {
     async function setup() {
       try {
         await initDatabase();
+        await ensureGeminiKeysInitialized();
         await useFieldStore.getState().load();
         await requestNotificationPermission();
         await syncAllSmartNotifications();

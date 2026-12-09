@@ -31,6 +31,7 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
 .env*.local
 
 # typescript
@@ -43,6 +44,7 @@ yarn-error.*
 # Binaries and python
 *.exe
 server/cloudflared.exe
+server/gpu_auth_config.json
 __pycache__/
 server/__pycache__/
 *.log

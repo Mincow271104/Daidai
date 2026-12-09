@@ -16,21 +16,29 @@ import {
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import {
-  getSavedApiKeys,
-  setSavedApiKeys,
   getAutoSpeakSetting,
   setAutoSpeakSetting,
   getNotificationSettings,
   setNotificationSettings,
+  getLocalGpuUrlSetting,
+  setLocalGpuUrlSetting,
   NotificationSettings,
 } from '../database/repository';
 import {
+  ensureGeminiKeysInitialized,
   setCustomUserKeys,
+  setLocalGpuUrlCache,
   getGeminiKeys,
   testGeminiApiKey,
   getKeyQuotaInfo,
   KeyQuotaInfo,
 } from '../services/api';
+import {
+  saveSecureGeminiKeys,
+  getLastSecureStoreError,
+  getLocalGpuToken,
+  saveLocalGpuToken,
+} from '../services/secureKeys';
 import { syncAllSmartNotifications } from '../services/notifications';
 import { ensureOnline } from '../services/network';
 
@@ -47,6 +55,9 @@ export function ApiKeySettingsModal({
 }: ApiKeySettingsModalProps) {
   const [keysInput, setKeysInput] = useState('');
   const [activeKeys, setActiveKeys] = useState<string[]>([]);
+  const [localGpuUrl, setLocalGpuUrl] = useState('');
+  const [localGpuToken, setLocalGpuToken] = useState('');
+  const [isSavingGpu, setIsSavingGpu] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [notifSettings, setNotifSettings] = useState<NotificationSettings>({
     eveningEnabled: true,
@@ -85,16 +96,19 @@ export function ApiKeySettingsModal({
 
   const loadSettings = async () => {
     try {
-      const [savedKeys, speakEnabled, notif] = await Promise.all([
-        getSavedApiKeys(),
+      await ensureGeminiKeysInitialized();
+      const [speakEnabled, notif, gpuUrl, gpuToken] = await Promise.all([
         getAutoSpeakSetting(),
         getNotificationSettings(),
+        getLocalGpuUrlSetting(),
+        getLocalGpuToken(),
       ]);
-      const currentAllKeys = getGeminiKeys();
-      const loadedKeys = currentAllKeys.length > 0 ? currentAllKeys : savedKeys;
+      const loadedKeys = getGeminiKeys();
       setActiveKeys(loadedKeys);
       setAutoSpeak(speakEnabled);
       setNotifSettings(notif);
+      setLocalGpuUrl(gpuUrl);
+      setLocalGpuToken(gpuToken);
       setKeysInput('');
 
       const initialMap: Record<string, { status: 'idle' | 'testing' | 'valid' | 'invalid'; message?: string }> = {};
@@ -177,7 +191,7 @@ export function ApiKeySettingsModal({
       }
 
       const combined = Array.from(new Set([...activeKeys, ...validNewKeys]));
-      await setSavedApiKeys(combined);
+      await saveSecureGeminiKeys(combined);
       setCustomUserKeys(combined);
       setActiveKeys(combined);
 
@@ -233,12 +247,32 @@ export function ApiKeySettingsModal({
   };
 
   const handleDeleteKey = async (keyToDelete: string) => {
-    const updated = activeKeys.filter((k) => k !== keyToDelete);
-    setActiveKeys(updated);
-    await setSavedApiKeys(updated);
-    setCustomUserKeys(updated);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-    onSettingsChanged?.();
+    try {
+      const updated = activeKeys.filter((k) => k !== keyToDelete);
+      await saveSecureGeminiKeys(updated);
+      setActiveKeys(updated);
+      setCustomUserKeys(updated);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      onSettingsChanged?.();
+    } catch (err: any) {
+      Alert.alert('Lỗi bộ nhớ bảo mật', err?.message || 'Không thể xóa khóa khỏi SecureStore.');
+    }
+  };
+
+  const handleSaveLocalGpu = async () => {
+    setIsSavingGpu(true);
+    try {
+      await setLocalGpuUrlSetting(localGpuUrl);
+      setLocalGpuUrlCache(localGpuUrl);
+      await saveLocalGpuToken(localGpuToken);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Alert.alert('Đã lưu cấu hình GPU', 'URL và Bearer Token (SecureStore) đã được cập nhật.');
+      onSettingsChanged?.();
+    } catch (err: any) {
+      Alert.alert('Lỗi lưu cấu hình GPU', err?.message || 'Không thể lưu Bearer Token vào SecureStore.');
+    } finally {
+      setIsSavingGpu(false);
+    }
   };
 
   const maskKey = (key: string) => {
@@ -536,8 +570,62 @@ export function ApiKeySettingsModal({
               </View>
 
               <Text style={styles.helperText}>
-                Lấy khóa tại <Text style={styles.helperLink}>aistudio.google.com</Text>
+                BYOK (Bring Your Own Key): Tạo khóa cá nhân miễn phí tại{' '}
+                <Text style={styles.helperLink}>aistudio.google.com</Text>. Khóa được lưu riêng biệt trong{' '}
+                <Text style={styles.helperLink}>SecureStore</Text> và gửi qua header x-goog-api-key.
               </Text>
+              {getLastSecureStoreError() ? (
+                <Text style={[styles.helperText, { color: '#DC2626', marginTop: 4 }]}>
+                  Lỗi SecureStore: {getLastSecureStoreError()}
+                </Text>
+              ) : null}
+            </View>
+
+            {/* Tùy chọn Local GPU Speech Server (Bearer Auth cho LAN / Tunnel) */}
+            <View style={styles.card}>
+              <View style={styles.cardHeader}>
+                <View style={styles.cardIconBox}>
+                  <Feather name="shield" size={18} color="#64748B" />
+                </View>
+                <View style={styles.cardInfo}>
+                  <Text style={styles.cardTitle}>Local GPU Speech Server (Tùy chọn)</Text>
+                </View>
+              </View>
+              <View style={styles.inputContainer}>
+                <View style={styles.inputWrap}>
+                  <TextInput
+                    style={styles.input}
+                    value={localGpuUrl}
+                    onChangeText={setLocalGpuUrl}
+                    placeholder="URL server (VD: https://xxx.trycloudflare.com)"
+                    placeholderTextColor="#94A3B8"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                  />
+                </View>
+                <View style={styles.inputWrap}>
+                  <TextInput
+                    style={styles.input}
+                    value={localGpuToken}
+                    onChangeText={setLocalGpuToken}
+                    placeholder="Bearer Token (từ server/gpu_auth_config.json)"
+                    placeholderTextColor="#94A3B8"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    secureTextEntry
+                  />
+                </View>
+                <Pressable
+                  style={[styles.saveBtn, isSavingGpu && styles.saveBtnDisabled]}
+                  onPress={handleSaveLocalGpu}
+                  disabled={isSavingGpu}
+                >
+                  <Feather name="shield" size={16} color="#FFFFFF" />
+                  <Text style={styles.saveBtnText}>
+                    {isSavingGpu ? 'Đang lưu...' : 'Lưu cấu hình Local GPU'}
+                  </Text>
+                </Pressable>
+              </View>
             </View>
 
             <View style={{ height: 24 }} />

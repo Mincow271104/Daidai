@@ -1,0 +1,94 @@
+/**
+ * Centralized Gemini HTTP transport & attempt instrumentation.
+ * - Sends API keys strictly via the `x-goog-api-key` HTTP header (never in URL query strings).
+ * - Counts every actual outbound HTTP response (including nested retries).
+ * - Does not count pre-connection network failures as provider requests.
+ * - Never stores or logs API keys or credential headers.
+ */
+
+export interface HttpAttemptDiagnostics {
+  totalHttpAttempts: number;
+  retryAttempts: number;
+  rateLimitedCount: number;
+  preConnectionFailures: number;
+  lastStatus: number | null;
+  lastModel: string | null;
+}
+
+export interface GeminiFetchHooks {
+  recordAttempt: (apiKey: string) => void;
+  recordRateLimit: (apiKey: string, bodyText: string) => void;
+  fetchImpl?: typeof fetch;
+}
+
+const diagnostics: HttpAttemptDiagnostics = {
+  totalHttpAttempts: 0,
+  retryAttempts: 0,
+  rateLimitedCount: 0,
+  preConnectionFailures: 0,
+  lastStatus: null,
+  lastModel: null,
+};
+
+export function getGeminiHttpDiagnostics(): HttpAttemptDiagnostics {
+  return { ...diagnostics };
+}
+
+export function resetGeminiHttpDiagnostics(): void {
+  diagnostics.totalHttpAttempts = 0;
+  diagnostics.retryAttempts = 0;
+  diagnostics.rateLimitedCount = 0;
+  diagnostics.preConnectionFailures = 0;
+  diagnostics.lastStatus = null;
+  diagnostics.lastModel = null;
+}
+
+export async function executeGeminiJsonPost(
+  params: {
+    model: string;
+    apiKey: string;
+    body: unknown;
+    timeoutMs?: number;
+    isRetry?: boolean;
+  },
+  hooks: GeminiFetchHooks
+): Promise<{ ok: boolean; status: number; text: string }> {
+  const fetchFn = hooks.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 14000);
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${params.model}:generateContent`;
+
+  try {
+    const res = await fetchFn(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': params.apiKey,
+      },
+      signal: controller.signal,
+      body: JSON.stringify(params.body),
+    });
+
+    // Count actual outbound HTTP responses (never pre-connection network throws)
+    hooks.recordAttempt(params.apiKey);
+    diagnostics.totalHttpAttempts += 1;
+    if (params.isRetry) {
+      diagnostics.retryAttempts += 1;
+    }
+    diagnostics.lastStatus = res.status;
+    diagnostics.lastModel = params.model;
+
+    const text = await res.text();
+    if (res.status === 429) {
+      diagnostics.rateLimitedCount += 1;
+      hooks.recordRateLimit(params.apiKey, text);
+    }
+
+    return { ok: res.ok, status: res.status, text };
+  } catch (err) {
+    diagnostics.preConnectionFailures += 1;
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}

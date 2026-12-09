@@ -1112,9 +1112,9 @@ export async function findOfflinePhraseChinese(
   return bestMatch;
 }
 
-// ─── Cài đặt Quản lý API Key & Tùy chọn Auto-TTS ────────────────
+// ─── Legacy API Key Migration Helpers & Non-Secret Settings ─────────────────
 
-export async function getSavedApiKeys(): Promise<string[]> {
+export async function getLegacySqlApiKeys(): Promise<string[]> {
   const db = await getReadyDatabase();
   const row = await db.getFirstAsync<{ value: string }>(
     `SELECT value FROM app_settings WHERE key = 'gemini_keys';`
@@ -1126,13 +1126,19 @@ export async function getSavedApiKeys(): Promise<string[]> {
     .filter(Boolean);
 }
 
-export async function setSavedApiKeys(keys: string[]): Promise<void> {
+export async function clearLegacySqlApiKeys(): Promise<void> {
   const db = await getReadyDatabase();
-  const val = keys.map((k) => k.trim()).filter(Boolean).join(',');
-  await db.runAsync(
-    `INSERT OR REPLACE INTO app_settings (key, value) VALUES ('gemini_keys', ?);`,
-    [val]
-  );
+  await db.runAsync(`DELETE FROM app_settings WHERE key = 'gemini_keys';`);
+}
+
+export async function getLocalGpuUrlSetting(): Promise<string> {
+  const val = await getSetting('local_gpu_url');
+  return (val || '').trim().replace(/\/$/, '');
+}
+
+export async function setLocalGpuUrlSetting(url: string): Promise<void> {
+  const cleaned = url.trim().replace(/\/$/, '');
+  await setSetting('local_gpu_url', cleaned);
 }
 
 export async function getAutoSpeakSetting(): Promise<boolean> {

@@ -1,9 +1,9 @@
 import { getDatabase, initDatabase } from '../database/schema';
 import { sendQuotaWarningNotification } from './notifications';
 
-// ─── Hạn mức Gemini Free Tier chính thức từ Google AI Studio ──────────────────
-export const GEMINI_RPM_LIMIT = 15; // 15 requests per minute
-export const GEMINI_RPD_LIMIT = 1500; // 1,500 requests per day
+// ─── Advisory Local Quota Estimates (actual limits vary by model & Google AI Studio tier) ──
+export const GEMINI_RPM_LIMIT = 15; // Advisory RPM reference
+export const GEMINI_RPD_LIMIT = 1500; // Advisory RPD reference
 
 export interface KeyQuotaInfo {
   key: string;

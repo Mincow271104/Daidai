@@ -26,7 +26,9 @@ import {
   setFuzzyCache,
   findOfflinePhraseFuzzy,
   findOfflinePhraseChinese,
-  getSavedApiKeys,
+  getLegacySqlApiKeys,
+  clearLegacySqlApiKeys,
+  getLocalGpuUrlSetting,
   getOtherVietnameseMeanings,
   getOtherSentences,
   getSentenceChunksPool,
@@ -35,6 +37,16 @@ import {
   lookupLocalVocabulary,
   getUserTopics,
 } from '../database/repository';
+import {
+  loadAndMigrateGeminiKeys,
+  getLastSecureStoreError,
+  getLocalGpuToken,
+} from './secureKeys';
+import {
+  executeGeminiJsonPost,
+  getGeminiHttpDiagnostics,
+} from './geminiTransport';
+import { validateTaiwanOutput } from './guardrails';
 import {
   recordGeminiRequest,
   recordGemini429,
@@ -54,33 +66,44 @@ export {
   GEMINI_RPM_LIMIT,
   GEMINI_RPD_LIMIT,
   getNextPacificMidnight,
+  getGeminiHttpDiagnostics,
 };
 
-// ─── Cấu hình API Keys & Xoay tua khi hết Quota (Key Rotation) ───────────────
+// ─── Cấu hình API Keys & Xoay tua khi hết Quota (SecureStore BYOK) ───────────
 let customUserKeys: string[] = [];
+let keyInitPromise: Promise<void> | null = null;
+let cachedLocalGpuUrl = '';
 
 export function setCustomUserKeys(keys: string[]): void {
   customUserKeys = keys.map((k) => k.trim()).filter(Boolean);
-  console.log(`[Gemini] Đã nạp ${customUserKeys.length} API Key từ cài đặt người dùng`);
+  console.log(`[Gemini] Đã nạp ${customUserKeys.length} API Key từ bộ nhớ an toàn`);
 }
 
-// Tự động đồng bộ key từ SQLite khi khởi động
-getSavedApiKeys()
-  .then((saved) => {
-    if (saved && saved.length > 0) {
-      setCustomUserKeys(saved);
-    }
-  })
-  .catch(() => {});
+export function setLocalGpuUrlCache(url: string): void {
+  cachedLocalGpuUrl = url.trim().replace(/\/$/, '');
+}
+
+export function ensureGeminiKeysInitialized(): Promise<void> {
+  if (!keyInitPromise) {
+    keyInitPromise = (async () => {
+      const res = await loadAndMigrateGeminiKeys({
+        getLegacyKeys: getLegacySqlApiKeys,
+        clearLegacyKeys: clearLegacySqlApiKeys,
+      });
+      setCustomUserKeys(res.keys);
+      const savedGpuUrl = await getLocalGpuUrlSetting().catch(() => '');
+      if (savedGpuUrl) {
+        setLocalGpuUrlCache(savedGpuUrl);
+      }
+    })().catch((err) => {
+      console.warn('[Gemini] SecureStore initialization warning:', err?.message || err);
+    });
+  }
+  return keyInitPromise;
+}
 
 export function getGeminiKeys(): string[] {
-  const envRaw = process.env.EXPO_PUBLIC_GEMINI_API_KEY ?? '';
-  const envKeys = envRaw
-    .split(',')
-    .map((k: string) => k.trim())
-    .filter(Boolean);
-  const combined = Array.from(new Set([...customUserKeys, ...envKeys]));
-  return combined;
+  return Array.from(new Set(customUserKeys));
 }
 
 let currentKeyIndex = 0;
@@ -125,9 +148,12 @@ export async function testGeminiApiKey(key: string): Promise<KeyValidationResult
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 6500);
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=${trimmed}`,
+      'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
       {
         method: 'GET',
+        headers: {
+          'x-goog-api-key': trimmed,
+        },
         signal: controller.signal,
       }
     );
@@ -171,7 +197,10 @@ let lastWorkingGpuUrl: string | null = null;
 export function getLocalGpuCandidates(): string[] {
   const candidates: string[] = [];
 
-  // 1. Địa chỉ vừa kết nối thành công gần nhất được ưu tiên hàng đầu
+  // 1. Địa chỉ người dùng cấu hình trong app hoặc vừa kết nối thành công gần nhất
+  if (cachedLocalGpuUrl) {
+    candidates.push(cachedLocalGpuUrl);
+  }
   if (lastWorkingGpuUrl) {
     candidates.push(lastWorkingGpuUrl);
   }
@@ -443,9 +472,11 @@ const DISTRACTOR_SCHEMA = {
 const SYSTEM_INSTRUCTION =
   'Bạn là trợ lý học ngôn ngữ song ngữ Anh - Việt - Trung Phồn thể chuẩn Đài Loan (Taiwan Traditional Chinese).\n' +
   'TUYỆT ĐỐI TUÂN THỦ:\n' +
-  '1. KHÔNG BAO GIỜ dùng chữ Hán Giản thể (Simplified Chinese). Luôn dùng Phồn thể Đài Loan.\n' +
-  '2. Pinyin luôn có dấu thanh đầy đủ.\n' +
-  '3. Trả về đúng định dạng JSON được yêu cầu, không kèm thêm lời giải thích nào.';
+  '1. KHÔNG BAO GIỜ dùng chữ Hán Giản thể (Simplified Chinese). Luôn dùng Phồn thể Đài Loan và từ vựng Đài Loan tự nhiên.\n' +
+  '2. Giữ nguyên các từ tiếng Anh chen vào câu nói tự nhiên tại Đài Loan (code-switching như LINE, Slack, API, deploy, bug, server) thay vì dịch cứng sang chữ Hán.\n' +
+  '3. Pinyin luôn có dấu thanh đầy đủ và chính xác; tuyệt đối không bịa Pinyin cho ký tự không phải tiếng Trung.\n' +
+  '4. Khi giải thích cách nói gián tiếp hoặc lịch sự kiểu Đài Loan, giữ thái độ thận trọng (epistemic humility), không khẳng định tuyệt đối ẩn ý.\n' +
+  '5. Trả về đúng định dạng JSON được yêu cầu, không kèm thêm lời giải thích nào.';
 
 const CHINESE_SPEECH_SYSTEM_INSTRUCTION =
   'You are a strict Taiwanese Mandarin (Traditional Chinese) Speech-to-Text engine.\n' +
@@ -565,10 +596,17 @@ async function callGemini<T>(
   customSystem?: string,
   options?: GeminiCallOptions | string[]
 ): Promise<T> {
+  await ensureGeminiKeysInitialized();
+  const secureErr = getLastSecureStoreError();
   const keys = getGeminiKeys();
   if (keys.length === 0) {
+    if (secureErr) {
+      throw new Error(
+        `Không thể truy cập bộ nhớ bảo mật API Key (${secureErr}). Không sử dụng khóa dự phòng không an toàn.`
+      );
+    }
     throw new Error(
-      'Bạn chưa thêm Gemini API Key. Vui lòng bấm biểu tượng Cài đặt (⚙️) ở góc trên để thêm API Key miễn phí nhé!'
+      'Bạn chưa thêm Gemini API Key. Vui lòng bấm biểu tượng Cài đặt (⚙️) ở góc trên để thêm API Key cá nhân (BYOK) nhé!'
     );
   }
 
@@ -597,7 +635,18 @@ async function callGemini<T>(
 
   let lastError = '';
   let hadQuotaExceeded = false;
-  const activeModels = overrideModels && overrideModels.length > 0 ? overrideModels : MODEL_POOL;
+  const activeModels =
+    overrideModels && overrideModels.length > 0 ? [...overrideModels] : [...MODEL_POOL];
+
+  const transportHooks = {
+    recordAttempt: (key: string) => {
+      recordGeminiRequest(key);
+      checkAndNotifyLastKeyQuota(keys, key);
+    },
+    recordRateLimit: (key: string, bodyText: string) => {
+      recordGemini429(key, bodyText);
+    },
+  };
 
   // Lặp qua tất cả API Keys có sẵn (nếu key hiện tại lỗi hoặc hết quota, chuyển sang key tiếp theo)
   const totalKeysToTry = Math.max(1, keys.length);
@@ -608,7 +657,6 @@ async function callGemini<T>(
 
     for (let i = 0; i < activeModels.length; i++) {
       const model = activeModels[i];
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${currentKey}`;
 
       const generationConfig: any = {
         responseMimeType: 'application/json',
@@ -625,51 +673,56 @@ async function callGemini<T>(
       }
 
       try {
-        const controller = new AbortController();
-        // Tăng timeout lên 14s để phù hợp với đường truyền mạng di động
-        const timer = setTimeout(() => controller.abort(), 14000);
-
-        // Ghi nhận lượt gọi và kiểm tra cảnh báo nếu key cuối cùng sắp hết hạn mức
-        recordGeminiRequest(currentKey);
-        checkAndNotifyLastKeyQuota(keys, currentKey);
-
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            system_instruction: { parts: [{ text: customSystem ?? SYSTEM_INSTRUCTION }] },
-            contents: [{ role: 'user', parts: normalizedParts }],
-            generationConfig,
-          }),
-        });
-        clearTimeout(timer);
+        const res = await executeGeminiJsonPost(
+          {
+            model,
+            apiKey: currentKey,
+            timeoutMs: 14000,
+            isRetry: false,
+            body: {
+              system_instruction: { parts: [{ text: customSystem ?? SYSTEM_INSTRUCTION }] },
+              contents: [{ role: 'user', parts: normalizedParts }],
+              generationConfig,
+            },
+          },
+          transportHooks
+        );
 
         if (!res.ok) {
-          const body = await res.text();
+          const body = res.text;
           lastError = `${model} (${res.status}): ${body.slice(0, 150)}`;
 
           // Nếu lỗi 400 do model dự phòng không hỗ trợ thinkingConfig/thinkingLevel, thử lại riêng không có thinking
           if (res.status === 400 && thinkingLevel && (body.includes('thinkingConfig') || body.includes('thinkingLevel') || body.includes('Unknown field'))) {
             console.warn(`[Gemini] Model ${model} không hỗ trợ thinkingLevel="${thinkingLevel}". Tự động thử lại không kèm thinkingConfig...`);
-            const retryRes = await fetch(url, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              signal: controller.signal,
-              body: JSON.stringify({
-                system_instruction: { parts: [{ text: customSystem ?? SYSTEM_INSTRUCTION }] },
-                contents: [{ role: 'user', parts: normalizedParts }],
-                generationConfig: {
-                  ...generationConfig,
-                  thinkingConfig: undefined,
+            const retryRes = await executeGeminiJsonPost(
+              {
+                model,
+                apiKey: currentKey,
+                timeoutMs: 14000,
+                isRetry: true,
+                body: {
+                  system_instruction: { parts: [{ text: customSystem ?? SYSTEM_INSTRUCTION }] },
+                  contents: [{ role: 'user', parts: normalizedParts }],
+                  generationConfig: {
+                    ...generationConfig,
+                    thinkingConfig: undefined,
+                  },
                 },
-              }),
-            });
+              },
+              transportHooks
+            );
             if (retryRes.ok) {
-              const retryData: any = await retryRes.json();
+              const retryData: any = JSON.parse(retryRes.text);
               const retryRaw = retryData?.candidates?.[0]?.content?.parts?.[0]?.text;
               if (retryRaw) {
                 const parsed = cleanAndParseJson<T>(retryRaw);
+                if (parsed && typeof parsed === 'object') {
+                  const guard = validateTaiwanOutput(parsed as any);
+                  if (!guard.valid) {
+                    console.warn('[TaiwanGuard]', guard.warnings.join(', '));
+                  }
+                }
                 if (i > 0) {
                   activeModels.splice(i, 1);
                   activeModels.unshift(model);
@@ -683,7 +736,6 @@ async function callGemini<T>(
           if (res.status === 429) {
             hadQuotaExceeded = true;
             quotaHitOnThisKey = true;
-            recordGemini429(currentKey, body);
             checkAndNotifyLastKeyQuota(keys, currentKey);
             console.warn(`[Gemini] Key #${(currentKeyIndex % keys.length) + 1} hết quota (429) trên model ${model}. Đổi ngay key mới...`);
             if (keys.length > 1) {
@@ -699,7 +751,7 @@ async function callGemini<T>(
           throw new Error(lastError);
         }
 
-        const data: any = await res.json();
+        const data: any = JSON.parse(res.text);
         const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (!raw) {
           lastError = `${model}: phản hồi rỗng (${data?.candidates?.[0]?.finishReason ?? 'UNKNOWN'})`;
@@ -709,7 +761,13 @@ async function callGemini<T>(
 
         try {
           const parsed = cleanAndParseJson<T>(raw);
-          // Đưa model thành công lên đầu pool để lần gọi sau phản hồi nhanh nhất
+          if (parsed && typeof parsed === 'object') {
+            const guard = validateTaiwanOutput(parsed as any);
+            if (!guard.valid) {
+              console.warn('[TaiwanGuard]', guard.warnings.join(', '));
+            }
+          }
+          // Đưa model thành công lên đầu danh sách cục bộ
           if (i > 0) {
             activeModels.splice(i, 1);
             activeModels.unshift(model);
@@ -742,8 +800,8 @@ async function callGemini<T>(
 
   if (hadQuotaExceeded) {
     throw new Error(
-      'Hết Quota Gemini (429): Tất cả các API Key hiện có đều đã chạm hạn mức trong ngày. ' +
-      'Vui lòng mở file .env thêm Key mới từ tài khoản Google khác hoặc đợi Google reset quota nhé!'
+      'Hết Quota Gemini (429): Tất cả các API Key hiện có đều đã chạm hạn mức. ' +
+      'Vui lòng vào Cài đặt API Key (⚙️) trong ứng dụng để thêm Key mới hoặc đợi Google reset quota nhé!'
     );
   }
 
@@ -753,12 +811,17 @@ async function callGemini<T>(
 // ─── Local GPU Transcription (Whisper trên Laptop GPU) ─────────────────────
 
 /** Kiểm tra nhanh xem server GPU laptop có khả dụng không (timeout 1.2s) */
-async function pingServer(baseUrl: string): Promise<boolean> {
+async function pingServer(baseUrl: string, bearerToken?: string): Promise<boolean> {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 1200);
+    const headers: Record<string, string> = {};
+    if (bearerToken) {
+      headers.Authorization = `Bearer ${bearerToken}`;
+    }
     const res = await fetch(`${baseUrl}/health`, {
       method: 'GET',
+      headers,
       signal: controller.signal,
     });
     clearTimeout(timer);
@@ -797,15 +860,17 @@ export async function transcribeLocal(
   field?: string,
   durationMs?: number
 ): Promise<{ text: string; language?: string; error?: string } | null> {
+  await ensureGeminiKeysInitialized();
   const candidates = getLocalGpuCandidates();
   if (candidates.length === 0) return null;
+  const gpuToken = await getLocalGpuToken();
 
   for (const baseUrl of candidates) {
     try {
       // 1. Kiểm tra nhanh server trong 1.2s để tránh bị treo khi tắt laptop
-      const alive = await pingServer(baseUrl);
+      const alive = await pingServer(baseUrl, gpuToken);
       if (!alive) {
-        console.log(`[Local GPU] Server ${baseUrl} không phản hồi (offline/timeout), bỏ qua.`);
+        console.log(`[Local GPU] Server ${baseUrl} không phản hồi (offline/timeout/unauthorized), bỏ qua.`);
         continue;
       }
 
@@ -815,11 +880,17 @@ export async function transcribeLocal(
       if (field) params.field = field;
       if (durationMs) params.duration_ms = String(durationMs);
 
+      const uploadHeaders: Record<string, string> = {};
+      if (gpuToken) {
+        uploadHeaders.Authorization = `Bearer ${gpuToken}`;
+      }
+
       const uploadRes = await FileSystem.uploadAsync(`${baseUrl}/transcribe`, uri, {
         httpMethod: 'POST',
         uploadType: FileSystem.FileSystemUploadType.MULTIPART,
         fieldName: 'audio',
         mimeType: 'audio/m4a',
+        headers: Object.keys(uploadHeaders).length > 0 ? uploadHeaders : undefined,
         parameters: Object.keys(params).length > 0 ? params : undefined,
       });
 
