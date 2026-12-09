@@ -5,10 +5,11 @@
 **Code Branch:** `feature/package-3-database-learning` (branched from `feature/package-2-ai-security` @ `b9a9b331e27a8d05bb35de19ca3f6b2a550a9c69`)  
 **Code Commit SHA (Initial):** [`4981cfcfa2fb65ddaf486e2f07e8852b504bfda6`](https://github.com/Mincow271104/Daidai/commit/4981cfcfa2fb65ddaf486e2f07e8852b504bfda6) (Ubuntu CI [`48345242879`](https://github.com/Mincow271104/Daidai/actions/runs/48345242879))  
 **Code Commit SHA (Review Corrections 1):** [`ff55094d9a0b8ba3d2b9ed440069e77e2cb0d125`](https://github.com/Mincow271104/Daidai/commit/ff55094d9a0b8ba3d2b9ed440069e77e2cb0d125) (Ubuntu CI [`48350849674`](https://github.com/Mincow271104/Daidai/actions/runs/48350849674))  
-**Code Commit SHA (Final Corrections):** [`e4363ceb0976838d9c8307afd659691ee64cebb8`](https://github.com/Mincow271104/Daidai/commit/e4363ceb0976838d9c8307afd659691ee64cebb8)  
-**Latest Ubuntu CI Run:** [`48353827190`](https://github.com/Mincow271104/Daidai/actions/runs/48353827190) (`completed`, `success`, 34s)
+**Code Commit SHA (Final Corrections):** [`e4363ceb0976838d9c8307afd659691ee64cebb8`](https://github.com/Mincow271104/Daidai/commit/e4363ceb0976838d9c8307afd659691ee64cebb8) (Ubuntu CI [`48353827190`](https://github.com/Mincow271104/Daidai/actions/runs/48353827190) — Node tests & Expo checks only)  
+**Code Commit SHA (Acceptance Gap Closure):** [`1d47f2bb0d2ccf0cd7339714414402a6964f1948`](https://github.com/Mincow271104/Daidai/commit/1d47f2bb0d2ccf0cd7339714414402a6964f1948)  
+**Latest Ubuntu CI Run:** [`48355987956`](https://github.com/Mincow271104/Daidai/actions/runs/48355987956) (`completed`, `success`, 46s — includes both Node `npm test` and Python `tests/test_gpu_auth.py`)
 
-**Review Status:** `FINAL CORRECTIONS IMPLEMENTED — AWAITING INDEPENDENT ACCEPTANCE`
+**Review Status:** `FINAL ACCEPTANCE GAPS CLOSED — AWAITING INDEPENDENT ACCEPTANCE`
 
 ---
 
@@ -116,3 +117,20 @@ A second independent review of `ff55094` identified remaining implementation and
 ### Remaining Limitations
 - Node `node:sqlite` (`DatabaseSync`) tests verify SQLite schema, migrations, FSRS, and repository SQL logic deterministically, but are not equivalent to `expo-sqlite` on physical iOS/Android hardware (`T-P3-07`, `NOT TESTED` per owner build policy).
 - Packages 4 & 5 remain `PLANNED` (not started).
+
+---
+
+## 5. Final Acceptance Gap Closure (`1d47f2b`)
+
+Three remaining acceptance gaps identified on `e4363ce` were closed in commits `2c0c751` and [`1d47f2bb0d2ccf0cd7339714414402a6964f1948`](https://github.com/Mincow271104/Daidai/commit/1d47f2bb0d2ccf0cd7339714414402a6964f1948):
+
+1. **Gap A — Python GPU Auth Tests in Ubuntu CI (`.github/workflows/test.yml`, `server/gpu_server.py`):**
+   - Previous CI Run `48353827190` did not execute `python tests/test_gpu_auth.py`.
+   - Updated `.github/workflows/test.yml` to set up Python 3.12 (`actions/setup-python@v5`), install minimal pure-Python dependencies (`fastapi>=0.110.0`, `python-multipart>=0.0.9`) without CUDA, PyTorch, or Whisper GPU packages, and run `python tests/test_gpu_auth.py` alongside `npm test`, `tsc --noEmit`, `expo-doctor`, and `expo config --type public`.
+   - Guarded optional ML/audio imports (`av`, `numpy`, `ctranslate2`, `httpx`, `uvicorn`, and `ctranslate2.get_cuda_device_count()`) in `server/gpu_server.py` so authentication tests run in lightweight CI without altering production auth behavior.
+2. **Gap B — `generateQuests()` MCQ Distractor Normalization & Validation (`src/services/api.ts`, `tests/package3_learning_test.mjs`):**
+   - Validated the Gemini response root object, `items` array, integer item index bounds, and `wrong` string arrays.
+   - Normalized accepted distractors via `normalizeSafeTraditionalCjk(cleanChineseSentence(...))`, preserving English code-switching (`LINE Pay`, `Slack`, `API`, `server`, `deploy`), removing empty/duplicate/normalized-answer-equal items, and retaining local fallback distractors without inventing Pinyin or Vietnamese meanings.
+   - Added mocked-transport tests calling the real `generateQuests()` function.
+3. **Gap C — Exact 14-Table Migration Preservation Assertions (`tests/package3_learning_test.mjs`):**
+   - Recorded pre-migration row counts and sorted primary-key arrays across all 14 legacy tables; verified exact row counts and `assert.deepEqual` sorted primary-key sets for all non-seed tables, exact preservation of pre-existing rows in seed-augmented tables (`app_settings`, `offline_phrases`, `user_topics`), all foreign-key links (`fsrs_state`, `quest_history`, `conversation_messages`, `ai_chat_messages`, `ai_chat_feedback`), and `PRAGMA foreign_key_check` returning `[]`.
