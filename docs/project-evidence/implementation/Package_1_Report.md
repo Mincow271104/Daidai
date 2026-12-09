@@ -9,7 +9,7 @@
 - EAS project linkage (`mincow`): [`55d3c8c75b16c4664b58c9c01fcdfdcb7536c5e8`](https://github.com/Mincow271104/Daidai/commit/55d3c8c75b16c4664b58c9c01fcdfdcb7536c5e8)
 - iOS CI runner update (`macos-26`): [`0362adc81f8895ffbf9e2cbbc38215ed2095c251`](https://github.com/Mincow271104/Daidai/commit/0362adc81f8895ffbf9e2cbbc38215ed2095c251)
 
-**Acceptance Status:** `AWAITING OWNER IPHONE TESTING & FINAL ANDROID APK APPROVAL` (not yet approved for merging into `master`)
+**Acceptance Status:** `FUNCTIONAL IPHONE TESTS PASSED — POLISH & FINAL ANDROID APK DEFERRED UNTIL PACKAGES 1–5 COMPLETE` (not yet approved for merging into `master`)
 
 ---
 
@@ -26,7 +26,7 @@
 - **Technical Approach & Rationale:** Applied the owner's minimal `.github/workflows/build-ios.yml` update to `runs-on: macos-26` with `/Applications/Xcode.app` selection and Swift >= 6.2 verification (`0362adc`), preserving Expo Prebuild, CocoaPods, unsigned `Release-iphoneos` Xcode build, `daidai.ipa` packaging, and artifact upload.
 - **Files Changed:** `.github/workflows/build-ios.yml`.
 - **Outcome:** Run [`48330225188`](https://github.com/Mincow271104/Daidai/actions/runs/48330225188) completed **PASS** in 8m25s on `macos-26` (`GitHub Actions 1000000132`), using **Xcode 26.6 (`17F113`)** and **Swift 6.3**, producing `daidai-ipa` (Artifact ID `16300217097`, `13,389,977` bytes, containing `daidai.ipa`, expires `2026-12-23T15:10:46Z`).
-- **Risks & Limitations:** Physical iPhone installation via Sideloadly and runtime verification remain **NOT TESTED** until owner execution.
+- **Risks & Limitations:** Owner-reported physical iPhone Sideloadly testing (`T-P1-07`, Run `48330225188` / Artifact `16300217097`) confirmed all 11 functional scenarios are satisfactory. Minor product/UX polish items were noted and explicitly deferred (not yet itemized) to a consolidated polish session after Packages 1–5, before the final Android APK build.
 
 ### C. Startup Field Store Hydration & Custom Fields in Picker
 - **Files Changed:** `App.tsx`, `src/components/FieldPickerModal.tsx`.
