@@ -1,0 +1,16 @@
+# DaiDai 2.0 — Project Evidence Index
+
+Central traceability directory linking prompts, architecture blueprints, code commits, implementation reports, test reports, and screenshots across all DaiDai 2.0 implementation packages.
+
+| Package ID | Prompt Document | Architecture Reference | Implementation Report | Testing Report | Screenshots | Code Branch | Code Commit SHA | Review Status | Outstanding Work |
+|---|---|---|---|---|---|---|---|---|---|
+| **Package 1** | [Package_1_Prompt.md](../prompts/Package_1_Prompt.md) | [DaiDai_2.0_Final_Blueprint.md](../architecture/DaiDai_2.0_Final_Blueprint.md) | [Package_1_Report.md](../implementation/Package_1_Report.md) | [Package_1_Test_Report.md](../testing/Package_1_Test_Report.md) | [Package_1/](../screenshots/Package_1/README.md) | `feature/package-1-app-foundation` | [`3f17d47863966525941994e2098b9271938dffb8`](https://github.com/Mincow271104/Daidai/commit/3f17d47863966525941994e2098b9271938dffb8) | Pending Owner & Advisor Review | `eas init`, Android APK build & physical-device regression tests |
+| **Package 2** | [Package_2_Prompt.md](../prompts/Package_2_Prompt.md) | [DaiDai_2.0_Final_Blueprint.md](../architecture/DaiDai_2.0_Final_Blueprint.md) | [Package_2_Report.md](../implementation/Package_2_Report.md) | [Package_2_Test_Report.md](../testing/Package_2_Test_Report.md) | [Package_2/](../screenshots/Package_2/README.md) | `PLANNED` | `PLANNED` | `PLANNED — NOT YET IMPLEMENTED` | Security, BYOK, SecureStore & Local GPU Auth |
+| **Package 3** | [Package_3_Prompt.md](../prompts/Package_3_Prompt.md) | [DaiDai_2.0_Final_Blueprint.md](../architecture/DaiDai_2.0_Final_Blueprint.md) | [Package_3_Report.md](../implementation/Package_3_Report.md) | [Package_3_Test_Report.md](../testing/Package_3_Test_Report.md) | [Package_3/](../screenshots/Package_3/README.md) | `PLANNED` | `PLANNED` | `PLANNED — NOT YET IMPLEMENTED` | SQLite Migrations, Automated Tests, FSRS & Offline Quiz |
+| **Package 4** | [Package_4_Prompt.md](../prompts/Package_4_Prompt.md) | [DaiDai_2.0_Final_Blueprint.md](../architecture/DaiDai_2.0_Final_Blueprint.md) | [Package_4_Report.md](../implementation/Package_4_Report.md) | [Package_4_Test_Report.md](../testing/Package_4_Test_Report.md) | [Package_4/](../screenshots/Package_4/README.md) | `PLANNED` | `PLANNED` | `PLANNED — NOT YET IMPLEMENTED` | Speech Reliability, Context-Aware Conversation & Roleplay |
+| **Package 5** | [Package_5_Prompt.md](../prompts/Package_5_Prompt.md) | [DaiDai_2.0_Final_Blueprint.md](../architecture/DaiDai_2.0_Final_Blueprint.md) | [Package_5_Report.md](../implementation/Package_5_Report.md) | [Package_5_Test_Report.md](../testing/Package_5_Test_Report.md) | [Package_5/](../screenshots/Package_5/README.md) | `PLANNED` | `PLANNED` | `PLANNED — NOT YET IMPLEMENTED` | Learning Analytics, Backup, Pronunciation History & Final Eval |
+
+## Branch Traceability
+
+- **Evidence Branch:** `docs/daidai-development-evidence`
+- **Package 1 Code Branch:** `feature/package-1-app-foundation` ([`3f17d47863966525941994e2098b9271938dffb8`](https://github.com/Mincow271104/Daidai/commit/3f17d47863966525941994e2098b9271938dffb8))
