@@ -3,39 +3,39 @@
 **Public Academic Baseline:** [FINAL_PROJECT_PROPOSAL_PUBLIC.md](../final-submission/FINAL_PROJECT_PROPOSAL_PUBLIC.md) (§2.1, §2.2, §3.5, §7 Risk 1)  
 **Proposal Traceability:** [Proposal_Traceability.md](../final-submission/Proposal_Traceability.md)  
 **Code Branch:** `feature/package-2-ai-security` (branched from `feature/package-1-app-foundation` @ `0362adc81f8895ffbf9e2cbbc38215ed2095c251`)  
-**Code Commit SHA:** [`57601e0929d07f1a76d8370fc7d319689e040bb8`](https://github.com/Mincow271104/Daidai/commit/57601e0929d07f1a76d8370fc7d319689e040bb8)  
-**Review Status:** `IMPLEMENTED & SECURITY-VERIFIED — AWAITING OWNER DEVICE VERIFICATION`
+**Code Commits:**
+- Initial Package 2 implementation: [`57601e0929d07f1a76d8370fc7d319689e040bb8`](https://github.com/Mincow271104/Daidai/commit/57601e0929d07f1a76d8370fc7d319689e040bb8)
+- Independent review security corrections: [`b9a9b331e27a8d05bb35de19ca3f6b2a550a9c69`](https://github.com/Mincow271104/Daidai/commit/b9a9b331e27a8d05bb35de19ca3f6b2a550a9c69)
+
+**Review Status:** `REVIEW CORRECTIONS IMPLEMENTED & TESTED — AWAITING OWNER DEVICE VERIFICATION`
 
 ---
 
 ## 1. Change Record (Problem, Approach, Files, Outcome, Risks)
 
 ### A. SecureStore BYOK Key Storage & Safe Legacy Migration (`src/services/secureKeys.ts`)
-- **Problem Addressed:** Gemini API keys were previously stored as a comma-separated plaintext string (`gemini_keys`) in SQLite `app_settings` and supplemented by `process.env.EXPO_PUBLIC_GEMINI_API_KEY`.
-- **Technical Approach & Rationale:** Installed SDK 57-compatible `expo-secure-store`, created `src/services/secureKeys.ts` storing an ordered metadata index (`daidai_gemini_key_index`) and each key in its own SecureStore slot (`daidai_gemini_key_<id>`). Every write is verified by immediate readback. `loadAndMigrateGeminiKeys()` migrates legacy SQLite keys (`getLegacySqlApiKeys`) into SecureStore and calls `clearLegacySqlApiKeys()` **only** after full readback verification succeeds; on failure, legacy SQLite keys remain preserved as a migration source and plaintext fallback is disabled (`keys: []`, error surfaced via `getLastSecureStoreError()`). No SQLite schema changes were made.
+- **Problem Addressed:** Gemini API keys were stored as comma-separated plaintext (`gemini_keys`) in SQLite `app_settings` and supplemented by `process.env.EXPO_PUBLIC_GEMINI_API_KEY`.
+- **Technical Approach & Rationale:** Installed SDK 57-compatible `expo-secure-store`. `src/services/secureKeys.ts` stores an ordered metadata index (`daidai_gemini_key_index`) and each key separately (`daidai_gemini_key_<id>`), verifying every write via immediate readback. `loadAndMigrateGeminiKeys()` migrates legacy SQLite keys (`getLegacySqlApiKeys`) and calls `clearLegacySqlApiKeys()` **only** after readback verification succeeds. If migration fails, legacy SQLite data is preserved untouched, plaintext SQLite fallback is disabled, any **previously verified** SecureStore keys (`existingSecure`) are retained, and if none exist, `keys` is `[]` with the error surfaced via `getLastSecureStoreError()`. No SQLite schema changes were made.
 - **Files Changed:** `package.json`, `package-lock.json`, `app.json`, `App.tsx`, `src/services/secureKeys.ts`, `src/database/repository.ts`, `src/components/ApiKeySettingsModal.tsx`.
 
-### B. Gemini API Transport (`x-goog-api-key`) & BYOK Onboarding (`src/services/geminiTransport.ts`, `src/services/api.ts`)
-- **Problem Addressed:** `testGeminiApiKey` and `callGemini` sent API keys in URL query strings (`?key=...`), and `getGeminiKeys()` fell back to `EXPO_PUBLIC_GEMINI_API_KEY`.
-- **Technical Approach & Rationale:** Verified against official Gemini API documentation (`x-goog-api-key` header). Removed `EXPO_PUBLIC_GEMINI_API_KEY` completely, moved `testGeminiApiKey` and `executeGeminiJsonPost` to send `x-goog-api-key` in HTTP headers, never logged credential headers, and updated 429/BYOK onboarding guidance in `api.ts` and `ApiKeySettingsModal.tsx`.
+### B. SHA-256 Fingerprinted Quota Ledger (`src/utils/keyFingerprint.ts`, `src/services/quotaTracker.ts`)
+- **Problem Addressed (Review Finding):** `quotaTracker.ts` previously keyed `keyRecordsMap` and SQLite `app_settings` (`gemini_quota_ledger`) by raw Gemini API keys.
+- **Technical Approach & Rationale:** Added a synchronous FIPS 180-4 SHA-256 helper (`src/utils/keyFingerprint.ts`, verified bit-for-bit against Node `crypto.createHash('sha256')`) producing `sha256:<64-hex>` fingerprints. `quotaTracker.ts` now keys `keyRecordsMap` and persisted `version: 2` ledger JSON strictly by SHA-256 fingerprint. Removed eager module-load DB reads and sequenced `initializeQuotaLedger(res.keys)` inside `ensureGeminiKeysInitialized()` after `loadAndMigrateGeminiKeys()` so legacy raw-key ledger entries matching verified SecureStore keys migrate to fingerprints, unmapped entries are scrubbed, and write failures scrub SQLite (`deleteRaw()`) rather than leaving raw keys behind.
 
-### C. Git Secret & `.env` Configuration Audit
-- **Findings (Sanitized):**
-  - `.env` was tracked in Git (`HEAD` contained empty values, but `git log --all -p -- .env` showed 5 historical lines with non-empty `EXPO_PUBLIC_GEMINI_API_KEY=` values).
-  - `git log --all -S "AIzaSy"` matched only short placeholder strings in `ApiKeySettingsModal.tsx` (0 real-length `AIzaSy...` keys in source code).
-- **Resolution:** Untracked `.env` (`git rm --cached .env`), added `.env` and `server/gpu_auth_config.json` to `.gitignore`, and created `.env.example`. Deleting/untracking `.env` does **not** remove historical Git commits; the owner should rotate/revoke any old keys previously committed to `.env` in Google AI Studio.
+### C. Gemini API Transport (`x-goog-api-key`), Retry Instrumentation & Taiwan Guardrails
+- **Transport (`src/services/geminiTransport.ts`, `src/services/api.ts`):** Removed `EXPO_PUBLIC_GEMINI_API_KEY` fallback, moved `testGeminiApiKey` and `executeGeminiJsonPost` to `x-goog-api-key` HTTP headers (zero `?key=` query strings, zero logged credentials), updated 429/BYOK onboarding guidance, cloned `[...MODEL_POOL]` instead of mutating it, counted nested `thinkingConfig` retries as real HTTP attempts, and excluded pre-connection throws from quota increments.
+- **Guardrails (`src/services/guardrails.ts`, `src/services/api.ts`):** Strengthened `SYSTEM_INSTRUCTION` for Taiwanese Traditional Chinese, English code-switching (`LINE`, `Slack`, `API`, etc.), and epistemic humility; added `validateTaiwanOutput()` soft warnings without fabricating Pinyin.
 
-### D. Local GPU Server Bearer Authentication (`server/gpu_server.py`, `src/services/api.ts`, `src/components/ApiKeySettingsModal.tsx`)
-- **Problem Addressed:** `server/gpu_server.py` had no authentication on `/health` or `/transcribe`, exposing LAN and Cloudflare Tunnel endpoints (`--public`).
-- **Technical Approach & Rationale:** Added persistent server-side Bearer token management (`DAIDAI_GPU_TOKEN` env var or auto-generated `server/gpu_auth_config.json` via `secrets.token_urlsafe(32)`, never printed to stdout). Added `is_direct_localhost_request()` + `verify_bearer_auth()` using `secrets.compare_digest()`. Direct localhost (`127.0.0.1` / `::1` with no forwarding headers `X-Forwarded-For` / `CF-Connecting-IP` / `X-Real-IP` and loopback `Host`) retains no-auth local dev mode (unless `DAIDAI_REQUIRE_AUTH=1`); all LAN and Cloudflare Tunnel requests require `Authorization: Bearer <token>`. Mobile client stores optional Local GPU Bearer token in SecureStore and sends it in `pingServer` and `FileSystem.uploadAsync`.
+### D. Git Secret Audit & Local GPU Fail-Safe Authentication (`server/gpu_server.py`)
+- **Secret Audit:** Untracked `.env` (`git rm --cached .env`), added `.env` and `server/gpu_auth_config.json` to `.gitignore`, and created `.env.example`. `git log --all -p -- .env` showed 5 historical lines with non-empty `EXPO_PUBLIC_GEMINI_API_KEY=`; owner key rotation in Google AI Studio is required (history was not rewritten).
+- **Local GPU Auth (`server/gpu_server.py`):** Enforces persistent Bearer authentication (`DAIDAI_GPU_TOKEN` or `server/gpu_auth_config.json`) on LAN and Cloudflare Tunnel traffic (detecting proxy headers `CF-Connecting-IP`, `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `X-Forwarded-Host` and non-loopback `Host`), while keeping direct localhost no-auth dev mode unless `DAIDAI_REQUIRE_AUTH=1`. Updated `load_or_create_bearer_token()` to **fail safely** (`RuntimeError` with non-secret message) if persisting a newly generated token to `gpu_auth_config.json` fails.
 
-### E. AI Retry & HTTP Instrumentation + Taiwan Mandarin Guardrails
-- **Retry & Instrumentation (`src/services/geminiTransport.ts`, `src/services/api.ts`, `src/services/quotaTracker.ts`):** Centralized HTTP attempts in `executeGeminiJsonPost()` so nested retries (e.g., stripping unsupported `thinkingConfig` on HTTP 400) are counted as real HTTP attempts, pre-connection network failures do not increment quota counters, `MODEL_POOL` is cloned rather than mutated in-place, and `quotaTracker.ts` limits are documented as advisory local estimates.
-- **Taiwan Guardrails (`src/services/guardrails.ts`, `src/services/api.ts`):** Strengthened `SYSTEM_INSTRUCTION` to preserve Taiwanese English code-switching (`LINE`, `Slack`, `API`, etc.) and epistemic humility, and added `validateTaiwanOutput()` to flag Simplified characters or missing Pinyin without fabricating Pinyin.
+### E. iOS IPA Workflow Dispatch (`build-ios.yml`)
+- Triggered `Build iOS IPA (Free Sideload)` on `feature/package-2-ai-security` (`b9a9b33`): Run ID [`48338194124`](https://github.com/Mincow271104/Daidai/actions/runs/48338194124). At report time, GitHub Actions reports `status: queued` (`runner_id: null`, `steps: []`) after 10 minutes waiting for a `macos-26` runner; artifact ID and expiry are pending runner acquisition.
 
 ---
 
 ## 2. Limitations & Deferred Items
-- Physical iPhone/Android runtime verification of Package 2 code (`expo-secure-store`, `x-goog-api-key`, Local GPU Bearer auth) remains **NOT TESTED** until owner device testing.
-- Historical Git `.env` key exposure requires owner key rotation in Google AI Studio (history was intentionally not rewritten).
-- Package 3 (`PRAGMA user_version` migrations, `phrase_role`, FSRS, Jest test suite), Package 4, Package 5, global UX polish, and final Android APK build remain deferred.
+- Physical device runtime verification (`T-P2-07`) of Package 2 (`expo-secure-store`, `x-goog-api-key`, SHA-256 quota ledger on-device, live GPU Bearer auth) remains **NOT TESTED**.
+- Historical `.env` commits in Git history remain visible until rotated/revoked in Google AI Studio by the owner.
+- Packages 3–5, final Android APK build, global UX polish, and `master` merge remain deferred.
