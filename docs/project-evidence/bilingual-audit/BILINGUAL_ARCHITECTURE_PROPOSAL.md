@@ -26,16 +26,19 @@ Minimal, maintainable architecture proposal grounded in `fix/gemini-model-fallba
 - **Deterministic No-Flash Startup & Hydration Sequence (`App.tsx`):**
   ```text
   App Mount (isReady = false -> ActivityIndicator only, zero localized UI rendered)
-    ├── 1. initDatabase() -> pre-migration inspect (PRAGMA user_version, sqlite_master 'app_settings')
-    │        └── isFreshInstall = (preUserVersion === 0 && !hadAppSettingsTable)
+    ├── 1. initDatabase() -> pre-migration inspect BEFORE runMigrations(db):
+    │        ├── PRAGMA user_version (preUserVersion)
+    │        ├── sqlite_master check across ALL 15 app-owned tables (existingAppTables)
+    │        └── SecureStore key-existence boolean (daidai_gemini_api_keys_v1 / daidai_local_gpu_token_v1; never read secret)
+    │        └── isFreshInstall = (preUserVersion === 0 && existingAppTables.length === 0 && !hasSecureStoreKeys)
     ├── 2. runMigrations(db) -> ensures app_settings exists (user_version = 3)
     ├── 3. useLocaleStore.getState().hydrate(isFreshInstall):
     │        ├── Valid app_settings('app_language') exists? -> use saved value (ignore OS)
-    │        ├── Missing + !isFreshInstall (legacy upgrade)? -> persist & set 'vi'
-    │        └── Missing + isFreshInstall (fresh install)? -> read synchronous OS locale
+    │        ├── Missing + !isFreshInstall (legacy, partial, user_version=0 w/ tables, or recreated w/ SecureStore)? -> persist & set 'vi'
+    │        └── Missing + isFreshInstall (clean empty DB + no SecureStore)? -> read synchronous OS locale
     │              (Intl.DateTimeFormat().resolvedOptions().locale -> SettingsManager/I18nManager fallback)
     │              -> normalize ('vi' | 'en', else 'vi') -> persist 'app_language'
-    ├── 4. On any DB/storage error -> safe in-memory fallback 'vi' (never deadlock splash/loading)
+    ├── 4. On any DB/storage/init error -> safe in-memory fallback 'vi' (never run OS detection; never deadlock)
     ├── 5. ensureGeminiKeysInitialized() + useFieldStore.load() + syncAllSmartNotifications()
     └── 6. setIsReady(true) -> render SafeAreaProvider + OfflineNotice + NavigationContainer
   ```
@@ -80,7 +83,7 @@ Minimal, maintainable architecture proposal grounded in `fix/gemini-model-fallba
 ### 2.6 Staged Implementation Packages (Roadmap Preview — Not Implemented Yet)
 
 1. **Stage B1 — Core i18n Foundation, Store, First-Install/Upgrade Gate, Settings Toggle, Backup & iOS Locales:**
-   - Create `src/i18n/` (`types`, `vi`, `en`, `t()`) and `src/store/localeStore.ts`, implement pre-migration `isFreshInstall` check (`user_version === 0 && !hadAppSettingsTable`) + synchronous OS locale normalization (`Intl` + RN native fallback; native behavior marked for physical-device verification), hydrate in `App.tsx` before `setIsReady(true)`, add language selector to `ApiKeySettingsModal`, add `'app_language'` to `backupService.ts` allowlist, add shared formatting helpers, add `app.json` `locales` (`vi`, `en`) + `CFBundleAllowMixedLocalizations: true` for iOS Camera/Mic descriptions, and wire `notifications.ts` re-sync.
+   - Create `src/i18n/` (`types`, `vi`, `en`, `t()`) and `src/store/localeStore.ts`, implement pre-migration `isFreshInstall` check (`preUserVersion === 0 && existingAppTables.length === 0 && !hasSecureStoreKeys` across all 15 app-owned tables, defaulting all ambiguous/partial/corrupt states conservatively to `'vi'`) + synchronous OS locale normalization (`Intl` + RN native fallback; native behavior marked for physical-device verification), hydrate in `App.tsx` before `setIsReady(true)`, add language selector to `ApiKeySettingsModal`, add `'app_language'` to `backupService.ts` allowlist, add shared formatting helpers, add `app.json` `locales` (`vi`, `en`) + `CFBundleAllowMixedLocalizations: true` for iOS Camera/Mic descriptions, and wire `notifications.ts` re-sync.
    - *Escalation triggers:* Stop and escalate to PO if native testing shows OS locale detection requires `expo-localization`, if `expo prebuild` reveals an SDK 57 `locales` conflict, or if any SQLite schema change is required.
 2. **Stage B2 — Complete Screen & Component Localization (6 Tabs + 16 Components):**
    - Replace hardcoded Vietnamese UI copy across `ConversationScreen`, `AiChatScreen`, `HomeScreen`, `VocabScreen`, `QuestScreen`, `FieldScreen`, all modals, `FIELDS`/`DEFAULT_TOPICS`/`PHRASES`/`SCENARIOS` metadata, `SpeakPractice`/`similarity.ts`, `DialogueModal` (`en` turn/option rendering), and `analyticsRepo.ts`/`repository.ts`.

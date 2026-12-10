@@ -1,73 +1,92 @@
 # DaiDai 2.0 — First-Install vs. Legacy-Upgrade Detection & Backup Persistence Review
 
-Preflight verification against `fix/gemini-model-fallback` (`b8b2c6cba5d9619d24b35122bb2bc4ad6f619a1a`). **Read-only inspection; no code or schema changes performed.**
+**Verification Verdict on Prior Proposal (`preMigrationUserVersion === 0 && !hadAppSettingsTable`):** **NO — NOT SAFE.**
+Read-only inspection of `fix/gemini-model-fallback` (`b8b2c6cba5d9619d24b35122bb2bc4ad6f619a1a`). **No source code, tests, schemas, or migrations were modified.**
 
 ---
 
-## 1. Why Learning-Data Row Counts & `onboarding_done` Alone Are Unsafe
+## 1. Complete SQLite Initialization & Table History (Verified Facts)
 
-- **Learning tables (`vocabulary`, `conversation_sessions`, `ai_chat_sessions`)** may legitimately be empty on returning upgrades if a user never added terms, cleared chats, or opened settings only.
-- **`onboarding_done` (`src/database/migrations.ts:253`)** is seeded as `'0'` during `migrateV0ToV1` (`L253`–`L259`) via `INSERT OR IGNORE` and only turns `'1'` when the user finishes the HomeScreen onboarding modal. An existing user who skipped/dismissed onboarding or upgraded before completing it still has `'0'`, making `onboarding_done === '0'` indistinguishable from a fresh install.
-
----
-
-## 2. Verified Startup & Database Lifecycle (`App.tsx`, `schema.ts`, `migrations.ts`)
-
-1. **`App.tsx` (`L61-77` `setup()`):** Calls `await initDatabase()`, then `ensureGeminiKeysInitialized()`, `useFieldStore.getState().load()`, notification permission/sync, and finally `setIsReady(true)`. While `!isReady`, `App.tsx` (`L91-98`) renders an `<ActivityIndicator />` with zero localized tab or screen copy.
-2. **`src/database/schema.ts` (`L23-41` `doInitDatabase()`):** Opens `daidai.db`, enables `PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;`, and calls `await runMigrations(database)`.
-3. **`src/database/migrations.ts` (`L363-381` `runMigrations()`):**
-   - Reads `PRAGMA user_version` (`L21-24`).
-   - On a **genuinely fresh install**, `daidai.db` is empty: `PRAGMA user_version === 0` **AND** `sqlite_master` does **not** yet contain `app_settings` (`L103`).
-   - On an **existing upgraded install**:
-     - Any DaiDai 2.0 build (`Package 3+` through `b8b2c6c`) already has `PRAGMA user_version >= 1` (`3` on current builds).
-     - Even an unversioned pre-migration Package 1/2 build (`user_version === 0`) **already has `app_settings` in `sqlite_master`** before `runMigrations(db)` executes!
-
----
-
-## 3. Recommended Reliable Discriminator (Zero Schema Migration, Zero Row-Count Heuristics)
-
-Before `runMigrations(database)` runs inside `doInitDatabase()` (`src/database/schema.ts:31`), inspect two structural database facts:
-1. `PRAGMA user_version` (`preMigrationUserVersion`)
-2. `SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_settings' LIMIT 1` (`hadAppSettingsTable`)
-
-- **`isFreshInstall = (preMigrationUserVersion === 0 && !hadAppSettingsTable)`**
-- **`isExistingLegacyUpgrade = !isFreshInstall`**
-
-Once `runMigrations(database)` completes, `app_settings` exists. The locale initializer then checks `SELECT value FROM app_settings WHERE key = 'app_language'`:
-- If a valid `'vi' | 'en'` row exists -> use it (never re-check OS locale).
-- If missing and `isFreshInstall === true` -> detect supported OS locale (`'en'` or `'vi'`, else `'vi'`), persist `'app_language'` to `app_settings`.
-- If missing and `isExistingLegacyUpgrade === true` -> persist `'app_language' = 'vi'` (preserving existing users' Vietnamese experience).
-
-**Fact vs. Assumption:** `PRAGMA user_version` and `sqlite_master` behavior are **verified in `migrations.ts` (`L21-24`, `L103`, `L363-381`)**. The only edge case is if an external tool deleted `daidai.db` completely — which is functionally identical to a fresh install. No schema migration (`user_version` stays `3`), native install ID, or new dependency is required.
+1. **Database Open & Initialization (`src/database/schema.ts:7-41`):**
+   - `getDatabase()` (`L7-12`) calls `SQLite.openDatabaseSync('daidai.db')`.
+   - `doInitDatabase()` (`L23-41`) sets `PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;` (`L26-29`), then calls `await runMigrations(database)` (`L31`), and runs 90-day `ai_cache` cleanup (`L34-40`).
+   - `App.tsx` (`L61-77` `setup()`) calls `await initDatabase()`, catches errors (`L71-73`), and sets `isReady = true` in `finally` (`L74`).
+2. **Migration History (`src/database/migrations.ts:14-381`):**
+   - `LATEST_SCHEMA_VERSION = 3` (`L14`).
+   - `getUserVersion()` (`L21-24`) reads `PRAGMA user_version;`.
+   - **`migrateV0ToV1` (`L188-272`):** Runs when `version < 1`. Creates **14 baseline tables** in `BASELINE_TABLES_SQL` (`L26-186`):
+     `vocabulary`, `fsrs_state`, `quest_history`, `conversation_messages`, `conversation_sessions`, `app_settings`, `ai_cache`, `phrase_corrections`, `custom_scenarios`, `offline_phrases`, `user_topics`, `ai_chat_sessions`, `ai_chat_messages`, `ai_chat_feedback`.
+     Seeds default `app_settings` (`quest_time`, `streak`, `last_streak_date`, `onboarding_done='0'`, `auto_speak_enabled='1'`, `gemini_keys=''`, `model_tier='medium'`) via `INSERT OR IGNORE` (`L249-260`) and `DEFAULT_TOPICS` (`L262-268`), then sets `PRAGMA user_version = 1` (`L270`).
+   - **`migrateV1ToV2` (`L274-347`):** Adds `ai_chat_messages.phrase_role`, `vocabulary.distractors_json`, `vocabulary.normalized_key`, indexes, **15th app-owned table `pronunciation_attempts`** (`L311-324`), seeds `OFFLINE_PHRASES`, sets `PRAGMA user_version = 2` (`L345`).
+   - **`migrateV2ToV3` (`L349-357`):** Adds `idx_vocab_identity_tw`, sets `PRAGMA user_version = 3` (`L355`).
+3. **Why `onboarding_done` & Learning Row Counts Cannot Discriminate:**
+   - `onboarding_done` is seeded `'0'` in `migrateV0ToV1` (`L253`) and remains `'0'` for any existing user who dismissed/skipped onboarding.
+   - Learning tables (`vocabulary`, `conversation_sessions`, `ai_chat_sessions`) may be empty if a returning user deleted content or never created entries.
+4. **Non-SQLite Durable State (`src/services/secureKeys.ts`):**
+   - `expo-secure-store` stores `daidai_gemini_api_keys_v1` and `daidai_local_gpu_token_v1` in iOS Keychain / Android Keystore, independent of `daidai.db`.
 
 ---
 
-## 4. Complete Locale Behavior Decision Table
+## 2. False-Positive Analysis of `preMigrationUserVersion === 0 && !hadAppSettingsTable`
 
-| State | Required & Verified Behavior | Persistence / Backup Rule |
-|---|---|---|
-| Existing install with valid saved `app_language` (`'vi'` or `'en'`) | **Preserve saved value** | Read directly from `app_settings('app_language')`; ignore OS locale |
-| Existing legacy install with no `app_language` (`user_version >= 1` or pre-existing `app_settings`) | **Preserve current experience: `'vi'`** | Persist `'app_language' = 'vi'` once; do not consult OS locale |
-| Fresh install (`user_version === 0 && !hadAppSettingsTable`), OS locale is `vi` | **Initialize `'vi'`** | Persist `'app_language' = 'vi'` |
-| Fresh install, OS locale is `en` | **Initialize `'en'`** | Persist `'app_language' = 'en'` |
-| Fresh install, unsupported/unknown OS locale (e.g. `zh-TW`, `ja`, `''`) | **Initialize `'vi'`** | Persist `'app_language' = 'vi'` |
-| Invalid stored locale (e.g. `'fr'`, `''`, malformed) | **Safe fallback to `'vi'`** | Normalize in-memory (and optionally repair `app_settings` to `'vi'`) without touching learning data |
-| Older backup with no `app_language` | **Preserve current local locale during restore** | Verified in `backupService.ts:648-674` (omitted keys are skipped) |
-| Backup with supported locale (`'vi'` or `'en'`) | **Restore that locale** | `APP_SETTINGS_ALLOWLIST.has('app_language')` + `INSERT OR REPLACE`; re-hydrate `useLocaleStore` + `syncAllSmartNotifications()` post-restore |
-| Backup with invalid/unsupported locale (e.g. `'de'`) | **Preserve current local locale** | `isValidRestorableSetting('app_language', val)` returns `false` -> `continue` (`backupService.ts:656-658`) |
+The prior condition is **unsafe** because it produces false positives (misclassifying existing/ambiguous databases as fresh installs) in at least **4 concrete scenarios**:
+
+1. **Legacy `user_version = 0` DB with other app-owned tables (no `app_settings`):** Historical pre-migration DaiDai 1.0 schemas (`4981cfc` introduced `PRAGMA user_version` later) enter `runMigrations()` with `user_version = 0`. If `app_settings` was absent while `vocabulary`, `fsrs_state`, `conversation_messages`, or other app tables existed, `!hadAppSettingsTable` evaluates to `true` and falsely triggers OS locale detection.
+2. **Partially initialized / interrupted DB:** If an earlier launch crashed or failed inside setup before `app_settings` was created or before `PRAGMA user_version = 1` committed, other tables may exist with `user_version = 0`.
+3. **Corrupt or schema-damaged DB:** Missing `app_settings` or reset `user_version = 0` while other app tables survive.
+4. **Deleted / recreated `daidai.db` after prior use:** `SQLite.openDatabaseSync('daidai.db')` creates an empty file (`user_version = 0`, 0 tables) even if the app was previously used (e.g., user or OS cleared DB cache, or Keychain/SecureStore keys `daidai_gemini_api_keys_v1` survived).
 
 ---
 
-## 5. Backup & Restore Verification (`src/services/backupService.ts`)
+## 3. Comparison of Safer Alternatives (No Code Implemented)
 
-- `BACKUP_FORMAT_VERSION = 1`, `SUPPORTED_BACKUP_SCHEMA_VERSIONS = [3]` (`L7-8`).
-- `APP_SETTINGS_ALLOWLIST` (`L11-25`) filters both export (`L178`) and restore (`L649`). Adding `'app_language'` requires **no** backup format version bump.
-- `isValidRestorableSetting` (`L39-75`) validates incoming values before `INSERT OR REPLACE` (`L665`).
-- Learning tables (`vocabulary`, `fsrs_state`, `quest_history`, `conversation_*`, `ai_chat_*`) are restored independently and **never mutated** by `app_language` handling.
+| Alternative | Signal Used | Protects Legacy `user_version=0` w/ Tables? | Protects Recreated DB? | New Deps / Schema? |
+|---|---|---|---|---|
+| **A. Prior Proposal** | `user_version === 0 && !hadAppSettingsTable` | **No** (false positive) | **No** | None |
+| **B. Full 15-Table `sqlite_master` + `SecureStore` Key-Existence Check *(Recommended w/o new marker)*** | `user_version === 0 && existingAppTables.length === 0 && !hasSecureStoreKeys && dbInitSucceeded` | **Yes** (any of 15 app tables -> existing `'vi'`) | **Partial** (detects recreated DB if BYOK/GPU SecureStore exists; recreated DB with no SecureStore remains ambiguous) | **None** |
+| **C. Dedicated Durable First-Install Marker *(Future PO Option)*** | e.g., marker file in `FileSystem.documentDirectory` or `AsyncStorage` | **Yes** | **Yes** (unless app data wiped completely) | Marker design + PO approval needed |
+| **D. Strict Conservative Default *(Zero False Positives)*** | Always default missing `app_language` to `'vi'` | **Yes** | **Yes** | **None** (trades off automatic `en` on new installs) |
 
 ---
 
-## 6. Risks & Test Matrix
+## 4. Complete Decision Table
 
-- **Risk:** If `initDatabase()` fails due to disk/SQLite error, `App.tsx:71-75` catches and sets `isReady = true`; `useLocaleStore` must default safely in memory to `'vi'` without throwing.
-- **Required Tests (`B1`):** Fresh DB (`user_version = 0`, no `app_settings`) + OS `'en'` -> `'en'`; fresh DB + OS `'ja'` -> `'vi'`; upgraded DB (`user_version = 3`, `vocabulary` empty, no `app_language`) + OS `'en'` -> `'vi'`; backup restore with `'en'`, missing `'app_language'`, and invalid `'fr'`.
+| Database / Install State | Expected Classification | App-Language Behavior | Evidence / Confidence |
+|---|---|---|---|
+| Truly new install, no prior app state (`user_version === 0`, 0/15 app tables, no SecureStore keys, clean DB init) | New install *(subject to recreated-DB caveat)* | Detect supported OS locale (`en` / `vi`); unsupported -> `vi` | **Verified** SQLite empty-state check + **Unverified** on-device OS locale API |
+| Current schema v3 with `app_settings` | Existing | Preserve saved `app_language`; if absent -> `'vi'` | **Verified** (`migrations.ts:349-357`) |
+| Historical v1/v2 database | Existing | Preserve saved `app_language` if present; else `'vi'` | **Verified** (`migrations.ts:188-347`) |
+| `user_version = 0`, legacy app tables exist (even with `app_settings`) | Existing / ambiguous | **`'vi'`** unless valid saved `app_language` exists | **Verified** (`sqlite_master` check across all 15 tables) |
+| `user_version = 0`, no `app_settings`, other app tables exist | Existing / ambiguous | **`'vi'`** (never run OS detection) | **Verified** (fixes prior false positive) |
+| Empty/deleted vocabulary or conversation records (initialized DB) | Existing | Preserve saved `app_language`; else `'vi'` | **Verified** (row counts never inspected) |
+| Partial / corrupt / incomplete database or `initDatabase()` error | Ambiguous / existing-safe | **`'vi'`**; do not run OS detection or overwrite DB | **Verified** (`App.tsx:71-75` catch path) |
+| Database recreated after prior use (with surviving SecureStore key) | Existing-safe | **`'vi'`** (`hasSecureStoreKeys === true`) | **Verified** (`secureKeys.ts` Keychain/Keystore check without reading secret) |
+| Database recreated after prior use (no surviving SecureStore key) | Ambiguous *(cannot distinguish from new install without durable marker)* | Under **Option B**, detects OS locale; under **Option D**, `'vi'` | **Verified limitation** — requires PO decision |
+| Valid saved `app_language = en` | Existing / manual preference | **`'en'`** (ignores OS locale) | **Verified** (`app_settings` lookup) |
+| Invalid or missing saved `app_language` | Existing-safe fallback | **`'vi'`** (no learning-data mutation) | **Verified** |
+| Older backup with no `app_language` | Existing-safe restore | Preserve current local `app_language` | **Verified** (`backupService.ts:648-674`) |
+| Backup with supported `'vi'` or `'en'` | Portable restore | Restore that locale + re-hydrate store + re-sync notifications | **Verified** (`backupService.ts:665`) |
+| Backup with invalid/unsupported locale | Safe rejection | Preserve current local `app_language` | **Verified** (`backupService.ts:656-658`) |
+
+---
+
+## 5. Recommended Architecture Rule & Trade-Offs
+
+- **Exact Pre-Migration Condition for Allowing OS-Locale Detection (Option B):**
+  Run OS-language detection **only** if ALL four hold before `runMigrations(database)`:
+  1. `preMigrationUserVersion === 0` (`PRAGMA user_version`)
+  2. `existingAppTables.length === 0` across all **15 app-owned tables** in `sqlite_master` (`vocabulary`, `fsrs_state`, `quest_history`, `conversation_messages`, `conversation_sessions`, `app_settings`, `ai_cache`, `phrase_corrections`, `custom_scenarios`, `offline_phrases`, `user_topics`, `ai_chat_sessions`, `ai_chat_messages`, `ai_chat_feedback`, `pronunciation_attempts`)
+  3. No pre-existing SecureStore credential keys (`daidai_gemini_api_keys_v1` / `daidai_local_gpu_token_v1` existence check only; never log or read secret values)
+  4. `initDatabase()` + `runMigrations()` complete without error.
+- **Ambiguous / Partial / Corrupt / Legacy Fallback:** In every other case where `app_language` is missing or invalid, default conservatively to **`'vi'`**.
+- **Manual Precedence:** A valid persisted `app_language` (`'vi'` or `'en'`) in `app_settings` always takes precedence over everything else.
+- **Honest Trade-Off & Deferred PO Decision:** Without adding a dedicated external durable install marker (e.g., an `AsyncStorage` or `FileSystem` marker), **no SQLite-only check can distinguish a deleted/recreated DB (where the user never saved a BYOK key) from a brand-new install**. If the PO requires 100% immunity even for recreated DBs with zero SecureStore keys, either approve **Option D** (always default to `'vi'` and let English users switch once in Settings) or approve a **dedicated durable install marker** in B1.
+
+---
+
+## 6. Verification Scope Separation
+
+- **Verified Facts:** All 15 table names, `PRAGMA user_version` (`0 -> 1 -> 2 -> 3`), `App.tsx` `setup()` error path, `backupService.ts` allowlist/restore loop (`L648-674`), and absence of `AsyncStorage` / install marker in `package.json`.
+- **Architectural Recommendations (Not Implemented):** Pre-migration 15-table `sqlite_master` + SecureStore existence check (`Option B`), conservative `'vi'` fallback.
+- **Unverified Assumptions:** Physical iOS/Android behavior of `Intl.DateTimeFormat().resolvedOptions().locale` and Keychain survival across OS backup/reinstall.
+- **Deferred PO Decisions:** Choice between **Option B** (recommended zero-marker balance) vs **Option D** (strict `'vi'` default) vs adding a dedicated non-SQLite durable marker.
