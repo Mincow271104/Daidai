@@ -44,3 +44,10 @@
 2. **Single Source of Truth for Production Notification Routing (`FND-12`):**
    - `App.tsx` must route cold-start (`getLastNotificationResponseAsync`), foreground/listener (`addNotificationResponseReceivedListener`), and delayed `onReady` flush exclusively through `createNotificationResponseRouter()` from `src/utils/notificationRouting.ts` with duplicate refs/logic removed.
 3. **Ubuntu CI Trigger Extension:** Added `'fix/**'` alongside `'feature/**'` in `.github/workflows/test.yml` so Ubuntu CI executes automatically on follow-up fix branches (`Run 48492534231` succeeded).
+
+## Decision 5 Addendum — `last_streak_date` Sentinel & Calendar Validation (`fix/stage-e-streak-date-sentinel` @ `f501d64`)
+1. **`last_streak_date` Restore Semantics (`FND-13`):**
+   - Preserve `migrations.ts` (`migrateV0ToV1`) initial sentinel `''` as an explicitly valid restorable value when `row.value === ''` (non-string `null`/missing values are rejected before string coercion).
+   - When a backup contains `last_streak_date: ''` and local SQLite has a non-empty date, authoritative restore overwrites it to `''` and increments `overwrittenSettings`.
+   - Non-empty `last_streak_date` values must match real Gregorian `YYYY-MM-DD` calendar dates (month `1–12`, leap-year/century-rule day validation; e.g. `2024-02-29` valid, `2025-02-29`/`1900-02-29`/`2026-02-30`/`2026-99-99` rejected).
+   - Verified in `SIT-06B` (`9` cases) and Ubuntu CI Run `48496083929`.

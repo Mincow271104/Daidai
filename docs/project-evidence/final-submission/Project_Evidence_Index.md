@@ -15,10 +15,11 @@ Central traceability directory linking the public archival proposal, architectur
 
 ## System Integration & Full Regression Testing (Stage E + Follow-up Complete — Pre-Global UX Polish)
 
-- **Current Gate:** `STAGE E & FOLLOW-UP COMPLETE — PASS (SIT-01..SIT-08 + PACKAGES 2-5 PASS, UBUNTU CI 48492534231 SUCCESS) — READY FOR GLOBAL UX POLISH`
+- **Current Gate:** `STAGE E & STREAK DATE SENTINEL PATCH COMPLETE — PASS (SIT-01..SIT-08 + SIT-06B + PACKAGES 2-5 PASS, UBUNTU CI 48496083929 SUCCESS) — READY FOR GLOBAL UX POLISH`
 - **Base Code Baseline:** `feature/package-5-analytics-backup-evaluation` @ [`5f88386723f0d8c75bd736e2d99687e9b0c5af93`](https://github.com/Mincow271104/Daidai/commit/5f88386723f0d8c75bd736e2d99687e9b0c5af93)
 - **Stage E Code Branch & Commits:** `feature/system-integration-stage-e` @ [`74c3568`](https://github.com/Mincow271104/Daidai/commit/74c3568) (fixes + `SIT-01..08`), [`a3b609bc030b339739fc194ba8350317a7d7f85f`](https://github.com/Mincow271104/Daidai/commit/a3b609bc030b339739fc194ba8350317a7d7f85f) (`SETUP.md` sync — Ubuntu CI [`48490371121`](https://github.com/Mincow271104/Daidai/actions/runs/48490371121))
 - **Stage E Follow-up Branch & Commit (`FND-11` / `FND-12`):** `fix/stage-e-restore-notification-followup` @ [`0a47cda325acc517084ddbe158ab3447aaa931ce`](https://github.com/Mincow271104/Daidai/commit/0a47cda325acc517084ddbe158ab3447aaa931ce) (Ubuntu CI [`48492534231`](https://github.com/Mincow271104/Daidai/actions/runs/48492534231) `completed / success`, 1m5s)
+- **Stage E Streak Date Sentinel Patch (`FND-13`):** `fix/stage-e-streak-date-sentinel` @ [`f501d647fa05c4e04631bb0354fb11d544b0fc44`](https://github.com/Mincow271104/Daidai/commit/f501d647fa05c4e04631bb0354fb11d544b0fc44) (Ubuntu CI [`48496083929`](https://github.com/Mincow271104/Daidai/actions/runs/48496083929) `completed / success`, 1m6s) — Evidence Branch: `docs/stage-e-streak-date-sentinel-evidence`
 - **Stage D & Stage E Evidence Documents:**
   - Full Test & Regression Report: [System_Integration_Test_Report.md](../testing/System_Integration_Test_Report.md)
   - Strategy: [System_Integration_Test_Strategy.md](../testing/System_Integration_Test_Strategy.md)
@@ -53,3 +54,6 @@ Central traceability directory linking the public archival proposal, architectur
   - Synchronized `SETUP.md`: [`a3b609bc030b339739fc194ba8350317a7d7f85f`](https://github.com/Mincow271104/Daidai/commit/a3b609bc030b339739fc194ba8350317a7d7f85f) (Ubuntu CI [`48490371121`](https://github.com/Mincow271104/Daidai/actions/runs/48490371121) passed — Stage E baseline only)
 - **Stage E Follow-up Branch:** `fix/stage-e-restore-notification-followup`
   - Explicit `app_settings` restore override semantics (`FND-11`) & shared `App.tsx` notification router wiring (`FND-12`): [`0a47cda325acc517084ddbe158ab3447aaa931ce`](https://github.com/Mincow271104/Daidai/commit/0a47cda325acc517084ddbe158ab3447aaa931ce) (Ubuntu CI [`48492534231`](https://github.com/Mincow271104/Daidai/actions/runs/48492534231) passed — Package 2–5 + `SIT-01`–`SIT-08` + both Python suites + `tsc` + `expo-doctor` + `expo config`)
+- **Stage E Streak Date Sentinel Patch Branch:** `fix/stage-e-streak-date-sentinel`
+  - `last_streak_date` `''` sentinel & Gregorian calendar validation (`FND-13`): [`f501d647fa05c4e04631bb0354fb11d544b0fc44`](https://github.com/Mincow271104/Daidai/commit/f501d647fa05c4e04631bb0354fb11d544b0fc44) (Ubuntu CI [`48496083929`](https://github.com/Mincow271104/Daidai/actions/runs/48496083929) passed — Package 2–5 + `SIT-01`–`SIT-08` + `SIT-06B` + both Python suites + `tsc` + `expo-doctor` + `expo config`)
+- **Stage E Streak Date Sentinel Evidence Branch:** `docs/stage-e-streak-date-sentinel-evidence` *(branched from `docs/daidai-development-evidence` @ `c25b27d28f0fca9f0c20053fd4b1be78d4938c48`)*

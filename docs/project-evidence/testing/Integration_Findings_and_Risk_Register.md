@@ -3,6 +3,7 @@
 **Code Baseline:** `feature/package-5-analytics-backup-evaluation` @ [`5f88386723f0d8c75bd736e2d99687e9b0c5af93`](https://github.com/Mincow271104/Daidai/commit/5f88386723f0d8c75bd736e2d99687e9b0c5af93)  
 **Stage E Verified Code Head:** `feature/system-integration-stage-e` @ [`a3b609bc030b339739fc194ba8350317a7d7f85f`](https://github.com/Mincow271104/Daidai/commit/a3b609bc030b339739fc194ba8350317a7d7f85f)  
 **Follow-up Verified Code Head:** `fix/stage-e-restore-notification-followup` @ [`0a47cda325acc517084ddbe158ab3447aaa931ce`](https://github.com/Mincow271104/Daidai/commit/0a47cda325acc517084ddbe158ab3447aaa931ce)
+**Streak Date Sentinel Patch Head:** `fix/stage-e-streak-date-sentinel` @ [`f501d647fa05c4e04631bb0354fb11d544b0fc44`](https://github.com/Mincow271104/Daidai/commit/f501d647fa05c4e04631bb0354fb11d544b0fc44)
 
 ---
 
@@ -22,6 +23,7 @@
 | `FND-10` | Security Baseline / **P3** | `package-lock.json`, `npm audit` (`EXIT=1`) | 5 pre-existing moderate transitive advisories (`minimatch` via `@expo/fingerprint`/`expo`; `uuid` via `@expo/ngrok`). | Retained to preserve Expo SDK 57 compatibility (`--force` prohibited). | **`DEFERRED`** |
 | `FND-11` *(Stage E Follow-up Task A)* | Data Integrity / **P1** | `src/services/backupService.ts` (`restoreBackupPayloadWithDb`, `RestoreSummary`), `src/database/migrations.ts` | Reproduced on baseline `a3b609b` (`REPRO_SIT06_EXIT=1`): non-empty seeded defaults (`quest_time='20:30'`, `streak='0'`, `onboarding_done='0'`, `auto_speak_enabled='1'`, `model_tier='medium'`) blocked incoming restore values as `preservedConflict`. | Updated `app_settings` restore step so valid incoming portable keys override local/seeded defaults (`overwrittenSettings`), identical values count as `skippedDuplicate`, absent/invalid keys preserve local values (`0a47cda`). Verified via `SIT-06` (`A1–A5`) & `SIT-07` + CI `48492534231`. | **`FIXED`** *(proven by `REPRO_SIT06_EXIT=1` -> `0a47cda` -> `SIT_06_EXIT=0`)* |
 | `FND-12` *(Stage E Follow-up Task B)* | Wiring / **P1** | `App.tsx`, `src/utils/notificationRouting.ts` | Reproduced on baseline `a3b609b` (`REPRO_SIT01_EXIT=1`): `App.tsx` duplicated `handledNotificationIdsRef` & `pendingNotificationRouteRef` rather than using tested `createNotificationResponseRouter()`. | Refactored `App.tsx` to instantiate and invoke `createNotificationResponseRouter()` for cold-start, listener, and `onReady` flush; removed duplicate refs/logic (`0a47cda`). Verified via `SIT-01` + CI `48492534231`. | **`FIXED`** *(proven by `REPRO_SIT01_EXIT=1` -> `0a47cda` -> `SIT_01_EXIT=0`)* |
+| `FND-13` *(Streak Date Sentinel Patch)* | Data Integrity / **P1** | `src/services/backupService.ts` (`isValidCalendarDate`, `isValidRestorableSetting`, `restoreBackupPayloadWithDb`) | In `0a47cda`, `last_streak_date` rejected the seeded `''` initial sentinel and accepted impossible calendar dates (`'2026-99-99'`, `'2026-02-30'`). | Added strict Gregorian `isValidCalendarDate()` (`YYYY-MM-DD`, leap-year/century rules), accepted explicit string `''` sentinel, and guarded non-string `row.value` before coercion (`f501d64`). Verified via `SIT-06B` (9 cases) + CI `48496083929`. | **`FIXED`** *(proven by `SIT-06B` `2/2` & CI `48496083929`)* |
 
 ---
 
@@ -33,7 +35,7 @@
   3. `pinned_fields` (JSON array of pinned field keys, parsed/validated)
   4. `notif_evening_enabled`, `notif_streak_enabled`, `notif_morning_enabled` (`'0'|'1'|'true'|'false'`)
   5. `quest_time` (`HH:MM` validated)
-  6. `streak`, `last_streak_date`
+  6. `streak` (`^\d+$`), `last_streak_date` (exact `''` sentinel or real Gregorian `YYYY-MM-DD`)
   7. `auto_speak_enabled` (`'0'|'1'|'true'|'false'`)
   8. `model_tier`
   9. `onboarding_done` (`'0'|'1'|'true'|'false'`)

@@ -122,3 +122,25 @@ Key accomplishments:
 | Ubuntu CI (`fix/**` trigger added in `.github/workflows/test.yml`) | Run [`48492534231`](https://github.com/Mincow271104/Daidai/actions/runs/48492534231) | `completed` / `success` (1m5s) | `0` |
 
 *Scope Clarifications Carried Forward:* `SIT-05` uses a stubbed Whisper model inside `tests/sit/gpu_loopback_bridge.py` and does not validate real CUDA/Faster-Whisper acoustic performance or LAN/Tunnel deployment. `SIT-08` is an offline schema/contract check and not a live Gemini quality benchmark. `SIT-LIVE-01` (`NOT RUN — DEFERRED — WAITING FOR PO AUTHORIZATION / TEST CREDENTIAL`) and `DEV-01`–`DEV-04` (`DEFERRED — NOT TESTED`) remain deferred. Historical October 2026 `.env` commits (`287cf20`, `f1f2370`, `84880e2`) remain a PO-side Google AI Studio key revocation/rotation responsibility.
+
+### 6.3 `last_streak_date` Sentinel & Calendar Validation Patch (`fix/stage-e-streak-date-sentinel`)
+
+- **Patch Verdict:** `PASS`
+- **Base Branch:** `fix/stage-e-restore-notification-followup` @ [`0a47cda325acc517084ddbe158ab3447aaa931ce`](https://github.com/Mincow271104/Daidai/commit/0a47cda325acc517084ddbe158ab3447aaa931ce)
+- **Patch Code Branch & Commit SHA:** `fix/stage-e-streak-date-sentinel` @ [`f501d647fa05c4e04631bb0354fb11d544b0fc44`](https://github.com/Mincow271104/Daidai/commit/f501d647fa05c4e04631bb0354fb11d544b0fc44)
+- **Patch Ubuntu CI Run:** [`48496083929`](https://github.com/Mincow271104/Daidai/actions/runs/48496083929) (`completed`, `success`, 1m6s — `headSha: f501d647fa05c4e04631bb0354fb11d544b0fc44`)
+
+1. **Defect & Fix (`FND-13`):**
+   - *Root Cause:* `migrations.ts` (`migrateV0ToV1`) seeds `last_streak_date = ''` as the valid initial sentinel, whereas `0a47cda` rejected `''` on restore (`!/^\d{4}-\d{2}-\d{2}$/.test(value)`) and accepted impossible calendar strings such as `'2026-99-99'` or `'2026-02-30'`.
+   - *Minimal Fix (`f501d64`):* Added `isValidCalendarDate()` in `src/services/backupService.ts` (strict `YYYY-MM-DD`, month `1–12`, leap-year/century-rule day validation), updated `isValidRestorableSetting()` for `last_streak_date` to accept exact `''` or a real Gregorian `YYYY-MM-DD` date, and guarded the restore loop so non-string `row.value` (e.g., `null` or missing) is skipped before string coercion.
+   - *Regression Coverage (`SIT-06B` in `tests/sit/sit06_backup_restore_settings.test.mjs`):* Verified all 9 cases — explicit `''` sentinel overwriting `'2026-12-09'` (`overwrittenSettings === 1`), `null`/missing `value` rejected safely, `'2026-12-09'` and `'2024-02-29'` accepted, `'2026-99-99'`/`'2026-02-30'`/`'2025-02-29'`/`'1900-02-29'`/whitespace/bad-format rejected safely, and omitted legacy `last_streak_date` preserving local value.
+
+2. **Patch Verification Battery (`f501d64`, Local & Ubuntu CI):**
+   - `npm run test:sit:06` (`2/2` PASS, `82.3 ms` + `90.7 ms`, exit `0`)
+   - `npm run test:sit:07` (`1/1` PASS, `188.7 ms`, exit `0`)
+   - `npm run test:sit` (`9/9` PASS across `SIT-01`–`SIT-08` + `SIT-06B`, exit `0`)
+   - `npm test` (Package 2 `8/8`, Package 3 `7/7`, Package 4 `4/4`, Package 5 `4/4`, Stage E SIT `9/9` PASS, exit `0`)
+   - `python tests/test_gpu_auth.py` (`7/7` PASS, exit `0`); `python tests/test_gpu_server_concurrency.py` (`4/4` PASS, exit `0`)
+   - `npx tsc --noEmit` (`0`), `npx expo-doctor` (`21/21`, `0`), `npx expo config --type public` (`0`), `npx expo install --check` (`0`)
+   - `git diff --check` (`0`) and single-quoted `Select-String` secret scan (`0` matches, exit `0`)
+   - Ubuntu CI Run [`48496083929`](https://github.com/Mincow271104/Daidai/actions/runs/48496083929): `completed` / `success` (1m6s).
