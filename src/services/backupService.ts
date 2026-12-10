@@ -53,7 +53,13 @@ function isValidRestorableSetting(key: string, value: string): boolean {
     const min = Number(m[2]);
     return h >= 0 && h <= 23 && min >= 0 && min <= 59;
   }
-  return value.length > 0;
+  if (key === 'streak') {
+    return /^\d+$/.test(value.trim());
+  }
+  if (key === 'last_streak_date') {
+    return /^\d{4}-\d{2}-\d{2}$/.test(value.trim());
+  }
+  return value.trim().length > 0;
 }
 
 export const BACKUP_ALLOWLISTED_TABLES = [
@@ -85,6 +91,7 @@ export interface DaiDaiBackupPayload {
 
 export interface RestoreSummary {
   inserted: number;
+  overwrittenSettings: number;
   skippedDuplicate: number;
   preservedConflict: number;
   skippedOrphan: number;
@@ -256,6 +263,7 @@ export async function restoreBackupPayloadWithDb(
   const { data } = check.payload;
   const summary: RestoreSummary = {
     inserted: 0,
+    overwrittenSettings: 0,
     skippedDuplicate: 0,
     preservedConflict: 0,
     skippedOrphan: 0,
@@ -623,7 +631,8 @@ export async function restoreBackupPayloadWithDb(
       bump('ai_chat_feedback');
     }
 
-    // 10. allowlisted app_settings (validated portable prefs; insert if absent or empty; never overwrite existing user prefs)
+    // 10. allowlisted app_settings (explicit restore semantics: valid incoming portable settings replace local/seeded defaults;
+    // identical values count as skippedDuplicate; invalid or omitted keys preserve existing local values)
     for (const row of data.app_settings) {
       if (!row?.key || !APP_SETTINGS_ALLOWLIST.has(row.key)) {
         continue;
@@ -633,21 +642,19 @@ export async function restoreBackupPayloadWithDb(
         continue;
       }
       const existing = await db.getFirstAsync<{ value: string }>(`SELECT value FROM app_settings WHERE key = ?`, [row.key]);
-      if (existing) {
-        if (existing.value === incomingVal) {
-          summary.skippedDuplicate += 1;
-          continue;
-        }
-        if (existing.value !== '') {
-          summary.preservedConflict += 1;
-          continue;
-        }
+      if (existing && existing.value === incomingVal) {
+        summary.skippedDuplicate += 1;
+        continue;
       }
       await db.runAsync(
         `INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)`,
         [row.key, incomingVal]
       );
-      summary.inserted += 1;
+      if (existing && existing.value !== '') {
+        summary.overwrittenSettings += 1;
+      } else {
+        summary.inserted += 1;
+      }
       bump('app_settings');
     }
   });

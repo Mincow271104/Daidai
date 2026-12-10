@@ -61,6 +61,7 @@ test('SIT-07: Cross-screen store synchronization (custom fields, vocab mutations
     topic: `d_${createdField.key}`,
   });
   await repo.setSetting('notif_morning_enabled', '0');
+  await repo.setSetting('quest_time', '21:45');
   const exported = await backup.exportBackupPayloadWithDb(db, '1.0.0', 1_700_000_000_000);
 
   // 3. Reset to fresh device DB + stale initial store state -> restore -> hydrate stores + resync notifications
@@ -84,6 +85,10 @@ test('SIT-07: Cross-screen store synchronization (custom fields, vocab mutations
     false,
     'Disabled morning notification from backup must be honored after resync'
   );
+  const restoredEveningNotif = mockState.scheduledNotifications.find((n) => n.content?.data?.type === 'evening_quest');
+  assert.ok(restoredEveningNotif, 'evening_quest notification must schedule after restore');
+  assert.equal(restoredEveningNotif.trigger.date.getHours(), 21);
+  assert.equal(restoredEveningNotif.trigger.date.getMinutes(), 45);
 
   // 4. Static screen wiring verification preventing regressions in Home, Field, Conversation, AiChat, Vocab, Quest
   const readScreen = (f) => fs.readFileSync(path.join(projectRoot, 'src', 'screens', f), 'utf8');

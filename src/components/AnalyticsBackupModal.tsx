@@ -75,7 +75,7 @@ export function AnalyticsBackupModal({
         const s = res.summary;
         Alert.alert(
           'Khôi phục thành công',
-          `Đã thêm: ${s.inserted} | Bỏ qua trùng lặp: ${s.skippedDuplicate} | Giữ tiến độ FSRS hiện tại: ${s.preservedConflict} | Bỏ qua mồ côi: ${s.skippedOrphan}`
+          `Đã thêm: ${s.inserted} | Cập nhật cài đặt: ${s.overwrittenSettings} | Bỏ qua trùng lặp: ${s.skippedDuplicate} | Giữ tiến độ FSRS hiện tại: ${s.preservedConflict} | Bỏ qua mồ côi: ${s.skippedOrphan}`
         );
         await loadData();
         onBackupRestored?.();

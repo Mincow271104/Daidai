@@ -89,14 +89,20 @@ test('SIT-06: Backup/Restore settings allowlist, secret exclusion, invalid legac
   tampered.data.vocabulary[0].tw_traditional = 'TAMPER';
   assert.equal(backup.validateBackupPayload(tampered).valid, false);
 
-  // 2. Restore into fresh DB + verify all 13 approved settings & malformed-legacy immunity
+  // 2. [A1] Fresh DB seeded defaults MUST be overwritten by valid incoming backup values (all 13 portable keys)
   const { db: freshDb, rawDb: freshRawDb } = await createIsolatedDb();
+  const seededBefore = new Map((await freshDb.getAllAsync(`SELECT key, value FROM app_settings`)).map((r) => [r.key, r.value]));
+  assert.equal(seededBefore.get('quest_time'), '20:30');
+  assert.equal(seededBefore.get('streak'), '0');
+  assert.equal(seededBefore.get('onboarding_done'), '0');
+  assert.equal(seededBefore.get('auto_speak_enabled'), '1');
+  assert.equal(seededBefore.get('model_tier'), 'medium');
+
   const sFresh = await backup.restoreBackupPayloadWithDb(freshDb, exported, () => 'gen_fresh_1');
-  assert.ok(sFresh.inserted >= 10);
+  assert.ok(sFresh.inserted >= 6);
+  assert.equal(sFresh.overwrittenSettings, 5, 'Expected the 5 non-empty seeded defaults to be explicitly overwritten');
   assert.deepEqual(freshRawDb.prepare('PRAGMA foreign_key_check;').all(), []);
 
-  // Note: migrateV0ToV1 seeds default quest_time='20:30', auto_speak_enabled='1', streak='0', etc., so non-empty defaults are preservedConflict OR inserted if absent!
-  // Let's verify settings that start absent ('field', 'user_custom_fields', 'pinned_fields', 'notif_*', 'ai_chat_mode', 'last_streak_date') ARE restored cleanly:
   const freshSettings = new Map((await freshDb.getAllAsync(`SELECT key, value FROM app_settings`)).map((r) => [r.key, r.value]));
   assert.equal(freshSettings.get('field'), 'ud_semi');
   assert.equal(freshSettings.get('user_custom_fields'), customFieldsJson);
@@ -104,20 +110,56 @@ test('SIT-06: Backup/Restore settings allowlist, secret exclusion, invalid legac
   assert.equal(freshSettings.get('notif_evening_enabled'), '0');
   assert.equal(freshSettings.get('notif_streak_enabled'), '1');
   assert.equal(freshSettings.get('notif_morning_enabled'), '0');
+  assert.equal(freshSettings.get('quest_time'), '21:45');
+  assert.equal(freshSettings.get('streak'), '7');
   assert.equal(freshSettings.get('last_streak_date'), '2026-12-09');
+  assert.equal(freshSettings.get('auto_speak_enabled'), '0');
+  assert.equal(freshSettings.get('model_tier'), 'high');
+  assert.equal(freshSettings.get('onboarding_done'), '1');
   assert.equal(freshSettings.get('ai_chat_mode'), 'reasoning');
 
-  // Verify idempotent re-import -> 0 new inserts
+  // [A5] Verify idempotent re-import -> 0 new inserts AND 0 overwritten settings
   const sRepeat = await backup.restoreBackupPayloadWithDb(freshDb, exported, () => 'gen_fresh_2');
   assert.equal(sRepeat.inserted, 0);
+  assert.equal(sRepeat.overwrittenSettings, 0);
 
-  // Verify invalid legacy ai_chat_mode / malformed JSON setting is rejected safely on restore
+  // [A2] Existing user-setting overwrite: target has valid differing user preferences -> backup wins
+  const { db: existingUserDb, rawDb: existingUserRawDb } = await createIsolatedDb();
+  await existingUserDb.runAsync(`INSERT OR REPLACE INTO app_settings (key, value) VALUES ('field', 'it'), ('ai_chat_mode', 'flash'), ('quest_time', '19:00'), ('notif_evening_enabled', '1')`);
+  const sUserOverwrite = await backup.restoreBackupPayloadWithDb(existingUserDb, exported, () => 'gen_user_ow');
+  assert.ok(sUserOverwrite.overwrittenSettings >= 4);
+  const existingAfter = new Map((await existingUserDb.getAllAsync(`SELECT key, value FROM app_settings`)).map((r) => [r.key, r.value]));
+  assert.equal(existingAfter.get('field'), 'ud_semi');
+  assert.equal(existingAfter.get('ai_chat_mode'), 'reasoning');
+  assert.equal(existingAfter.get('quest_time'), '21:45');
+  assert.equal(existingAfter.get('notif_evening_enabled'), '0');
+
+  // [A3] Legacy / partial backup: omitted keys retain local values
+  const partialPayload = JSON.parse(jsonStr);
+  partialPayload.data.app_settings = [{ key: 'field', value: 'medical' }];
+  partialPayload.checksum_sha256 = backup.computeBackupChecksum({
+    backup_format_version: partialPayload.backup_format_version,
+    schema_version: partialPayload.schema_version,
+    exported_at: partialPayload.exported_at,
+    app_version: partialPayload.app_version,
+    data: partialPayload.data,
+  });
+  await backup.restoreBackupPayloadWithDb(existingUserDb, partialPayload, () => 'gen_partial');
+  const partialAfter = new Map((await existingUserDb.getAllAsync(`SELECT key, value FROM app_settings`)).map((r) => [r.key, r.value]));
+  assert.equal(partialAfter.get('field'), 'medical');
+  assert.equal(partialAfter.get('ai_chat_mode'), 'reasoning', 'Omitted ai_chat_mode must preserve local value');
+  assert.equal(partialAfter.get('quest_time'), '21:45', 'Omitted quest_time must preserve local value');
+  existingUserRawDb.close();
+
+  // [A4] Invalid incoming & unknown keys preserve target's existing valid values cleanly
   const { db: badPrefDb, rawDb: badPrefRawDb } = await createIsolatedDb();
+  await badPrefDb.runAsync(`INSERT OR REPLACE INTO app_settings (key, value) VALUES ('ai_chat_mode', 'flash'), ('user_custom_fields', '[{"key":"ud_keep","label":"Keep","prompt":"keep"}]')`);
   const badPrefPayload = JSON.parse(jsonStr);
   badPrefPayload.data.app_settings = [
     { key: 'ai_chat_mode', value: 'invalid_legacy_mode' },
     { key: 'user_custom_fields', value: '{not_json_array' },
     { key: 'quest_time', value: '99:99' },
+    { key: 'unknown_evil_key', value: 'should_not_persist' },
   ];
   badPrefPayload.checksum_sha256 = backup.computeBackupChecksum({
     backup_format_version: badPrefPayload.backup_format_version,
@@ -128,9 +170,10 @@ test('SIT-06: Backup/Restore settings allowlist, secret exclusion, invalid legac
   });
   await backup.restoreBackupPayloadWithDb(badPrefDb, badPrefPayload, () => 'gen_bad_1');
   const badMap = new Map((await badPrefDb.getAllAsync(`SELECT key, value FROM app_settings`)).map((r) => [r.key, r.value]));
-  assert.equal(badMap.get('ai_chat_mode'), undefined);
-  assert.equal(badMap.get('user_custom_fields'), undefined);
+  assert.equal(badMap.get('ai_chat_mode'), 'flash');
+  assert.equal(badMap.get('user_custom_fields'), '[{"key":"ud_keep","label":"Keep","prompt":"keep"}]');
   assert.equal(badMap.get('quest_time'), '20:30');
+  assert.equal(badMap.get('unknown_evil_key'), undefined);
   badPrefRawDb.close();
 
   // 3. Existing DB 4-tuple vocab deduplication, child ID remapping & FSRS preservation

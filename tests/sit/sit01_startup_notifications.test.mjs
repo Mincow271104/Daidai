@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import {
   compileSitModules,
   loadCompiled,
   resetTestDatabase,
   mockState,
+  projectRoot,
 } from './helpers.mjs';
 
 compileSitModules();
@@ -98,4 +101,33 @@ test('SIT-01: App startup hydration, notification route resolution, duplicate su
     notification: { request: { identifier: 'id_fg_2', content: { data: { type: 'quota_warning' } } } },
   });
   assert.deepEqual(visited, ['Vocab', 'Home']);
+
+  // 4. Duplicate notification delivered via BOTH cold-start getLastNotificationResponseAsync AND listener path
+  let appNavReady = false;
+  const appNavigated = [];
+  const sharedAppRouter = createNotificationResponseRouter({
+    isReady: () => appNavReady,
+    navigate: (tab) => appNavigated.push(tab),
+  });
+  const dupColdAndListenerResp = {
+    notification: { request: { identifier: 'id_dual_path', content: { data: { type: 'evening_quest' } } } },
+  };
+  sharedAppRouter.handleResponse(dupColdAndListenerResp); // cold-start getLastNotificationResponseAsync
+  appNavReady = true;
+  sharedAppRouter.flushPendingRoute(); // NavigationContainer.onReady
+  sharedAppRouter.handleResponse(dupColdAndListenerResp); // listener fires with same ID
+  assert.deepEqual(appNavigated, ['Quests'], 'Shared router must suppress duplicate delivery across cold-start + listener');
+
+  // 5. Explicit production-wiring verification: App.tsx must use createNotificationResponseRouter (no duplicated local refs)
+  const appSrc = fs.readFileSync(path.join(projectRoot, 'App.tsx'), 'utf8');
+  assert.ok(
+    appSrc.includes('createNotificationResponseRouter'),
+    'App.tsx must import and use createNotificationResponseRouter from src/utils/notificationRouting'
+  );
+  assert.equal(
+    appSrc.includes('handledNotificationIdsRef') || appSrc.includes('pendingNotificationRouteRef'),
+    false,
+    'App.tsx must not retain duplicate local handledNotificationIdsRef / pendingNotificationRouteRef routing logic'
+  );
+  assert.ok(appSrc.includes('flushPendingRoute'), 'NavigationContainer.onReady must invoke flushPendingRoute()');
 });

@@ -13,7 +13,7 @@ import { useFieldStore } from './src/store/fieldStore';
 import { requestNotificationPermission, syncAllSmartNotifications } from './src/services/notifications';
 import { initNetworkListener } from './src/services/network';
 import { OfflineNotice } from './src/components/OfflineNotice';
-import { resolveNotificationRoute, RootTabName } from './src/utils/notificationRouting';
+import { createNotificationResponseRouter, RootTabName } from './src/utils/notificationRouting';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { ConversationScreen } from './src/screens/ConversationScreen';
 import { QuestScreen } from './src/screens/QuestScreen';
@@ -50,27 +50,12 @@ const NAV_THEME = {
 
 export default function App() {
   const [isReady, setIsReady] = useState(false);
-  const handledNotificationIdsRef = useRef<Set<string>>(new Set());
-  const pendingNotificationRouteRef = useRef<keyof RootTabParamList | null>(null);
-
-  const handleNotificationResponse = (response: Notifications.NotificationResponse | null) => {
-    if (!response) return;
-    const notifId = response.notification?.request?.identifier;
-    if (notifId && handledNotificationIdsRef.current.has(notifId)) return;
-
-    const target = resolveNotificationRoute(response.notification?.request?.content?.data);
-    if (!target) return;
-
-    if (notifId) {
-      handledNotificationIdsRef.current.add(notifId);
-    }
-
-    if (navigationRef.isReady()) {
-      navigationRef.navigate(target);
-    } else {
-      pendingNotificationRouteRef.current = target;
-    }
-  };
+  const notificationRouterRef = useRef(
+    createNotificationResponseRouter({
+      isReady: () => navigationRef.isReady(),
+      navigate: (target) => navigationRef.navigate(target),
+    })
+  );
 
   useEffect(() => {
     async function setup() {
@@ -81,7 +66,7 @@ export default function App() {
         await requestNotificationPermission();
         await syncAllSmartNotifications();
         const lastResponse = await Notifications.getLastNotificationResponseAsync();
-        handleNotificationResponse(lastResponse);
+        notificationRouterRef.current.handleResponse(lastResponse);
       } catch (err) {
         console.error('Setup error:', err);
       } finally {
@@ -91,7 +76,7 @@ export default function App() {
     setup();
 
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {
-      handleNotificationResponse(response);
+      notificationRouterRef.current.handleResponse(response);
     });
 
     const unsubNetwork = initNetworkListener();
@@ -118,13 +103,7 @@ export default function App() {
       <NavigationContainer
         ref={navigationRef}
         theme={NAV_THEME}
-        onReady={() => {
-          const pending = pendingNotificationRouteRef.current;
-          if (pending && navigationRef.isReady()) {
-            pendingNotificationRouteRef.current = null;
-            navigationRef.navigate(pending);
-          }
-        }}
+        onReady={() => notificationRouterRef.current.flushPendingRoute()}
       >
         <Tab.Navigator
           screenOptions={{
