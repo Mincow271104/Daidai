@@ -10,7 +10,7 @@
 **Code Commit SHA (Evidence Consistency Pass):** [`b6a2847f87672b26b836a83db0dd5ed9b6ed31eb`](https://github.com/Mincow271104/Daidai/commit/b6a2847f87672b26b836a83db0dd5ed9b6ed31eb)  
 **Latest Ubuntu CI Run:** [`48357471289`](https://github.com/Mincow271104/Daidai/actions/runs/48357471289) (`completed`, `success`, 43s — Node `npm test` + pinned Python `tests/requirements-gpu-auth.txt` `tests/test_gpu_auth.py`)
 
-**Review Status:** `PACKAGE 3 EVIDENCE CONSISTENCY VERIFIED — AWAITING PRODUCT OWNER ACCEPTANCE`
+**Review Status:** `PACKAGE 3 ACCEPTED BY PRODUCT OWNER — CODE/CI VERIFIED; PHYSICAL DEVICE TEST DEFERRED`
 
 ---
 
