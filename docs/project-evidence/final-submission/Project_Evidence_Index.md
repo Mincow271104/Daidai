@@ -40,6 +40,17 @@ Central traceability directory linking the public archival proposal, architectur
   - Unified Design System Proposal *(unapproved)*: [Unified_Design_System_Proposal.md](../ux-audit/Unified_Design_System_Proposal.md)
   - Implementation Roadmap (`UX-P1`–`UX-P4`): [Global_UX_Implementation_Roadmap.md](../ux-audit/Global_UX_Implementation_Roadmap.md)
 
+## Global UX Polish — UX-P1: Visual Foundation, Contrast, Safe Areas & Settings Readback
+
+- **Code Branch & Commit SHA:** `feature/global-ux-polish-p1` @ [`e16ab086fa5005af625ccc2ecb60dd2a749d4a4a`](https://github.com/Mincow271104/Daidai/commit/e16ab086fa5005af625ccc2ecb60dd2a749d4a4a) *(based on `fix/stage-e-streak-date-sentinel` @ `f501d647fa05c4e04631bb0354fb11d544b0fc44`)*
+- **Ubuntu CI Run:** [`48524772712`](https://github.com/Mincow271104/Daidai/actions/runs/48524772712) (`completed` / `success`, 1m4s — `npm test` incl. `ux_p1_foundation_test`, both Python suites, `tsc`, `expo-doctor`, `expo config`)
+- **Evidence Branch & Deliverables Commit:** `docs/global-ux-polish-p1-evidence` @ [`e0c6c2c761d8c8c6e774563faa8d89deb50ce6a6`](https://github.com/Mincow271104/Daidai/commit/e0c6c2c761d8c8c6e774563faa8d89deb50ce6a6) *(+ index link commit; runtime physical-device visual check deferred until consolidated native builds)*
+- **UX-P1 Evidence Documents:**
+  - Implementation Report: [UX_P1_Implementation_Report.md](../ux-polish/UX_P1_Implementation_Report.md)
+  - Test & Verification Report (incl. WCAG contrast calculations): [UX_P1_Test_Report.md](../ux-polish/UX_P1_Test_Report.md)
+  - Approved Product Owner Decisions (`PO-UX-01`–`PO-UX-07`): [Global_UX_PO_Decisions.md](../decisions/Global_UX_PO_Decisions.md)
+  - Updated Audit Roadmap & Findings Register: [Global_UX_Implementation_Roadmap.md](../ux-audit/Global_UX_Implementation_Roadmap.md) & [UX_Findings_Register.md](../ux-audit/UX_Findings_Register.md)
+
 ## Branch Traceability
 
 - **Evidence Branch:** `docs/daidai-development-evidence`
@@ -70,3 +81,5 @@ Central traceability directory linking the public archival proposal, architectur
   - `last_streak_date` `''` sentinel & Gregorian calendar validation (`FND-13`): [`f501d647fa05c4e04631bb0354fb11d544b0fc44`](https://github.com/Mincow271104/Daidai/commit/f501d647fa05c4e04631bb0354fb11d544b0fc44) (Ubuntu CI [`48496083929`](https://github.com/Mincow271104/Daidai/actions/runs/48496083929) passed — Package 2–5 + `SIT-01`–`SIT-08` + `SIT-06B` + both Python suites + `tsc` + `expo-doctor` + `expo config`)
 - **Stage E Streak Date Sentinel Evidence Branch:** `docs/stage-e-streak-date-sentinel-evidence` *(branched from `docs/daidai-development-evidence` @ `c25b27d28f0fca9f0c20053fd4b1be78d4938c48`)*
 - **Global UX Audit & Planning Branch:** `docs/global-ux-audit-planning` @ [`6c8044b9b9db3d37726eab6c32b057c32c3d1a0d`](https://github.com/Mincow271104/Daidai/commit/6c8044b9b9db3d37726eab6c32b057c32c3d1a0d) *(+ index link commit; documentation-only audit of code baseline `f501d647fa05c4e04631bb0354fb11d544b0fc44`)*
+- **Global UX Polish P1 Code Branch:** `feature/global-ux-polish-p1` @ [`e16ab086fa5005af625ccc2ecb60dd2a749d4a4a`](https://github.com/Mincow271104/Daidai/commit/e16ab086fa5005af625ccc2ecb60dd2a749d4a4a) *(Ubuntu CI [`48524772712`](https://github.com/Mincow271104/Daidai/actions/runs/48524772712) `completed / success`)*
+- **Global UX Polish P1 Evidence Branch:** `docs/global-ux-polish-p1-evidence` *(branched from `docs/global-ux-audit-planning` @ `b6c0099645f97d6d656755abedf6aaf39ebb4477`)*
