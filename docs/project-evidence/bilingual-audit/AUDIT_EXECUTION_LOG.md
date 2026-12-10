@@ -1,0 +1,50 @@
+# DaiDai 2.0 — Phase 1 Bilingual Audit Execution Log
+
+Factual record of all repository inspections, AST/regex scans, baseline verifications, and uninspected areas during Phase 1 (`2026-12-10`). **Zero source code edits, zero prompt edits, zero schema edits, and zero live Gemini calls were performed.**
+
+---
+
+## 1. Baseline & Safety Commands
+
+| Check | Exact Command | Observed Output Summary |
+|---|---|---|
+| Branch & HEAD check | `git branch --show-current; git rev-parse HEAD; git rev-parse origin/fix/gemini-model-fallback; git rev-parse origin/docs/gemini-model-audit-evidence; git status --short` | Code branch `fix/gemini-model-fallback` @ `b8b2c6cba5d9619d24b35122bb2bc4ad6f619a1a`; Evidence base `docs/gemini-model-audit-evidence` @ `72046d6d0367f97d74f95af578b47ff79793c96c`; untracked `FINAL_PROJECT_PROPOSAL.md` preserved cleanly |
+| Full file enumeration | `Get-ChildItem -Recurse -File -Exclude node_modules,.git,ios,android` | Enumerated `App.tsx`, `app.json`, 6 screens, 16 components, 5 constants, 6 database modules, 16 services, 4 stores, 10 utils, 1 hook, `server/gpu_server.py`, `cloudflare-worker/src/index.ts`, `scripts/run-ai-eval.ts`, `eval/taiwan_cases.json`, and all `tests/` |
+| Evidence branch setup | `git checkout -b docs/bilingual-readiness-audit origin/docs/gemini-model-audit-evidence` | Created clean documentation-only branch `docs/bilingual-readiness-audit` without touching `fix/gemini-model-fallback` |
+
+---
+
+## 2. Static Source Inspection Commands Run
+
+1. **UI AST Export, Modal, Alert & String Count Scan** (`typescript` Compiler API across `App.tsx`, `src/screens/*.tsx`, `src/components/*.tsx`, `src/constants/*.ts`):
+   - Verified 23 React UI files and 5 constant modules (`viStrings` vs `enStrings`, exported symbols, `Alert.alert` call counts, child modals).
+   - Confirmed exact line references across all 6 screens and 16 components (`ConversationScreen`, `AiChatScreen`, `HomeScreen`, `VocabScreen`, `QuestScreen`, `FieldScreen`, `ApiKeySettingsModal`, `AnalyticsBackupModal`, `DialogueModal`, `QuestCard`, `ConfirmCard`, `WordContextModal`, `FlashCard`, `SpeakPractice`, `NativeFeedbackModal`, `TopicPickerModal`, `MoveTopicModal`, `FieldPickerModal`, `OfflineNotice`, `VoiceButton`, `ClickableSentence`, `Mascot`).
+2. **Services, Database, Store, Utils, Hooks Scan** (`typescript` Compiler API across all 37 `.ts` modules in `src/services/`, `src/database/`, `src/store/`, `src/utils/`, `src/hooks/`):
+   - Discovered non-UI Vietnamese dependencies in `api.ts` (`338` Vietnamese strings), `offlineQuiz.ts` (`45`), `aiChatUi.ts` (`20`), `similarity.ts` (`19`), `backupService.ts` (`13`), `notifications.ts` (`10`), `conversationContext.ts` (`10`), `repository.ts` (`6`), `dialogueSummary.ts` (`5`), `quotaTracker.ts`, `network.ts` (`2`), `useRecorder.ts` (`2`), and `analyticsRepo.ts` (`1`).
+3. **`api.ts` Prompt & `callGemini` Tracer** (`node` script inspecting all exported functions, schemas, and `callGemini` call sites):
+   - Located and mapped all `15` `callGemini` invocations across `transcribeSpeech`, `analyzeText`, `processAudio`, `analyzeChunks`, `explainWordInContext`, `classifyTopicForContent`, `sendAiChatMessage` (Flash + Pass 1 + Pass 2), `translateInstantFirstPass`, `analyzeBackgroundSecondPass`, `translateConversationTurn` (STT + Turn), `generateFullDialogueScenario`, `generateDialogueTurn`, `generateQuests`, and `suggestTerms`.
+4. **Targeted Direct File Reads (`read_file`):**
+   - Read `fields.ts`, `topics.ts`, `phrases.ts`, `offlinePhrases.ts` (`L1-45`), `scenarios.ts` (`L1-100`), `types/index.ts` (`L1-100`), `cloudflare-worker/src/index.ts` (`L1-100`), `server/gpu_server.py` (`L1-100` + targeted regex), `database/schema.ts`, `database/migrations.ts` (`L1-100`), `services/backupService.ts` (`L1-120`), `services/notifications.ts`, `screens/ConversationScreen.tsx` (`L40-100`), `services/api.ts` (key slices), and `DialogueModal.tsx` (`.vi`/`.en` regex) + `scripts/run-ai-eval.ts` + `package.json`.
+5. **Formatting & Hardcoded Pool Grep Checks (`Select-String`):**
+   - Located all `toLocaleDateString` / `toLocaleTimeString` / `toLocaleString` / `Intl.DateTimeFormat` calls across `src/`.
+   - Confirmed `0` duplicate `gemini-` model pools outside `src/services/api.ts`.
+
+---
+
+## 3. Automated Test Baseline Referenced (From Unmodified `b8b2c6c`)
+
+Prior to creating `docs/bilingual-readiness-audit` (with zero code edits afterward on `b8b2c6cba5d9619d24b35122bb2bc4ad6f619a1a`):
+- `npm test` (Package 2 `8/8`, Package 3 `7/7`, Package 4 `4/4`, Package 5 `4/4`, Stage E SIT `9/9`, UX-P1 `3/3`, Gemini Fallback `7/7`): **ALL PASS (`42/42`)**
+- `npx tsc --noEmit`: exit `0`
+- `npx expo-doctor`: `21/21 checks passed`
+- `npx expo config --type public`: exit `0`
+- `npx expo install --check`: `Dependencies are up to date`
+
+---
+
+## 4. Explicitly Uninspected / Out-of-Scope Areas
+
+- **Historical prebaked scenarios beyond `SCENARIOS` lines 1–100:** `scenarios.ts` (`562` lines) was sampled (`L1-100`) plus summarized via AST string counts (`169` vi / `75` en); remaining individual prebaked turns (`L101-562`) should be checked line-by-line during Stage B2 authoring to verify which scenarios still lack `character_en` / `en` / `explanation_en`.
+- **Same for `offlinePhrases.ts` (`L46-535`):** Interface enforces `vi` and `en` on every `OfflinePhrase` entry (`535` lines); TypeScript compilation already guarantees presence of `en` on all items, though English phrasing polish should be reviewed in Stage B2.
+- **Native Build & Physical-Device Runtime UI:** Not executed in Phase 1 per read-only audit rules (`NOT TESTED`).
+- **Live Gemini API Calls:** Explicitly prohibited in Phase 1 (`NOT TESTED`).
