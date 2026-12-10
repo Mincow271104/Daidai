@@ -13,6 +13,7 @@ import { useFieldStore } from './src/store/fieldStore';
 import { requestNotificationPermission, syncAllSmartNotifications } from './src/services/notifications';
 import { initNetworkListener } from './src/services/network';
 import { OfflineNotice } from './src/components/OfflineNotice';
+import { resolveNotificationRoute, RootTabName } from './src/utils/notificationRouting';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { ConversationScreen } from './src/screens/ConversationScreen';
 import { QuestScreen } from './src/screens/QuestScreen';
@@ -28,26 +29,9 @@ LogBox.ignoreLogs([
   'Method readAsStringAsync imported from "expo-file-system" is deprecated',
 ]);
 
-type RootTabParamList = {
-  Conversation: undefined;
-  AiChat: undefined;
-  Home: undefined;
-  Vocab: undefined;
-  Quests: undefined;
-  Field: undefined;
-};
+type RootTabParamList = Record<RootTabName, undefined>;
 
 const navigationRef = createNavigationContainerRef<RootTabParamList>();
-
-function resolveNotificationRoute(data: unknown): keyof RootTabParamList | null {
-  if (!data || typeof data !== 'object') return null;
-  const type = (data as { type?: unknown }).type;
-  if (typeof type !== 'string') return null;
-  if (type === 'evening_quest' || type === 'streak_saver') return 'Quests';
-  if (type === 'morning_phrase') return 'Vocab';
-  if (type === 'quota_warning') return 'Home';
-  return null;
-}
 
 const Tab = createBottomTabNavigator<RootTabParamList>();
 

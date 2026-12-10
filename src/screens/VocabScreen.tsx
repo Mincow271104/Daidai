@@ -22,6 +22,7 @@ import { MoveTopicModal } from '../components/MoveTopicModal';
 import { ApiKeySettingsModal } from '../components/ApiKeySettingsModal';
 import { VocabularyItem } from '../types';
 import { useScrollLockStore } from '../store/scrollLockStore';
+import { useVocabularyStore } from '../store/vocabularyStore';
 
 export function VocabScreen() {
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
@@ -106,6 +107,8 @@ export function VocabScreen() {
   const handleDelete = useCallback(async (id: string) => {
     await deleteVocabulary(id);
     await loadData();
+    useVocabularyStore.getState().loadVocabulary().catch(() => {});
+    useVocabularyStore.getState().loadStats().catch(() => {});
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
   }, [loadData]);
 

@@ -47,6 +47,7 @@ import { ClickableSentence } from '../components/ClickableSentence';
 import { WordContextModal } from '../components/WordContextModal';
 import { useScrollLockStore } from '../store/scrollLockStore';
 import { useFieldStore } from '../store/fieldStore';
+import { useVocabularyStore } from '../store/vocabularyStore';
 
 export function AiChatScreen() {
   const activeField = useFieldStore((s) => s.field);
@@ -421,6 +422,8 @@ export function AiChatScreen() {
         context_note: msg.explanation || undefined,
         source: 'ai_chat',
       });
+      useVocabularyStore.getState().loadVocabulary().catch(() => {});
+      useVocabularyStore.getState().loadStats().catch(() => {});
       showToast('Đã lưu vào Kho từ vựng!');
     } catch (e) {
       console.warn('Save to vocab error:', e);
@@ -1117,6 +1120,8 @@ export function AiChatScreen() {
         scope="communication"
         onClose={() => setSelectedWord(null)}
         onWordSaved={() => {
+          useVocabularyStore.getState().loadVocabulary().catch(() => {});
+          useVocabularyStore.getState().loadStats().catch(() => {});
           showToast('Đã lưu từ vựng vào kho ôn tập!');
         }}
       />

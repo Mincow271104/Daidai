@@ -41,7 +41,16 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "test": "node tests/run_all_tests.mjs"
+    "test": "node tests/run_all_tests.mjs",
+    "test:sit": "node tests/run_sit_all.mjs",
+    "test:sit:01": "node --test tests/sit/sit01_startup_notifications.test.mjs",
+    "test:sit:02": "node --test tests/sit/sit02_byok_quota_privacy.test.mjs",
+    "test:sit:03": "node --test tests/sit/sit03_closed_learning_loop.test.mjs",
+    "test:sit:04": "node --test tests/sit/sit04_conversation_aichat_relevance.test.mjs",
+    "test:sit:05": "node --test tests/sit/sit05_gpu_client_fastapi_integration.test.mjs",
+    "test:sit:06": "node --test tests/sit/sit06_backup_restore_settings.test.mjs",
+    "test:sit:07": "node --test tests/sit/sit07_cross_screen_store_sync.test.mjs",
+    "test:sit:08": "node --test tests/sit/sit08_ai_eval_offline_contract.test.mjs"
   },
   "private": true
 }

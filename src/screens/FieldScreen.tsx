@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { useIsFocused } from '@react-navigation/native';
 import {
   View,
   Text,
@@ -34,6 +35,7 @@ import { ensureOnline } from '../services/network';
 import { AITerm } from '../types';
 
 export function FieldScreen() {
+  const isFocused = useIsFocused();
   const { field, setField, load: loadFieldStore } = useFieldStore();
   const { vocabulary, loadVocabulary, loadStats } = useVocabularyStore();
   const [suggestions, setSuggestions] = useState<AITerm[]>([]);
@@ -63,11 +65,13 @@ export function FieldScreen() {
   }, []);
 
   useEffect(() => {
-    loadFieldStore();
-    loadCustomAndPinned();
-    loadVocabulary();
-    loadStats();
-  }, [loadFieldStore, loadCustomAndPinned, loadVocabulary, loadStats]);
+    if (isFocused) {
+      loadFieldStore();
+      loadCustomAndPinned();
+      loadVocabulary();
+      loadStats();
+    }
+  }, [isFocused, loadFieldStore, loadCustomAndPinned, loadVocabulary, loadStats]);
 
   // Tổng hợp tất cả ngành (mặc định + người dùng tạo), sắp xếp ngành được ghim lên đầu
   const allFields = useMemo(() => {

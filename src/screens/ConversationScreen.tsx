@@ -39,6 +39,7 @@ import {
   getAutoSpeakSetting,
 } from '../database/repository';
 import { useFieldStore } from '../store/fieldStore';
+import { useVocabularyStore } from '../store/vocabularyStore';
 import { useScrollLockStore } from '../store/scrollLockStore';
 import { getField } from '../constants/fields';
 import { speakChinese } from '../utils/speak';
@@ -229,6 +230,8 @@ export function ConversationScreen() {
         topic: termTopic || 'other',
         source: 'conversation',
       });
+      useVocabularyStore.getState().loadVocabulary().catch(() => {});
+      useVocabularyStore.getState().loadStats().catch(() => {});
     }
     setSavedTermKeys((prev) => new Set(prev).add(key));
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -418,6 +421,8 @@ export function ConversationScreen() {
           natural_pinyin: msg.natural_pinyin,
           natural_note: msg.natural_note,
         });
+        useVocabularyStore.getState().loadVocabulary().catch(() => {});
+        useVocabularyStore.getState().loadStats().catch(() => {});
       }
 
       setMessages((prev) =>
@@ -1082,6 +1087,10 @@ export function ConversationScreen() {
         fullSentence={targetSentence}
         fieldKey={field}
         onClose={() => setWordModalVisible(false)}
+        onWordSaved={() => {
+          useVocabularyStore.getState().loadVocabulary().catch(() => {});
+          useVocabularyStore.getState().loadStats().catch(() => {});
+        }}
       />
 
 

@@ -9,14 +9,52 @@ export const SUPPORTED_BACKUP_SCHEMA_VERSIONS = [3];
 export const MAX_BACKUP_BYTES = 10 * 1024 * 1024; // 10 MB
 
 export const APP_SETTINGS_ALLOWLIST = new Set<string>([
+  'field',
+  'user_custom_fields',
+  'pinned_fields',
+  'notif_evening_enabled',
+  'notif_streak_enabled',
+  'notif_morning_enabled',
   'quest_time',
   'streak',
   'last_streak_date',
   'auto_speak_enabled',
   'model_tier',
-  'selected_field',
   'onboarding_done',
+  'ai_chat_mode',
 ]);
+
+function isValidRestorableSetting(key: string, value: string): boolean {
+  if (!APP_SETTINGS_ALLOWLIST.has(key)) return false;
+  if (key === 'ai_chat_mode') {
+    return value === 'flash' || value === 'reasoning';
+  }
+  if (key === 'user_custom_fields' || key === 'pinned_fields') {
+    if (!value) return false;
+    try {
+      return Array.isArray(JSON.parse(value));
+    } catch {
+      return false;
+    }
+  }
+  if (
+    key === 'notif_evening_enabled' ||
+    key === 'notif_streak_enabled' ||
+    key === 'notif_morning_enabled' ||
+    key === 'auto_speak_enabled' ||
+    key === 'onboarding_done'
+  ) {
+    return value === '0' || value === '1' || value === 'true' || value === 'false';
+  }
+  if (key === 'quest_time') {
+    const m = value.trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return false;
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    return h >= 0 && h <= 23 && min >= 0 && min <= 59;
+  }
+  return value.length > 0;
+}
 
 export const BACKUP_ALLOWLISTED_TABLES = [
   'user_topics',
@@ -585,12 +623,15 @@ export async function restoreBackupPayloadWithDb(
       bump('ai_chat_feedback');
     }
 
-    // 10. allowlisted app_settings (insert if absent or empty; never overwrite existing user prefs)
+    // 10. allowlisted app_settings (validated portable prefs; insert if absent or empty; never overwrite existing user prefs)
     for (const row of data.app_settings) {
       if (!row?.key || !APP_SETTINGS_ALLOWLIST.has(row.key)) {
         continue;
       }
       const incomingVal = String(row.value ?? '');
+      if (!isValidRestorableSetting(row.key, incomingVal)) {
+        continue;
+      }
       const existing = await db.getFirstAsync<{ value: string }>(`SELECT value FROM app_settings WHERE key = ?`, [row.key]);
       if (existing) {
         if (existing.value === incomingVal) {

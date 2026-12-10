@@ -26,7 +26,7 @@ import {
   updateVocabularyDistractors,
 } from '../database/repository';
 import { buildOfflineReviewSessionQuests } from '../services/offlineQuiz';
-import { cancelStreakSaverAlert } from '../services/notifications';
+import { cancelStreakSaverAlert, syncAllSmartNotifications } from '../services/notifications';
 import { getRandomPhrase } from '../constants/phrases';
 import { VocabularyItem, AIQuest } from '../types';
 
@@ -714,6 +714,8 @@ export function QuestScreen() {
           loadVocabulary();
           loadStats();
           refreshCounts();
+          useFieldStore.getState().load();
+          syncAllSmartNotifications().catch(() => {});
         }}
       />
     </SafeAreaView>

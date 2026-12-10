@@ -200,7 +200,28 @@ export async function runAiEvaluation(
     };
   }
 
-  // 3. Flash, Reasoning & Roleplay cases (schema/dry-run validation when offline; live calls when --live)
+  // 3. Flash, Reasoning & Roleplay cases (schema + fixture metadata assertions when offline; live calls when --live)
+  const checkExpectedMode = (item: any, actualMode: 'flash' | 'reasoning'): boolean => {
+    if (typeof item?.expected_mode !== 'string' || !item.expected_mode.trim()) {
+      return true;
+    }
+    return item.expected_mode.trim() === actualMode;
+  };
+
+  const checkMustPreserveTokens = (item: any, payload: Record<string, unknown>): boolean => {
+    if (!Array.isArray(item?.must_preserve_tokens) || item.must_preserve_tokens.length === 0) {
+      return true;
+    }
+    const haystack = [
+      typeof payload.tw === 'string' ? payload.tw : '',
+      typeof payload.content === 'string' ? payload.content : '',
+      typeof payload.pinyin === 'string' ? payload.pinyin : '',
+    ].join(' ');
+    return item.must_preserve_tokens.every(
+      (tok: unknown) => typeof tok === 'string' && tok.length > 0 && haystack.includes(tok)
+    );
+  };
+
   for (const f of fixture.flash_cases || []) {
     if (!options.live) {
       const sample = {
@@ -209,14 +230,20 @@ export async function runAiEvaluation(
         pinyin: f.allow_empty_tw ? '' : 'qǐngwèn kěyǐ yòng LINE Pay ma?',
       };
       const chk = validateAiChatResponse(sample);
+      const modeOk = checkExpectedMode(f, 'flash');
+      const tokensOk = checkMustPreserveTokens(f, sample);
+      const passedCase = chk.valid && modeOk && tokensOk;
       cases.push({
         id: f.id,
         group: 'flash',
         mode: 'dry_run_schema',
         model: resolvedFlashModel,
-        passed: chk.valid,
+        passed: passedCase,
         schemaValid: chk.valid,
-        guardrailWarnings: [],
+        guardrailWarnings: [
+          ...(!modeOk ? [`expected_mode_mismatch:${f.expected_mode}`] : []),
+          ...(!tokensOk ? ['missing_preserved_tokens'] : []),
+        ],
         latencyMs: 0,
         promptTokens: null,
         outputTokens: null,
@@ -230,14 +257,20 @@ export async function runAiEvaluation(
         );
         const chk = validateAiChatResponse(res.parsed);
         const guard = res.parsed?.tw ? validateTaiwanOutput({ tw: res.parsed.tw, pinyin: res.parsed.pinyin || '' }) : { valid: true, warnings: [] };
+        const modeOk = checkExpectedMode(f, 'flash');
+        const tokensOk = checkMustPreserveTokens(f, res.parsed || {});
         cases.push({
           id: f.id,
           group: 'flash',
           mode: 'flash_live',
           model: resolvedFlashModel,
-          passed: chk.valid,
+          passed: chk.valid && modeOk && tokensOk,
           schemaValid: chk.valid,
-          guardrailWarnings: guard.warnings,
+          guardrailWarnings: [
+            ...guard.warnings,
+            ...(!modeOk ? [`expected_mode_mismatch:${f.expected_mode}`] : []),
+            ...(!tokensOk ? ['missing_preserved_tokens'] : []),
+          ],
           latencyMs: res.latencyMs,
           promptTokens: res.promptTokens,
           outputTokens: res.outputTokens,
@@ -270,14 +303,19 @@ export async function runAiEvaluation(
         pinyin: 'děng yíxià tóngbù yíxià API jìndù',
       };
       const chk = validateAiChatResponse(sample);
+      const modeOk = checkExpectedMode(r, 'reasoning');
+      const tokensOk = checkMustPreserveTokens(r, sample);
       cases.push({
         id: r.id,
         group: 'reasoning',
         mode: 'dry_run_schema',
         model: resolvedReasoningModel,
-        passed: chk.valid,
+        passed: chk.valid && modeOk && tokensOk,
         schemaValid: chk.valid,
-        guardrailWarnings: [],
+        guardrailWarnings: [
+          ...(!modeOk ? [`expected_mode_mismatch:${r.expected_mode}`] : []),
+          ...(!tokensOk ? ['missing_preserved_tokens'] : []),
+        ],
         latencyMs: 0,
         promptTokens: null,
         outputTokens: null,
@@ -291,14 +329,20 @@ export async function runAiEvaluation(
         );
         const chk = validateAiChatResponse(res.parsed);
         const guard = res.parsed?.tw ? validateTaiwanOutput({ tw: res.parsed.tw, pinyin: res.parsed.pinyin || '' }) : { valid: true, warnings: [] };
+        const modeOk = checkExpectedMode(r, 'reasoning');
+        const tokensOk = checkMustPreserveTokens(r, res.parsed || {});
         cases.push({
           id: r.id,
           group: 'reasoning',
           mode: 'reasoning_live',
           model: resolvedReasoningModel,
-          passed: chk.valid,
+          passed: chk.valid && modeOk && tokensOk,
           schemaValid: chk.valid,
-          guardrailWarnings: guard.warnings,
+          guardrailWarnings: [
+            ...guard.warnings,
+            ...(!modeOk ? [`expected_mode_mismatch:${r.expected_mode}`] : []),
+            ...(!tokensOk ? ['missing_preserved_tokens'] : []),
+          ],
           latencyMs: res.latencyMs,
           promptTokens: res.promptTokens,
           outputTokens: res.outputTokens,
@@ -415,11 +459,12 @@ export async function runAiEvaluation(
     latencyByModeMs,
     cases,
     limitations: [
-      'Mechanical schema and guardrail validation does not prove semantic correctness or human-rated Taiwanese naturalness.',
+      'Dry-run mode validates offline structural schema, deterministic context/guardrail heuristics, and fixture metadata contracts only — it does NOT exercise production prompts or measure live Gemini model quality.',
+      'Even in --live mode, mechanical schema and guardrail checks do not prove human-rated Taiwanese naturalness or full two-pass conversation parity.',
       'Physical-device latency measurements require real iOS/Android hardware (deferred post-Package 5).',
       options.live
         ? 'Live model availability and quota depend on the supplied GEMINI_API_KEY project.'
-        : 'Dry-run mode executes offline without calling live Gemini APIs.',
+        : 'Dry-run mode executes completely offline without calling live Gemini APIs.',
     ],
   };
 

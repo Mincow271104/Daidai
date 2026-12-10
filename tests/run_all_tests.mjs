@@ -26,3 +26,9 @@ execFileSync(process.execPath, ['--test', 'tests/package5_analytics_backup_eval_
   cwd: root,
   stdio: 'inherit',
 });
+
+console.log('=== Running Stage E System Integration & Full Regression Suite ===');
+execFileSync(process.execPath, ['tests/run_sit_all.mjs'], {
+  cwd: root,
+  stdio: 'inherit',
+});

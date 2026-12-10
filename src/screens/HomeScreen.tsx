@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState, useRef } from 'react';
+import { useIsFocused } from '@react-navigation/native';
 import {
   View, Text, StyleSheet, ScrollView, TextInput,
   Pressable, ActivityIndicator, KeyboardAvoidingView, Platform, Alert,
@@ -29,6 +30,7 @@ import { speakChinese } from '../utils/speak';
 import { AISentenceItem, VocabularyItem } from '../types';
 
 export function HomeScreen() {
+  const isFocused = useIsFocused();
   const isScrollLocked = useScrollLockStore((s) => s.isScrollLocked);
   const { state: mascotState, message, setState: setMascotState } = useMascotStore();
   const { vocabulary, loadVocabulary, loadStats } = useVocabularyStore();
@@ -49,6 +51,13 @@ export function HomeScreen() {
     loadStats();
     setMascotState('idle', getRandomPhrase('idle'));
   }, []);
+
+  useEffect(() => {
+    if (isFocused) {
+      loadVocabulary();
+      loadStats();
+    }
+  }, [isFocused, loadVocabulary, loadStats]);
 
   /** Xử lý lưu các câu và thuật ngữ sau khi người dùng bấm Xác nhận */
   const handleConfirmSave = useCallback(
