@@ -221,3 +221,120 @@ test('SIT-06: Backup/Restore settings allowlist, secret exclusion, invalid legac
   assert.equal(baseVocabCountAfter, baseVocabCountBefore, 'Transaction rollback must preserve target DB completely');
   rollbackRawDb.close();
 });
+
+test('SIT-06B: last_streak_date empty sentinel, missing/null guard & strict Gregorian calendar validation', async () => {
+  const backup = loadCompiled('src/services/backupService.js');
+
+  const makePayloadWithSettings = (appSettings) => {
+    const base = {
+      backup_format_version: 1,
+      schema_version: 3,
+      exported_at: 1_700_000_000_000,
+      app_version: '1.0.0',
+      data: {
+        user_topics: [],
+        vocabulary: [],
+        fsrs_state: [],
+        quest_history: [],
+        conversation_sessions: [],
+        conversation_messages: [],
+        custom_scenarios: [],
+        phrase_corrections: [],
+        ai_chat_sessions: [],
+        ai_chat_messages: [],
+        ai_chat_feedback: [],
+        pronunciation_attempts: [],
+        app_settings: appSettings,
+      },
+    };
+    return {
+      ...base,
+      checksum_sha256: backup.computeBackupChecksum(base),
+    };
+  };
+
+  // 1. Explicit unset sentinel '' overwrites non-empty destination date and increments overwrittenSettings
+  {
+    const { db, rawDb } = await createIsolatedDb();
+    await db.runAsync(`INSERT OR REPLACE INTO app_settings (key, value) VALUES ('last_streak_date', '2026-12-09')`);
+    const summary = await backup.restoreBackupPayloadWithDb(
+      db,
+      makePayloadWithSettings([{ key: 'last_streak_date', value: '' }]),
+      () => 'id_sentinel'
+    );
+    const row = await db.getFirstAsync(`SELECT value FROM app_settings WHERE key = 'last_streak_date'`);
+    assert.equal(row.value, '');
+    assert.equal(summary.overwrittenSettings, 1);
+    rawDb.close();
+  }
+
+  // 2. Null or missing value property is rejected; preserves destination date
+  for (const badRow of [{ key: 'last_streak_date', value: null }, { key: 'last_streak_date' }]) {
+    const { db, rawDb } = await createIsolatedDb();
+    await db.runAsync(`INSERT OR REPLACE INTO app_settings (key, value) VALUES ('last_streak_date', '2026-12-09')`);
+    const summary = await backup.restoreBackupPayloadWithDb(
+      db,
+      makePayloadWithSettings([badRow]),
+      () => 'id_null_missing'
+    );
+    const row = await db.getFirstAsync(`SELECT value FROM app_settings WHERE key = 'last_streak_date'`);
+    assert.equal(row.value, '2026-12-09');
+    assert.equal(summary.overwrittenSettings, 0);
+    rawDb.close();
+  }
+
+  // 3. Valid ordinary date and valid leap day overwrite differing destination date
+  for (const validDate of ['2026-12-09', '2024-02-29']) {
+    const { db, rawDb } = await createIsolatedDb();
+    await db.runAsync(`INSERT OR REPLACE INTO app_settings (key, value) VALUES ('last_streak_date', '2023-01-01')`);
+    const summary = await backup.restoreBackupPayloadWithDb(
+      db,
+      makePayloadWithSettings([{ key: 'last_streak_date', value: validDate }]),
+      () => 'id_valid_date'
+    );
+    const row = await db.getFirstAsync(`SELECT value FROM app_settings WHERE key = 'last_streak_date'`);
+    assert.equal(row.value, validDate);
+    assert.equal(summary.overwrittenSettings, 1);
+    rawDb.close();
+  }
+
+  // 4. Impossible calendar dates, century non-leap year & wrong format / whitespace preserve destination date
+  const invalidDates = [
+    '2026-99-99',
+    '2026-02-30',
+    '2025-02-29',
+    '1900-02-29',
+    '2026-2-09',
+    '2026-12-09 ',
+    ' 2026-12-09',
+    '   ',
+  ];
+  for (const badDate of invalidDates) {
+    const { db, rawDb } = await createIsolatedDb();
+    await db.runAsync(`INSERT OR REPLACE INTO app_settings (key, value) VALUES ('last_streak_date', '2026-12-09')`);
+    const summary = await backup.restoreBackupPayloadWithDb(
+      db,
+      makePayloadWithSettings([{ key: 'last_streak_date', value: badDate }]),
+      () => 'id_invalid_date'
+    );
+    const row = await db.getFirstAsync(`SELECT value FROM app_settings WHERE key = 'last_streak_date'`);
+    assert.equal(row.value, '2026-12-09', `Invalid date "${badDate}" must be rejected`);
+    assert.equal(summary.overwrittenSettings, 0);
+    rawDb.close();
+  }
+
+  // 5. Omitted legacy key preserves destination date
+  {
+    const { db, rawDb } = await createIsolatedDb();
+    await db.runAsync(`INSERT OR REPLACE INTO app_settings (key, value) VALUES ('last_streak_date', '2026-12-09')`);
+    const summary = await backup.restoreBackupPayloadWithDb(
+      db,
+      makePayloadWithSettings([]),
+      () => 'id_omitted'
+    );
+    const row = await db.getFirstAsync(`SELECT value FROM app_settings WHERE key = 'last_streak_date'`);
+    assert.equal(row.value, '2026-12-09');
+    assert.equal(summary.overwrittenSettings, 0);
+    rawDb.close();
+  }
+});

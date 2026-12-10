@@ -24,6 +24,18 @@ export const APP_SETTINGS_ALLOWLIST = new Set<string>([
   'ai_chat_mode',
 ]);
 
+function isValidCalendarDate(value: string): boolean {
+  const m = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12) return false;
+  const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const daysInMonth = [31, isLeap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day >= 1 && day <= daysInMonth[month - 1];
+}
+
 function isValidRestorableSetting(key: string, value: string): boolean {
   if (!APP_SETTINGS_ALLOWLIST.has(key)) return false;
   if (key === 'ai_chat_mode') {
@@ -57,7 +69,7 @@ function isValidRestorableSetting(key: string, value: string): boolean {
     return /^\d+$/.test(value.trim());
   }
   if (key === 'last_streak_date') {
-    return /^\d{4}-\d{2}-\d{2}$/.test(value.trim());
+    return value === '' || isValidCalendarDate(value);
   }
   return value.trim().length > 0;
 }
@@ -635,6 +647,9 @@ export async function restoreBackupPayloadWithDb(
     // identical values count as skippedDuplicate; invalid or omitted keys preserve existing local values)
     for (const row of data.app_settings) {
       if (!row?.key || !APP_SETTINGS_ALLOWLIST.has(row.key)) {
+        continue;
+      }
+      if (row.key === 'last_streak_date' && typeof row.value !== 'string') {
         continue;
       }
       const incomingVal = String(row.value ?? '');
