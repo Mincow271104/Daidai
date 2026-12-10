@@ -57,4 +57,10 @@ Prior to creating `docs/bilingual-readiness-audit` (with zero code edits afterwa
 ## 6. Final Fresh-Install Detection Verification (`2026-12-10`)
 
 - **SQLite Table & Migration Audit (`src/database/migrations.ts:26-381`, `src/database/schema.ts:7-41`):** Verified all 15 app-owned tables (`14` in `BASELINE_TABLES_SQL` + `pronunciation_attempts` in `migrateV1ToV2`), `PRAGMA user_version` (`0 -> 1 -> 2 -> 3`), and `git log --oneline -n 5 -- src/database/migrations.ts src/database/schema.ts`.
-- **Discriminator Audit Outcome:** Rejected `preMigrationUserVersion === 0 && !hadAppSettingsTable` due to false positives on legacy `user_version = 0` DBs without `app_settings`, partial/corrupt DBs, and recreated DBs. Replaced in `FIRST_INSTALL_AND_UPGRADE_DETECTION.md` and `BILINGUAL_ARCHITECTURE_PROPOSAL.md` with the 15-table `sqlite_master` + SecureStore existence check + conservative `'vi'` fallback, and added all 12 install/upgrade test scenarios to `BILINGUAL_TEST_PLAN.md`.
+- **Discriminator Audit Outcome:** Rejected `preMigrationUserVersion === 0 && !hadAppSettingsTable` due to false positives on legacy `user_version = 0` DBs without `app_settings`, partial/corrupt DBs, and recreated DBs.
+
+## 7. Option D Architecture Finalization (Documentation-Only Reconciliation)
+
+- **Approved Direction Reconciled:** Updated `FIRST_INSTALL_AND_UPGRADE_DETECTION.md`, `BILINGUAL_ARCHITECTURE_PROPOSAL.md`, `BILINGUAL_TEST_PLAN.md`, `Bilingual_Architecture_Decisions.md`, `Bilingual_Implementation_Roadmap.md`, `Bilingual_Migration_and_Compatibility_Strategy.md`, `OS_LOCALE_DETECTION_VERIFICATION.md` (marked excluded/historical), and `Project_Evidence_Index.md` to reflect **Option D** (`if valid persisted app_language exists -> use it; else -> 'vi'`, with **zero OS-locale auto-detection** and **zero SQLite/SecureStore first-install heuristics**).
+- **Authorization Boundary:** Option D architecture is approved; **B1 implementation remains unauthorized** pending explicit PO command.
+- **No Code/Tests Executed:** Documentation-only reconciliation; source code, schemas, dependencies, and tests untouched.

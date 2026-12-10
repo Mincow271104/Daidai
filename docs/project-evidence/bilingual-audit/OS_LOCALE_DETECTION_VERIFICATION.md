@@ -1,6 +1,6 @@
-# DaiDai 2.0 — OS Locale Detection Verification (Expo SDK 57 / RN 0.86 / Hermes)
+# DaiDai 2.0 — OS Locale Detection Verification *(Historical Reference — Excluded Under Option D)*
 
-Preflight verification against `fix/gemini-model-fallback` (`b8b2c6cba5d9619d24b35122bb2bc4ad6f619a1a`). **No dependencies were installed and no native/device runtime test was executed on Windows.**
+> **Superseded by PO Option D Decision:** Automatic OS-locale detection is **NOT part of the current approved bilingual implementation plan**. Under Option D, missing/invalid `app_language` always defaults to `'vi'`, and OS locale never selects or overrides `app_language`. This file is retained solely as historical preflight documentation from `e6e7558`.
 
 ---
 

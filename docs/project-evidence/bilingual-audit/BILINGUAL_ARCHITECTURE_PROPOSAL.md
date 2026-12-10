@@ -21,28 +21,27 @@ Minimal, maintainable architecture proposal grounded in `fix/gemini-model-fallba
 ## 2. Core Architecture Components
 
 ### 2.1 Central Typed App Language State (`src/i18n/` & `src/store/localeStore.ts`)
-- **`AppLanguage = 'vi' | 'en'`** with `normalizeOsLocaleToAppLanguage(raw)` and safe `'vi'` fallback for any missing/invalid/unsupported value.
-- **Repository Convention Alignment:** Place Zustand store at `src/store/localeStore.ts` (matching `fieldStore.ts`, `vocabularyStore.ts`, `mascotStore.ts`, `scrollLockStore.ts`).
+- **`AppLanguage = 'vi' | 'en'`** (Option D approved; **OS-locale auto-detection is NOT part of the approved scope**).
+- **Normative Selection Rule:**
+  ```text
+  if a valid persisted app_language exists ("vi" or "en"):
+      use the persisted value
+  else:
+      use "vi"
+  ```
+- **Repository Convention Alignment:** Planned Zustand store at `src/store/localeStore.ts` (matching `fieldStore.ts`, `vocabularyStore.ts`, `mascotStore.ts`, `scrollLockStore.ts`). *(Proposed/planned — not yet created.)*
 - **Deterministic No-Flash Startup & Hydration Sequence (`App.tsx`):**
   ```text
   App Mount (isReady = false -> ActivityIndicator only, zero localized UI rendered)
-    ├── 1. initDatabase() -> pre-migration inspect BEFORE runMigrations(db):
-    │        ├── PRAGMA user_version (preUserVersion)
-    │        ├── sqlite_master check across ALL 15 app-owned tables (existingAppTables)
-    │        └── SecureStore key-existence boolean (daidai_gemini_api_keys_v1 / daidai_local_gpu_token_v1; never read secret)
-    │        └── isFreshInstall = (preUserVersion === 0 && existingAppTables.length === 0 && !hasSecureStoreKeys)
-    ├── 2. runMigrations(db) -> ensures app_settings exists (user_version = 3)
-    ├── 3. useLocaleStore.getState().hydrate(isFreshInstall):
-    │        ├── Valid app_settings('app_language') exists? -> use saved value (ignore OS)
-    │        ├── Missing + !isFreshInstall (legacy, partial, user_version=0 w/ tables, or recreated w/ SecureStore)? -> persist & set 'vi'
-    │        └── Missing + isFreshInstall (clean empty DB + no SecureStore)? -> read synchronous OS locale
-    │              (Intl.DateTimeFormat().resolvedOptions().locale -> SettingsManager/I18nManager fallback)
-    │              -> normalize ('vi' | 'en', else 'vi') -> persist 'app_language'
-    ├── 4. On any DB/storage/init error -> safe in-memory fallback 'vi' (never run OS detection; never deadlock)
-    ├── 5. ensureGeminiKeysInitialized() + useFieldStore.load() + syncAllSmartNotifications()
-    └── 6. setIsReady(true) -> render SafeAreaProvider + OfflineNotice + NavigationContainer
+    ├── 1. initDatabase() -> runMigrations(db) (user_version = 3, no schema change)
+    ├── 2. useLocaleStore.getState().hydrate():
+    │        ├── Valid app_settings('app_language') exists ('vi' | 'en')? -> use saved value (ignore OS locale)
+    │        └── Missing, invalid, or unreadable? -> use safe fallback 'vi' (never consult OS locale)
+    ├── 3. On DB/settings read failure -> in-memory safe fallback 'vi' (do not claim persisted; never deadlock)
+    ├── 4. ensureGeminiKeysInitialized() + useFieldStore.load() + syncAllSmartNotifications()
+    └── 5. setIsReady(true) -> render SafeAreaProvider + OfflineNotice + NavigationContainer
   ```
-- **Runtime Switching:** Manual switch in `ApiKeySettingsModal` updates `useLocaleStore`, persists `'app_language'` in `app_settings`, and triggers `syncAllSmartNotifications()`; never re-reads OS locale once persisted. In-flight AI requests capture `const reqLang = getAppLanguage()` at invocation start and pass it across Pass 1 -> Pass 2.
+- **Runtime Switching & Onboarding Note:** Manual switch in `ApiKeySettingsModal` updates `useLocaleStore`, persists `'app_language'` in `app_settings`, and triggers `syncAllSmartNotifications()`; OS locale changes never override it. *(Note: no onboarding language picker exists today; adding one during B1/B2 is a separate PO UI decision.)* In-flight AI requests capture `const reqLang = getAppLanguage()` at invocation start and pass it across multi-step/Pass 1 -> Pass 2 flows.
 - **Central Dictionary (`src/i18n/vi.ts`, `src/i18n/en.ts`, `src/i18n/index.ts`):**
   - Hierarchical typed keys (`nav.*`, `common.*`, `conversation.*`, `aiChat.*`, `home.*`, `vocab.*`, `quests.*`, `field.*`, `settings.*`, `analytics.*`, `backup.*`, `errors.*`, `notifications.*`, `fields.*`, `topics.*`).
   - Safe interpolation (`{{var}}`) + simple plural selector (`one` / `other`) + fallback chain (`en -> vi -> key`).
@@ -82,9 +81,9 @@ Minimal, maintainable architecture proposal grounded in `fix/gemini-model-fallba
 
 ### 2.6 Staged Implementation Packages (Roadmap Preview — Not Implemented Yet)
 
-1. **Stage B1 — Core i18n Foundation, Store, First-Install/Upgrade Gate, Settings Toggle, Backup & iOS Locales:**
-   - Create `src/i18n/` (`types`, `vi`, `en`, `t()`) and `src/store/localeStore.ts`, implement pre-migration `isFreshInstall` check (`preUserVersion === 0 && existingAppTables.length === 0 && !hasSecureStoreKeys` across all 15 app-owned tables, defaulting all ambiguous/partial/corrupt states conservatively to `'vi'`) + synchronous OS locale normalization (`Intl` + RN native fallback; native behavior marked for physical-device verification), hydrate in `App.tsx` before `setIsReady(true)`, add language selector to `ApiKeySettingsModal`, add `'app_language'` to `backupService.ts` allowlist, add shared formatting helpers, add `app.json` `locales` (`vi`, `en`) + `CFBundleAllowMixedLocalizations: true` for iOS Camera/Mic descriptions, and wire `notifications.ts` re-sync.
-   - *Escalation triggers:* Stop and escalate to PO if native testing shows OS locale detection requires `expo-localization`, if `expo prebuild` reveals an SDK 57 `locales` conflict, or if any SQLite schema change is required.
+1. **Stage B1 — Core i18n Foundation, Store, Option D Default/Hydration, Settings Toggle, Backup & iOS Locales:**
+   - Create `src/i18n/` (`types`, `vi`, `en`, `t()`) and `src/store/localeStore.ts`, implement Option D saved-preference/`'vi'`-fallback hydration in `App.tsx` before `setIsReady(true)` (no OS-locale detection; no first-install table/SecureStore heuristics), add language selector to `ApiKeySettingsModal`, add `'app_language'` to `backupService.ts` allowlist, add shared formatting helpers, add `app.json` `locales` (`vi`, `en`) + `CFBundleAllowMixedLocalizations: true` for iOS Camera/Mic descriptions, and wire `notifications.ts` re-sync.
+   - *Escalation triggers:* Stop and escalate to PO if `expo prebuild` reveals an SDK 57 `locales` conflict, or if any SQLite schema change or external i18n dependency appears necessary.
 2. **Stage B2 — Complete Screen & Component Localization (6 Tabs + 16 Components):**
    - Replace hardcoded Vietnamese UI copy across `ConversationScreen`, `AiChatScreen`, `HomeScreen`, `VocabScreen`, `QuestScreen`, `FieldScreen`, all modals, `FIELDS`/`DEFAULT_TOPICS`/`PHRASES`/`SCENARIOS` metadata, `SpeakPractice`/`similarity.ts`, `DialogueModal` (`en` turn/option rendering), and `analyticsRepo.ts`/`repository.ts`.
 3. **Stage B3 — Prompt Localization, In-Flight Snapshot, `ai_cache` Isolation & `aiChatUi` Fix:**
