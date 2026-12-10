@@ -2,7 +2,8 @@
 
 **Target Code Baseline:** `fix/stage-e-streak-date-sentinel` @ [`f501d647fa05c4e04631bb0354fb11d544b0fc44`](https://github.com/Mincow271104/Daidai/commit/f501d647fa05c4e04631bb0354fb11d544b0fc44)
 **Stage E Evidence Reference:** `docs/stage-e-streak-date-sentinel-evidence` @ [`7c9fc8a255df71caf2aa7408ed1dc6426c59833b`](https://github.com/Mincow271104/Daidai/commit/7c9fc8a255df71caf2aa7408ed1dc6426c59833b)
-**Planning Status:** `PROPOSAL — AWAITING PO APPROVAL BEFORE IMPLEMENTATION`
+**Current Progress Status:** `UX-P1 IMPLEMENTED & CI-VERIFIED (e16ab08) — DEVICE CHECK DEFERRED; UX-P2/P3/P4 PENDING PO GO-AHEAD`
+**Approved PO Policy Reference:** [`Global_UX_PO_Decisions.md`](../decisions/Global_UX_PO_Decisions.md) (`PO-UX-01`..`PO-UX-07`)
 
 ---
 
@@ -28,22 +29,17 @@ flowchart LR
   P4 --> GATE["Final Verification,\nConsolidated Native Builds (IPA+APK)\n& Physical Device Testing (DEV-01..04 + UX-020..024)"]
 ```
 
-### Package `UX-P1` — Critical Contrast, Safe Areas, Notifications Readback & Shared Tokens
-- **User-Facing Objective:** Eliminate unreadable selected Chinese text (`UX-001`), prevent status-bar/notch overlap on offline banners and screen bottoms (`UX-006`), show accurate live `quest_time` in Settings (`UX-008`), and establish lightweight shared design tokens without touching business logic.
-- **Exact Scope & Target Files:**
-  - Create lightweight token constants (`src/theme/tokens.ts` or documented constants) grounded in `#FFFDF9` / `#6366F1`.
-  - Fix `src/components/ClickableSentence.tsx` (`charTextSelected` contrast + `selectedTextColor` option) and verify all 5 callers (`HomeScreen.tsx`, `ConversationScreen.tsx`, `AiChatScreen.tsx`, `FlashCard.tsx`, `ConfirmCard.tsx`).
-  - Fix `src/components/OfflineNotice.tsx` (`useSafeAreaInsets().top`) + `App.tsx` placement and standardize `<SafeAreaView edges={['top', 'left', 'right']}>` in `HomeScreen.tsx`, `VocabScreen.tsx`, `FieldScreen.tsx`.
-  - Fix `src/components/ApiKeySettingsModal.tsx` to read live `quest_time` from `getSetting('quest_time')` (and allow safe editing only if `PO-UX-04` Option A is approved).
-- **Explicit Exclusions:** No color palette overhaul beyond PO-approved tokens, no modal navigation rewrites, no changes to `useRecorder.ts` or `api.ts`.
-- **Dependencies:** Requires **`PO-UX-04`** (if editing `quest_time`) and **`PO-UX-05`**.
-- **Acceptance Criteria:**
-  1. Selecting Chinese text in `Home`, `Conversation`, `AiChat`, `Vocab`, and `ConfirmCard` exhibits legible dark ink contrast on light pastel highlights (`>= 4.5:1` verified by contrast check).
-  2. All 6 tabs use `edges={['top', 'left', 'right']}`, and `OfflineNotice` clears top safe-area inset.
-  3. Opening `ApiKeySettingsModal` after restoring `quest_time='21:45'` displays `21:45` rather than hardcoded `20:30`.
-- **Regression & Rollback:** Run `npx tsc --noEmit`, `npm test`, `npm run test:sit:01`, `npm run test:sit:06`, `npm run test:sit:07`. Low rollback risk (pure visual/readback edits).
+### Package `UX-P1` — Critical Contrast, Safe Areas, Notifications Readback & Shared Tokens *(Status: `IMPLEMENTED — AUTOMATED VERIFIED; DEVICE VERIFICATION DEFERRED` @ `e16ab08`, CI `48524772712`)*
+- **User-Facing Objective:** Eliminate unreadable selected Chinese text (`UX-001`), prevent status-bar/notch overlap on offline banners and screen bottoms (`UX-006`), show accurate read-only live `quest_time` in Settings (`UX-008`, `PO-UX-04`), and establish lightweight shared design tokens (`src/theme/tokens.ts`) without touching business logic or recoloring emerald `#10B981` capture CTAs (`PO-UX-05`).
+- **Implemented Scope & Target Files (`e16ab08`):**
+  - Created `src/theme/tokens.ts` (`COLORS`, WCAG luminance/contrast resolver, `computeOfflineNoticePadding`) preserving `#FFFDF9`, `#6366F1`, `#4F46E5`, and `#10B981` roles.
+  - Updated `src/components/ClickableSentence.tsx` (`resolvedSelectedTextColor`, `selectedTextColor` override, `COLORS.primaryPressed` default; verified across `HomeScreen.tsx`, `ConversationScreen.tsx`, `AiChatScreen.tsx`, `FlashCard.tsx`, `ConfirmCard.tsx`).
+  - Updated `src/components/OfflineNotice.tsx` (`useSafeAreaInsets()`) and standardized `<SafeAreaView edges={['top', 'left', 'right']}>` in `HomeScreen.tsx`, `VocabScreen.tsx`, `FieldScreen.tsx` + tokens in `App.tsx`.
+  - Updated `src/services/notifications.ts` (`parseQuestTime` + `formatQuestTimeLabel`) and `src/components/ApiKeySettingsModal.tsx` for read-only live `quest_time` display (strictly no time editor per `PO-UX-04`).
+- **Explicit Exclusions Preserved:** `PO-UX-01` cold-start tab `Conversation` untouched; `PO-UX-02`, `PO-UX-03`, `PO-UX-07` deferred to `UX-P2`–`UX-P4`; `PO-UX-06` custom-field deletion excluded.
+- **Verification Completed:** `UX-P1` suite (`3/3`), `npm test`, `npx tsc --noEmit`, `SIT-01`/`06`/`07`, Python GPU auth/concurrency, `expo-doctor` (`21/21`), and Ubuntu CI `48524772712` all passed. Physical-device rendering check remains deferred to post-polish device gate.
 
-### Package `UX-P2` — Error Recovery, Destructive Confirmations & Voice/BYOK Hardening
+### Package `UX-P2` — Error Recovery, Destructive Confirmations & Voice/BYOK Hardening *(Status: `APPROVED DESIGN — PENDING IMPLEMENTATION`)*
 - **User-Facing Objective:** Ensure no AI, STT, or save failure is ever silent, expose Settings directly from `AiChatScreen`, protect users from accidental 1-tap deletions, localize technical English schema errors, and close voice capture dead zones.
 - **Exact Scope & Target Files:**
   - `src/screens/AiChatScreen.tsx`: Add header `settingsBtn` + `<ApiKeySettingsModal>`, `'Mở Cài đặt'` action on key/quota alert, user-visible feedback on `handleVoiceTranscribe`/`handleSubmitNegativeFeedback`/`handleSaveToVocab` failures, `ensureOnline` + Cancel + `<500ms` guard on mic recording.
@@ -59,7 +55,7 @@ flowchart LR
   3. Every permanent delete button prompts confirmation before mutating SQLite/SecureStore.
 - **Regression & Rollback:** Run `npm test` (especially `package3`, `package4`, `SIT-02`, `SIT-04`, `SIT-05`), Python GPU auth/concurrency tests, and add focused Node unit assertions for `<500ms` & missing-metering cleanup if appropriate.
 
-### Package `UX-P3` — Modal Ergonomics, Nested Modal Safety & Domain/Vocab/Quest Parity
+### Package `UX-P3` — Modal Ergonomics, Nested Modal Safety & Domain/Vocab/Quest Parity *(Status: `APPROVED DESIGN — PENDING IMPLEMENTATION`)*
 - **User-Facing Objective:** Fix modal keyboard coverage, remove iOS-risky nested `<Modal>` stacking, add back-navigation & offline safety to Roleplay, and eliminate state/label glitches in `FieldScreen`, `VocabScreen`, `FlashCard`, and `QuestScreen`.
 - **Exact Scope & Target Files:**
   - `src/components/WordContextModal.tsx`: Un-nest `<TopicPickerModal>` from `<WordContextModal>`'s `<Modal>` and prevent full-sheet height collapse during `"Phân tích sâu với AI"` (`UX-012`).
@@ -68,8 +64,8 @@ flowchart LR
   - `src/screens/QuestScreen.tsx`: Separate `'error'` vs `'empty'` `SessionStatus`, surface `refreshCounts()` failure, replace raw `${field}` on L429 with `getField(field).label`.
   - `src/components/FlashCard.tsx`: Use `getField(category).label` in `getCategoryLabel()` (`UX-009`).
   - `src/screens/FieldScreen.tsx`: Restrict `isTermAdded()` to `scope === 'domain'` 4-tuple check matching `handleAddTerm` (`UX-009`).
-  - `src/screens/VocabScreen.tsx`: Expose Bookmark (`favorites`) filter toggle per **`PO-UX-07`**.
-- **Explicit Exclusions:** Do NOT add custom-field deletion unless explicitly authorized in **`PO-UX-06`**; do NOT modify FSRS scoring math.
+  - `src/screens/VocabScreen.tsx`: Expose Bookmark (`favorites`) filter toggle per approved **`PO-UX-07`**.
+- **Explicit Exclusions:** Custom-field deletion is **explicitly excluded (`PO-UX-06`)**; do NOT modify FSRS scoring math.
 - **Dependencies:** `UX-P2` + **`PO-UX-06`**, **`PO-UX-07`**.
 - **Acceptance Criteria:**
   1. `WordContextModal` topic picker opens smoothly without nested `<Modal>` rendering; all 4 form modals keep inputs visible above software keyboard.
@@ -77,8 +73,8 @@ flowchart LR
   3. `QuestScreen` quick scenario chips open the corresponding roleplay item or custom form directly.
 - **Regression & Rollback:** Run full `npm test` + `SIT-03`, `SIT-07`, `tsc`, `expo-doctor`.
 
-### Package `UX-P4` — Cross-Tab Visual Harmony, Microcopy Cleanup & Accessibility Pass
-- **User-Facing Objective:** Unify headers, bottom-sheet transitions, margins, button/icon rules, Split-Screen ergonomics, `QuestCard` post-answer scroll visibility, and add baseline `accessibilityRole`/`accessibilityLabel`/`accessibilityState` attributes across all 6 tabs and modals.
+### Package `UX-P4` — Cross-Tab Visual Harmony, Microcopy Cleanup & Accessibility Pass *(Status: `APPROVED DESIGN — PENDING IMPLEMENTATION`)*
+- **User-Facing Objective:** Unify headers, bottom-sheet transitions, margins, button/icon rules (`PO-UX-02`: consistent Vietnamese labels + `home` icon for `Home`; `PO-UX-05`: `#6366F1` primary action harmonization preserving `#10B981` capture CTAs), Split-Screen ergonomics, `QuestCard` post-answer scroll visibility, and add baseline `accessibilityRole`/`accessibilityLabel`/`accessibilityState` attributes across all 6 tabs and modals.
 - **Exact Scope & Target Files:**
   - `App.tsx` & all 6 screen headers: Unify header height/padding/title weight, align `Kho từ` / `Ngành nghề` labels & initial launch tab per **`PO-UX-01`**, **`PO-UX-02`**.
   - Unify bottom-sheet modals (`ApiKeySettingsModal`, `FieldPickerModal`, `TopicPickerModal`, `WordContextModal`) to `animationType="slide"`, unify `HomeScreen` `16px` horizontal gutters, unify `#6366F1` vs `#4F46E5` usage per **`PO-UX-05`**.
