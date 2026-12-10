@@ -5,8 +5,12 @@ export const APP_LOCALE_TAG: Record<AppLanguage, string> = {
   en: 'en-US',
 };
 
-function isValidTimestamp(timestamp: unknown): timestamp is number {
-  return typeof timestamp === 'number' && Number.isFinite(timestamp) && timestamp > 0;
+function toValidDate(timestamp: unknown): Date | null {
+  if (typeof timestamp !== 'number' || !Number.isFinite(timestamp)) {
+    return null;
+  }
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime()) ? null : date;
 }
 
 export function formatTime(
@@ -14,9 +18,8 @@ export function formatTime(
   lang: AppLanguage,
   options?: Intl.DateTimeFormatOptions
 ): string {
-  if (!isValidTimestamp(timestamp)) return '—';
-  const date = new Date(timestamp);
-  if (Number.isNaN(date.getTime())) return '—';
+  const date = toValidDate(timestamp);
+  if (!date) return '—';
   return date.toLocaleTimeString(APP_LOCALE_TAG[lang], {
     hour: '2-digit',
     minute: '2-digit',
@@ -29,9 +32,8 @@ export function formatDate(
   lang: AppLanguage,
   options?: Intl.DateTimeFormatOptions
 ): string {
-  if (!isValidTimestamp(timestamp)) return '—';
-  const date = new Date(timestamp);
-  if (Number.isNaN(date.getTime())) return '—';
+  const date = toValidDate(timestamp);
+  if (!date) return '—';
   return date.toLocaleDateString(APP_LOCALE_TAG[lang], {
     day: '2-digit',
     month: '2-digit',
@@ -45,9 +47,8 @@ export function formatDateTime(
   lang: AppLanguage,
   options?: Intl.DateTimeFormatOptions
 ): string {
-  if (!isValidTimestamp(timestamp)) return '—';
-  const date = new Date(timestamp);
-  if (Number.isNaN(date.getTime())) return '—';
+  const date = toValidDate(timestamp);
+  if (!date) return '—';
   return date.toLocaleString(APP_LOCALE_TAG[lang], {
     day: '2-digit',
     month: '2-digit',
@@ -59,6 +60,7 @@ export function formatDateTime(
 
 /**
  * Formats session timestamps deterministically using explicit App Language tags.
+ * Accepts Unix epoch 0 as a valid instant; rejects non-finite, null/undefined, or out-of-range values with '—'.
  * Same local calendar day -> "Hôm nay HH:MM" / "Today HH:MM"; otherwise "DD/MM HH:MM" / "MM/DD HH:MM".
  */
 export function formatRelativeSessionTime(
@@ -66,12 +68,11 @@ export function formatRelativeSessionTime(
   lang: AppLanguage,
   nowMs: number = Date.now()
 ): string {
-  if (!isValidTimestamp(timestamp)) return '—';
-  const date = new Date(timestamp);
-  const now = new Date(nowMs);
-  if (Number.isNaN(date.getTime()) || Number.isNaN(now.getTime())) return '—';
+  const date = toValidDate(timestamp);
+  const now = toValidDate(nowMs);
+  if (!date || !now) return '—';
 
-  const time = formatTime(timestamp, lang, { hour: '2-digit', minute: '2-digit' });
+  const time = formatTime(date.getTime(), lang, { hour: '2-digit', minute: '2-digit' });
   const isToday =
     date.getFullYear() === now.getFullYear() &&
     date.getMonth() === now.getMonth() &&

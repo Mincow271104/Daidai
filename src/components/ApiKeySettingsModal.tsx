@@ -51,11 +51,15 @@ import {
   getLocalGpuToken,
   saveLocalGpuToken,
 } from '../services/secureKeys';
-import { syncAllSmartNotifications, formatQuestTimeLabel } from '../services/notifications';
+import {
+  syncAllSmartNotifications,
+  syncAllSmartNotificationsDetailed,
+  formatQuestTimeLabel,
+} from '../services/notifications';
 import { ensureOnline } from '../services/network';
 import { AppLanguage, SUPPORTED_APP_LANGUAGES, useTranslation } from '../i18n';
 import { useLocaleStore } from '../store/localeStore';
-import { selectAppLanguageWithSync } from '../utils/localeSettingsFlow';
+import { getLanguageChangeAlert, selectAppLanguageWithSync } from '../utils/localeSettingsFlow';
 
 interface ApiKeySettingsModalProps {
   visible: boolean;
@@ -156,17 +160,18 @@ export function ApiKeySettingsModal({
       const res = await selectAppLanguageWithSync({
         next,
         setAppLanguage: (lang) => useLocaleStore.getState().setAppLanguage(lang),
-        syncNotifications: syncAllSmartNotifications,
+        syncNotifications: syncAllSmartNotificationsDetailed,
       });
-      if (!res.ok || !res.persisted) {
-        Alert.alert(t('settings.langSaveFailedTitle'), t('settings.langSaveFailedMessage'));
-        return;
-      }
+      const alertInfo = getLanguageChangeAlert(res);
       if (res.notificationSyncWarning) {
         console.warn('[Settings] Notification sync after language change:', res.notificationSyncWarning);
-        Alert.alert(t('settings.langNotifWarnTitle'), t('settings.langNotifWarnMessage'));
       }
-      onSettingsChanged?.();
+      if (alertInfo) {
+        Alert.alert(alertInfo.title, alertInfo.message);
+      }
+      if (res.ok && res.persisted) {
+        onSettingsChanged?.();
+      }
     } finally {
       setSwitchingLang(false);
     }

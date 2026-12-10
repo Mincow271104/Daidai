@@ -20,6 +20,32 @@ export const mockState = {
   fetchHandler: async () => {
     throw new Error('Unexpected outbound fetch in offline test');
   },
+  notificationsApi: {
+    SchedulableTriggerInputTypes: {
+      DATE: 'date',
+      DAILY: 'daily',
+      TIME_INTERVAL: 'timeInterval',
+    },
+    setNotificationHandler: () => {},
+    requestPermissionsAsync: async () => ({
+      status: mockState.notificationPermGranted ? 'granted' : 'denied',
+    }),
+    scheduleNotificationAsync: async (reqObj) => {
+      const id = `notif_${mockState.scheduledNotifications.length + 1}`;
+      mockState.scheduledNotifications.push({
+        identifier: id,
+        content: reqObj.content,
+        trigger: reqObj.trigger,
+      });
+      return id;
+    },
+    getAllScheduledNotificationsAsync: async () => [...mockState.scheduledNotifications],
+    cancelScheduledNotificationAsync: async (id) => {
+      mockState.scheduledNotifications = mockState.scheduledNotifications.filter(
+        (n) => n.identifier !== id
+      );
+    },
+  },
 };
 
 export function createSqliteAdapter(sqliteDb) {
@@ -168,28 +194,7 @@ function installRuntimeMocks() {
       };
     }
     if (request === 'expo-notifications') {
-      return {
-        SchedulableTriggerInputTypes: { DATE: 'date' },
-        setNotificationHandler: () => {},
-        requestPermissionsAsync: async () => ({
-          status: mockState.notificationPermGranted ? 'granted' : 'denied',
-        }),
-        scheduleNotificationAsync: async (reqObj) => {
-          const id = `notif_${mockState.scheduledNotifications.length + 1}`;
-          mockState.scheduledNotifications.push({
-            identifier: id,
-            content: reqObj.content,
-            trigger: reqObj.trigger,
-          });
-          return id;
-        },
-        getAllScheduledNotificationsAsync: async () => [...mockState.scheduledNotifications],
-        cancelScheduledNotificationAsync: async (id) => {
-          mockState.scheduledNotifications = mockState.scheduledNotifications.filter(
-            (n) => n.identifier !== id
-          );
-        },
-      };
+      return mockState.notificationsApi;
     }
     if (request === 'expo-file-system/legacy' || request === 'expo-file-system') {
       const cacheDir = path.join(mockState.tempFsRoot, 'cache') + path.sep;

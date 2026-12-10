@@ -56,3 +56,9 @@ execFileSync(process.execPath, ['--test', 'tests/bilingual_b2_ui_test.mjs'], {
   cwd: root,
   stdio: 'inherit',
 });
+
+console.log('=== Running Bilingual B2 Final Hardening Suite ===');
+execFileSync(process.execPath, ['--test', 'tests/bilingual_b2_final_hardening_test.mjs'], {
+  cwd: root,
+  stdio: 'inherit',
+});

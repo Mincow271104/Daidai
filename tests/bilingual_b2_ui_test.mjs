@@ -269,9 +269,11 @@ test('BL-06: Date/time formatting explicitly follows App Language and handles in
   assert.ok(todayVi.startsWith('Hôm nay '));
   assert.ok(todayEn.startsWith('Today '));
 
+  assert.ok(i18nMod.formatDateTime(0, 'en') !== '—');
   assert.equal(i18nMod.formatRelativeSessionTime(null, 'en'), '—');
   assert.equal(i18nMod.formatDate(Number.NaN, 'vi'), '—');
-  assert.equal(i18nMod.formatDateTime(0, 'en'), '—');
+  assert.equal(i18nMod.formatDateTime(undefined, 'en'), '—');
+  assert.equal(i18nMod.formatDateTime(Number.POSITIVE_INFINITY, 'en'), '—');
 });
 
 test('BL-07: Notifications localize in vi/en, preserve zh-TW/Pinyin, and only cancel DaiDai-managed types', async () => {

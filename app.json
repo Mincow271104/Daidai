@@ -24,6 +24,7 @@
       "supportsTablet": false,
       "bundleIdentifier": "com.daidai.app",
       "infoPlist": {
+        "CFBundleAllowMixedLocalizations": true,
         "NSMicrophoneUsageDescription": "DaiDai cần mic để nghe sư phụ nói thuật ngữ tiếng Anh rồi dạy lại tiếng Đài Loan!",
         "NSCameraUsageDescription": "DaiDai không cần camera."
       }
