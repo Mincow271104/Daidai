@@ -39,6 +39,12 @@ import {
   GpuConnectionState,
 } from '../services/gpuDiscovery';
 import {
+  getDiagnostics,
+  clearDiagnostics,
+  DiagnosticEntry,
+  MAX_DIAGNOSTIC_ENTRIES,
+} from '../services/diagnostics';
+import {
   saveSecureGeminiKeys,
   getLastSecureStoreError,
   getLocalGpuToken,
@@ -64,6 +70,7 @@ export function ApiKeySettingsModal({
   const [localGpuToken, setLocalGpuToken] = useState('');
   const [gpuStatus, setGpuStatus] = useState<GpuConnectionState>('unconfigured');
   const [isSavingGpu, setIsSavingGpu] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<DiagnosticEntry[]>([]);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [notifSettings, setNotifSettings] = useState<NotificationSettings>({
     eveningEnabled: true,
@@ -115,6 +122,7 @@ export function ApiKeySettingsModal({
       setNotifSettings(notif);
       setLocalGpuUrl(gpuUrl);
       setLocalGpuToken(gpuToken);
+      setDiagnostics(getDiagnostics());
       checkLocalGpuConnection(gpuUrl, gpuToken).then(setGpuStatus).catch(() => setGpuStatus('unavailable'));
       setKeysInput('');
 
@@ -648,6 +656,56 @@ export function ApiKeySettingsModal({
               </View>
             </View>
 
+            {/* Chẩn đoán bộ nhớ tạm (tối đa 50 sự kiện, không chứa API key/token/prompt) */}
+            <View style={styles.card}>
+              <View style={styles.cardHeader}>
+                <View style={styles.cardIconBox}>
+                  <Feather name="activity" size={18} color="#6366F1" />
+                </View>
+                <View style={styles.cardInfo}>
+                  <Text style={styles.cardTitle}>
+                    {`Chẩn đoán bộ nhớ tạm (tối đa ${MAX_DIAGNOSTIC_ENTRIES} sự kiện)`}
+                  </Text>
+                  <Text style={styles.cardSub}>
+                    Chỉ lưu trong RAM, không chứa API key, Bearer token, URL hay nội dung hội thoại.
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.diagActionsRow}>
+                <Pressable
+                  style={styles.diagBtn}
+                  onPress={() => setDiagnostics(getDiagnostics())}
+                >
+                  <Text style={styles.diagBtnText}>Làm mới ({diagnostics.length})</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.diagBtnClear}
+                  onPress={() => {
+                    clearDiagnostics();
+                    setDiagnostics([]);
+                  }}
+                >
+                  <Text style={styles.diagBtnClearText}>Xóa chẩn đoán</Text>
+                </Pressable>
+              </View>
+              {diagnostics.length === 0 ? (
+                <Text style={styles.cardSub}>Chưa có sự kiện nào trong phiên hiện tại.</Text>
+              ) : (
+                diagnostics.slice(-5).reverse().map((d, idx) => (
+                  <View key={`${d.timestamp}_${idx}`} style={styles.diagRow}>
+                    <Text style={styles.diagRowText}>
+                      {`${d.model} · HTTP ${d.status ?? '-'} · ${d.latencyMs}ms · attempts:${d.httpAttemptCount} · retry:${d.retryCount}${d.cacheHit ? ' · cache' : ''}${d.sttSource ? ` · stt:${d.sttSource}` : ''}`}
+                    </Text>
+                    {(d.errorCategory || (d.guardrailWarnings && d.guardrailWarnings.length > 0)) ? (
+                      <Text style={styles.diagWarnText}>
+                        {[d.errorCategory, ...(d.guardrailWarnings || [])].filter(Boolean).join(', ')}
+                      </Text>
+                    ) : null}
+                  </View>
+                ))
+              )}
+            </View>
+
             <View style={{ height: 24 }} />
           </ScrollView>
         </View>
@@ -955,6 +1013,50 @@ const styles = StyleSheet.create({
   cardSub: {
     fontSize: 12,
     color: '#64748B',
+    marginTop: 2,
+  },
+  diagActionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 8,
+  },
+  diagBtn: {
+    flex: 1,
+    backgroundColor: '#EEF2FF',
+    borderRadius: 8,
+    paddingVertical: 8,
+    alignItems: 'center',
+  },
+  diagBtnText: {
+    color: '#4338CA',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  diagBtnClear: {
+    flex: 1,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 8,
+    paddingVertical: 8,
+    alignItems: 'center',
+  },
+  diagBtnClearText: {
+    color: '#475569',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  diagRow: {
+    paddingVertical: 6,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  diagRowText: {
+    fontSize: 11.5,
+    color: '#1E293B',
+    fontWeight: '600',
+  },
+  diagWarnText: {
+    fontSize: 11,
+    color: '#D97706',
     marginTop: 2,
   },
 });

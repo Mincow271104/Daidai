@@ -20,3 +20,9 @@ execFileSync(process.execPath, ['--test', 'tests/package4_speech_conversation_te
   cwd: root,
   stdio: 'inherit',
 });
+
+console.log('=== Running Package 5 Analytics, Backup, Pronunciation History & AI Eval Suite ===');
+execFileSync(process.execPath, ['--test', 'tests/package5_analytics_backup_eval_test.mjs'], {
+  cwd: root,
+  stdio: 'inherit',
+});

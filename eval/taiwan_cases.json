@@ -1,6 +1,6 @@
 {
-  "version": "1.0",
-  "description": "Synthetic Taiwanese Mandarin context-aware conversation & register evaluation cases (no user data)",
+  "version": "2.0",
+  "description": "Synthetic Taiwanese Mandarin evaluation fixture: Package 4 live context cases + Package 5 Flash, Reasoning, Roleplay & Guardrail cases (no user data)",
   "cases": [
     {
       "id": "ctx_followup_drink",
@@ -35,6 +35,52 @@
       "sender": "me",
       "expected_context_dependent": false,
       "expected_eligible_turns": 0
+    }
+  ],
+  "flash_cases": [
+    {
+      "id": "flash_code_switch_pay",
+      "query": "Hỏi thu ngân có thể dùng LINE Pay không",
+      "expected_mode": "flash",
+      "must_preserve_tokens": ["LINE Pay"]
+    },
+    {
+      "id": "flash_zero_bloat_culture",
+      "query": "Tiền mừng đám cưới ở Đài Loan thường kiêng số mấy?",
+      "expected_mode": "flash",
+      "allow_empty_tw": true
+    }
+  ],
+  "reasoning_cases": [
+    {
+      "id": "reasoning_slack_quote",
+      "query": "Đồng nghiệp nhắn trên Slack: '等一下同步一下API進度' nghĩa là gì?",
+      "expected_mode": "reasoning",
+      "must_preserve_tokens": ["Slack", "API"]
+    }
+  ],
+  "roleplay_cases": [
+    {
+      "id": "roleplay_convenience_store",
+      "scenario_prompt": "Paying at a 7-Eleven in Taipei with EasyCard and carrier barcode",
+      "topic": "shopping",
+      "user_role": "Khách mua đồ"
+    }
+  ],
+  "guardrail_cases": [
+    {
+      "id": "guard_simplified_warning",
+      "tw": "请用软件确认信息",
+      "pinyin": "qǐng yòng ruǎnjiàn quèrèn xìnxī",
+      "expect_simplified_detected": true,
+      "expect_mainland_warning": true
+    },
+    {
+      "id": "guard_valid_tw_codeswitch",
+      "tw": "請用 LINE Pay 確認",
+      "pinyin": "qǐng yòng LINE Pay quèrèn",
+      "expect_simplified_detected": false,
+      "expect_mainland_warning": false
     }
   ]
 }

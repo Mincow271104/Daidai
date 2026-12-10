@@ -8,6 +8,8 @@ import { Mascot } from '../components/Mascot';
 import { QuestCard } from '../components/QuestCard';
 import { DialogueModal } from '../components/DialogueModal';
 import { ApiKeySettingsModal } from '../components/ApiKeySettingsModal';
+import { AnalyticsBackupModal } from '../components/AnalyticsBackupModal';
+import { getTopicVocabularyForPractice } from '../database/analyticsRepo';
 import { useMascotStore } from '../store/mascotStore';
 import { useVocabularyStore } from '../store/vocabularyStore';
 import { useFieldStore } from '../store/fieldStore';
@@ -60,6 +62,7 @@ export function QuestScreen() {
   const [correctCount, setCorrectCount] = useState(0);
   const [isReviewingOld, setIsReviewingOld] = useState(false);
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
+  const [analyticsVisible, setAnalyticsVisible] = useState(false);
 
   // Tải thông tin thống kê số lượng từ cần ôn (chạy tức thì trên SQLite, không gọi AI, không chạy đếm giờ)
   const refreshCounts = useCallback(async () => {
@@ -160,6 +163,55 @@ export function QuestScreen() {
     [loadQuestSession]
   );
 
+  const startTopicPractice = useCallback(
+    async (topic: string) => {
+      setIsQuizActive(true);
+      setStatus('loading');
+      setError(null);
+      try {
+        const allWords = await getAllVocabulary(activeTab);
+        const { items: vocabs, isOldReviewFallback } = await getTopicVocabularyForPractice(
+          topic,
+          activeTab,
+          5,
+          true
+        );
+        if (vocabs.length === 0) {
+          setStatus('empty');
+          setIsReviewingOld(false);
+          setMascotState('sleeping', getRandomPhrase('sleeping'));
+          return;
+        }
+        setIsReviewingOld(isOldReviewFallback);
+        const quests = await buildOfflineReviewSessionQuests(
+          activeTab,
+          vocabs,
+          allWords,
+          field,
+          updateVocabularyDistractors
+        );
+        setSessions(vocabs.map((vocab, i) => ({ vocab, quest: quests[i] })));
+        setCurrentIndex(0);
+        correctRef.current = 0;
+        setCorrectCount(0);
+        setStreak(await getQuestStreak());
+        setStatus('ready');
+        setMascotState(
+          'teaching',
+          isOldReviewFallback
+            ? `Đang ôn lại chủ đề "${topic}" (chế độ ôn từ cũ).`
+            : `Đang luyện chủ đề "${topic}". Cố lên nhé!`
+        );
+      } catch (err: any) {
+        setError(err?.message || 'Không thể tải bài luyện theo chủ đề');
+        setStatus('empty');
+        setIsReviewingOld(false);
+        setMascotState('confused', getRandomPhrase('confused'));
+      }
+    },
+    [activeTab, field, setMascotState]
+  );
+
   const handleTabChange = (tab: 'communication' | 'domain') => {
     if (tab === activeTab) return;
     Haptics.selectionAsync();
@@ -253,16 +305,28 @@ export function QuestScreen() {
           )}
 
           {!isQuizActive && (
-            <Pressable
-              style={styles.settingsBtn}
-              onPress={() => {
-                Haptics.selectionAsync();
-                setSettingsModalVisible(true);
-              }}
-              hitSlop={8}
-            >
-              <Feather name="settings" size={15} color="#475569" />
-            </Pressable>
+            <>
+              <Pressable
+                style={styles.settingsBtn}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  setAnalyticsVisible(true);
+                }}
+                hitSlop={8}
+              >
+                <Feather name="bar-chart-2" size={15} color="#6366F1" />
+              </Pressable>
+              <Pressable
+                style={styles.settingsBtn}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  setSettingsModalVisible(true);
+                }}
+                hitSlop={8}
+              >
+                <Feather name="settings" size={15} color="#475569" />
+              </Pressable>
+            </>
           )}
         </View>
       </View>
@@ -639,6 +703,18 @@ export function QuestScreen() {
       <ApiKeySettingsModal
         visible={settingsModalVisible}
         onClose={() => setSettingsModalVisible(false)}
+      />
+
+      <AnalyticsBackupModal
+        visible={analyticsVisible}
+        scope={activeTab}
+        onClose={() => setAnalyticsVisible(false)}
+        onPracticeTopic={(topic) => startTopicPractice(topic)}
+        onBackupRestored={() => {
+          loadVocabulary();
+          loadStats();
+          refreshCounts();
+        }}
       />
     </SafeAreaView>
   );

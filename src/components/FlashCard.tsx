@@ -126,6 +126,7 @@ export function FlashCard({ item, compact = false, footer, onItemUpdated }: Flas
       {showSpeakPractice && (
         <View style={styles.speakPracticeWrapper}>
           <SpeakPractice
+            vocabId={item.id}
             targetSentence={item.tw_traditional}
             targetPinyin={item.pinyin}
             title={isSentence ? 'Luyện phát âm câu' : 'Luyện phát âm từ'}

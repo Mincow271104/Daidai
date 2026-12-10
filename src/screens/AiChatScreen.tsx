@@ -16,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { cleanupTransientAudioFile } from '../utils/recorderLifecycle';
+import { rankAiChatFeedbacks } from '../services/feedbackRelevance';
 import {
   AiChatSession,
   AiChatMessage,
@@ -289,11 +290,12 @@ export function AiChatScreen() {
         content: m.content,
       }));
 
-      // Lấy danh sách feedback sửa lỗi gần nhất để AI học hỏi
-      const recentFeedbacks = await getRecentAiChatFeedbacks(4);
+      // Lấy các feedback sửa lỗi liên quan nhất từ kho ứng dụng (tối đa 4 mục phù hợp)
+      const feedbackPool = await getRecentAiChatFeedbacks(30);
+      const relevantFeedbacks = rankAiChatFeedbacks(text, feedbackPool, 4);
 
       // Gọi API Gemini (Flash hoặc Reasoning)
-      const reply = await sendAiChatMessage(text, rollingHistory, recentFeedbacks, aiChatMode);
+      const reply = await sendAiChatMessage(text, rollingHistory, relevantFeedbacks, aiChatMode);
 
       const validPhraseRole = extractValidPhraseRole(reply, reply.metadata);
 

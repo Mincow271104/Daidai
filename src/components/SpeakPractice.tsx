@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { View, Text, StyleSheet, Pressable, ActivityIndicator } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -13,21 +13,65 @@ import {
 import { alignPinyinWithChinese } from '../utils/pinyin';
 import { speakChinese } from '../utils/speak';
 import { cleanupTransientAudioFile } from '../utils/recorderLifecycle';
+import {
+  insertPronunciationAttempt,
+  getPronunciationAttempts,
+  PronunciationAttemptRecord,
+} from '../database/pronunciationRepo';
 
 interface SpeakPracticeProps {
+  vocabId?: string;
   targetSentence: string;
   targetPinyin?: string;
   title?: string;
   onClose?: () => void;
 }
 
-export function SpeakPractice({ targetSentence, targetPinyin, title, onClose }: SpeakPracticeProps) {
+export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, onClose }: SpeakPracticeProps) {
   const [isProcessing, setIsProcessing] = useState(false);
   const [result, setResult] = useState<SimilarityResult | null>(null);
   const [radarResult, setRadarResult] = useState<PronunciationRadarResult | null>(null);
   const [spokenText, setSpokenText] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [transcribeSource, setTranscribeSource] = useState<'local' | 'gemini' | null>(null);
+  const [attempts, setAttempts] = useState<PronunciationAttemptRecord[]>([]);
+
+  const loadAttempts = useCallback(async () => {
+    if (!vocabId) {
+      setAttempts([]);
+      return;
+    }
+    try {
+      const list = await getPronunciationAttempts(vocabId, 10);
+      setAttempts(list);
+    } catch {
+      setAttempts([]);
+    }
+  }, [vocabId]);
+
+  useEffect(() => {
+    loadAttempts();
+  }, [loadAttempts]);
+
+  const persistAttemptSafely = useCallback(
+    async (transcribedTw: string, sttSource: string, score: number, radar: PronunciationRadarResult | null) => {
+      if (!vocabId) return;
+      try {
+        await insertPronunciationAttempt({
+          vocab_id: vocabId,
+          target_tw: targetSentence,
+          transcribed_tw: transcribedTw,
+          stt_source: sttSource,
+          score,
+          radar_json: radar ? JSON.stringify(radar) : null,
+        });
+        await loadAttempts();
+      } catch (err) {
+        console.warn('[SpeakPractice] Non-blocking pronunciation history save warning:', err);
+      }
+    },
+    [vocabId, targetSentence, loadAttempts]
+  );
 
   // Chuẩn hóa và đồng bộ pinyin từng âm tiết với từng chữ Hán mẫu trước khi đọc
   const previewChars = useMemo(() => {
@@ -53,7 +97,7 @@ export function SpeakPractice({ targetSentence, targetPinyin, title, onClose }: 
         cleanedTarget: targetSentence,
         cleanedActual: '',
       });
-      setRadarResult({
+      const noSpeechRadar: PronunciationRadarResult = {
         score: 0,
         percentage: 0,
         label: 'Cần luyện thêm',
@@ -62,8 +106,11 @@ export function SpeakPractice({ targetSentence, targetPinyin, title, onClose }: 
           pinyin: item.pinyin,
           status: 'error',
         })),
-      });
+      };
+      setRadarResult(noSpeechRadar);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      await persistAttemptSafely('', 'no_speech', 0, noSpeechRadar);
+      await cleanupTransientAudioFile(uri);
       return;
     }
 
@@ -86,7 +133,7 @@ export function SpeakPractice({ targetSentence, targetPinyin, title, onClose }: 
           cleanedTarget: targetSentence,
           cleanedActual: '',
         });
-        setRadarResult({
+        const emptyRadar: PronunciationRadarResult = {
           score: 0,
           percentage: 0,
           label: 'Cần luyện thêm',
@@ -95,7 +142,9 @@ export function SpeakPractice({ targetSentence, targetPinyin, title, onClose }: 
             pinyin: item.pinyin,
             status: 'error',
           })),
-        });
+        };
+        setRadarResult(emptyRadar);
+        await persistAttemptSafely('', res?.source || 'empty', 0, emptyRadar);
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
       } else {
         setTranscribeSource(res.source);
@@ -111,6 +160,7 @@ export function SpeakPractice({ targetSentence, targetPinyin, title, onClose }: 
 
         setResult(sim);
         setRadarResult(radar);
+        await persistAttemptSafely(res.text.trim(), res.source, radar.percentage, radar);
 
         if (radar.percentage >= 85) {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -127,7 +177,7 @@ export function SpeakPractice({ targetSentence, targetPinyin, title, onClose }: 
       setIsProcessing(false);
       await cleanupTransientAudioFile(uri);
     }
-  }, [targetSentence, targetPinyin, previewChars]);
+  }, [targetSentence, targetPinyin, previewChars, persistAttemptSafely]);
 
   const { isRecording, duration, startRecording, stopRecording, cancelRecording } = useRecorder({
     autoStopOnSilence: true,
@@ -354,6 +404,39 @@ export function SpeakPractice({ targetSentence, targetPinyin, title, onClose }: 
           <Text style={styles.errorText}>{errorMessage}</Text>
         </View>
       ) : null}
+
+      {/* Lịch sử luyện nói (chỉ hiển thị khi gắn với từ vựng có vocabId) */}
+      {vocabId && (
+        <View style={styles.historyBox}>
+          <Text style={styles.historyTitle}>
+            Lịch sử luyện nói (ước lượng so khớp ASR / Pinyin)
+          </Text>
+          <Text style={styles.historyDisclaimer}>
+            Ước lượng dựa trên văn bản ASR và đối chiếu Pinyin — không phải đo thanh điệu âm học.
+          </Text>
+          {attempts.length === 0 ? (
+            <Text style={styles.historyEmpty}>Chưa có lần luyện nói nào được lưu cho mục này.</Text>
+          ) : (
+            <>
+              {attempts.length >= 2 && (
+                <Text style={styles.historyTrend}>
+                  {`Xu hướng gần nhất: ${attempts[attempts.length - 1].score}% → ${attempts[0].score}% (${attempts.length} lần)`}
+                </Text>
+              )}
+              {attempts.slice(0, 5).map((a) => (
+                <View key={a.id} style={styles.historyRow}>
+                  <Text style={styles.historyRowMain}>
+                    {`${Math.round(a.score)}% · "${a.transcribed_tw || '(Trống)'}"`}
+                  </Text>
+                  <Text style={styles.historyRowMeta}>
+                    {`${a.stt_source} · ${new Date(a.created_at).toLocaleString()}`}
+                  </Text>
+                </View>
+              ))}
+            </>
+          )}
+        </View>
+      )}
 
       {/* Nút bấm ghi âm (gọn gàng, vừa vặn không tràn viền) */}
       <View style={styles.actionRow}>
@@ -725,5 +808,49 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
+  },
+  historyBox: {
+    marginTop: 10,
+    marginBottom: 8,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  historyTitle: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  historyDisclaimer: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 2,
+    marginBottom: 6,
+  },
+  historyEmpty: {
+    fontSize: 11.5,
+    color: '#94A3B8',
+  },
+  historyTrend: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#4338CA',
+    marginBottom: 4,
+  },
+  historyRow: {
+    paddingVertical: 4,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+  },
+  historyRowMain: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1E293B',
+  },
+  historyRowMeta: {
+    fontSize: 10.5,
+    color: '#64748B',
   },
 });
