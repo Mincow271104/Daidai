@@ -32,6 +32,7 @@ import {
 } from '../database/repository';
 import { ApiKeySettingsModal } from '../components/ApiKeySettingsModal';
 import { ensureOnline } from '../services/network';
+import { COLORS } from '../theme/tokens';
 import { AITerm } from '../types';
 
 export function FieldScreen() {
@@ -277,7 +278,7 @@ export function FieldScreen() {
   );
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
       <View style={styles.screenHeader}>
         <Text style={styles.screenTitle}>Chuyên ngành</Text>
         <Pressable
@@ -475,7 +476,7 @@ export function FieldScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#FFFDF9' },
+  safe: { flex: 1, backgroundColor: COLORS.canvas },
   screenHeader: {
     flexDirection: 'row',
     alignItems: 'center',

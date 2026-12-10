@@ -23,6 +23,7 @@ import { ApiKeySettingsModal } from '../components/ApiKeySettingsModal';
 import { VocabularyItem } from '../types';
 import { useScrollLockStore } from '../store/scrollLockStore';
 import { useVocabularyStore } from '../store/vocabularyStore';
+import { COLORS } from '../theme/tokens';
 
 export function VocabScreen() {
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
@@ -169,7 +170,7 @@ export function VocabScreen() {
   ), [handleToggleFavorite, handleDelete, loadData]);
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
       {/* Header màn hình chuẩn hóa */}
       <View style={styles.screenHeader}>
         <View style={styles.screenHeaderLeft}>
@@ -406,7 +407,7 @@ export function VocabScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#FFFDF9' },
+  safe: { flex: 1, backgroundColor: COLORS.canvas },
   screenHeader: {
     flexDirection: 'row',
     alignItems: 'center',

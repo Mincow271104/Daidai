@@ -14,6 +14,7 @@ import { requestNotificationPermission, syncAllSmartNotifications } from './src/
 import { initNetworkListener } from './src/services/network';
 import { OfflineNotice } from './src/components/OfflineNotice';
 import { createNotificationResponseRouter, RootTabName } from './src/utils/notificationRouting';
+import { COLORS } from './src/theme/tokens';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { ConversationScreen } from './src/screens/ConversationScreen';
 import { QuestScreen } from './src/screens/QuestScreen';
@@ -40,11 +41,11 @@ const NAV_THEME = {
   ...DefaultTheme,
   colors: {
     ...DefaultTheme.colors,
-    background: '#FFFDF9',
-    card: '#FFFFFF',
-    border: '#F1F5F9',
-    primary: '#6366F1',
-    text: '#0F172A',
+    background: COLORS.canvas,
+    card: COLORS.surface,
+    border: COLORS.borderSubtle,
+    primary: COLORS.primary,
+    text: COLORS.textPrimary,
   },
 };
 
@@ -91,7 +92,7 @@ export default function App() {
     return (
       <View style={styles.loadingContainer}>
         <StatusBar style="dark" />
-        <ActivityIndicator size="large" color="#6366F1" />
+        <ActivityIndicator size="large" color={COLORS.primary} />
       </View>
     );
   }
@@ -121,8 +122,8 @@ export default function App() {
               shadowRadius: 12,
               elevation: 8,
             },
-            tabBarActiveTintColor: '#6366F1',
-            tabBarInactiveTintColor: '#94A3B8',
+            tabBarActiveTintColor: COLORS.primary,
+            tabBarInactiveTintColor: COLORS.textPlaceholder,
             tabBarLabelStyle: {
               fontSize: 11,
               fontWeight: '700',
@@ -216,7 +217,7 @@ export default function App() {
 const styles = StyleSheet.create({
   loadingContainer: {
     flex: 1,
-    backgroundColor: '#FFFDF9',
+    backgroundColor: COLORS.canvas,
     justifyContent: 'center',
     alignItems: 'center',
   },

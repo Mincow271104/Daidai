@@ -1,36 +1,52 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { View, Text, StyleSheet, Animated } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { useNetworkStore } from '../services/network';
+import { COLORS, computeOfflineNoticePadding } from '../theme/tokens';
 
 export function OfflineNotice() {
+  const insets = useSafeAreaInsets();
   const { isConnected, isInternetReachable, hasCheckedOnce } = useNetworkStore();
   const isOffline = hasCheckedOnce && (!isConnected || !isInternetReachable);
   const [showRestored, setShowRestored] = useState(false);
   const prevOfflineRef = useRef(false);
 
   useEffect(() => {
+    const wasOffline = prevOfflineRef.current;
+    prevOfflineRef.current = isOffline;
+
     // Nếu chuyển từ offline sang online thì hiện thông báo đã kết nối lại trong 2.5s
-    if (prevOfflineRef.current && !isOffline) {
+    if (wasOffline && !isOffline) {
       setShowRestored(true);
       const timer = setTimeout(() => {
         setShowRestored(false);
       }, 2500);
       return () => clearTimeout(timer);
     }
-    prevOfflineRef.current = isOffline;
+    if (isOffline) {
+      setShowRestored(false);
+    }
   }, [isOffline]);
 
   if (!isOffline && !showRestored) {
     return null;
   }
 
+  const safePadding = computeOfflineNoticePadding(insets.top, insets.left, insets.right);
+
   return (
-    <View style={[styles.container, showRestored ? styles.restoredContainer : styles.offlineContainer]}>
+    <View
+      style={[
+        styles.container,
+        safePadding,
+        showRestored ? styles.restoredContainer : styles.offlineContainer,
+      ]}
+    >
       <Feather
         name={showRestored ? 'wifi' : 'wifi-off'}
         size={13}
-        color={showRestored ? '#047857' : '#B91C1C'}
+        color={showRestored ? COLORS.successDark : COLORS.dangerDark}
       />
       <Text style={[styles.text, showRestored ? styles.restoredText : styles.offlineText]}>
         {showRestored
@@ -46,27 +62,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 16,
     gap: 6,
     borderBottomWidth: 1,
   },
   offlineContainer: {
-    backgroundColor: '#FEF2F2',
-    borderBottomColor: '#FECACA',
+    backgroundColor: COLORS.dangerSoft,
+    borderBottomColor: COLORS.dangerBorder,
   },
   restoredContainer: {
-    backgroundColor: '#ECFDF5',
-    borderBottomColor: '#A7F3D0',
+    backgroundColor: COLORS.successSoft,
+    borderBottomColor: COLORS.successBorder,
   },
   text: {
     fontSize: 12,
     fontWeight: '600',
+    flexShrink: 1,
+    textAlign: 'center',
   },
   offlineText: {
-    color: '#991B1B',
+    color: COLORS.dangerInkOnSoft,
   },
   restoredText: {
-    color: '#065F46',
+    color: COLORS.successInkOnSoft,
   },
 });

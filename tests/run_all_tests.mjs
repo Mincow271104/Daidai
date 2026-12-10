@@ -32,3 +32,9 @@ execFileSync(process.execPath, ['tests/run_sit_all.mjs'], {
   cwd: root,
   stdio: 'inherit',
 });
+
+console.log('=== Running UX-P1 Foundation, Contrast, Safe Area & Settings Readback Suite ===');
+execFileSync(process.execPath, ['--test', 'tests/ux_p1_foundation_test.mjs'], {
+  cwd: root,
+  stdio: 'inherit',
+});

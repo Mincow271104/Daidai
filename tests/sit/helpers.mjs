@@ -72,6 +72,7 @@ export function compileSitModules(extraFiles = []) {
     'src/utils/shuffle.ts',
     'src/utils/pinyin.ts',
     'src/utils/notificationRouting.ts',
+    'src/theme/tokens.ts',
     'src/constants/offlinePhrases.ts',
     'src/constants/topics.ts',
     'src/constants/fields.ts',

@@ -22,6 +22,7 @@ import {
   setNotificationSettings,
   getLocalGpuUrlSetting,
   setLocalGpuUrlSetting,
+  getSetting,
   NotificationSettings,
 } from '../database/repository';
 import {
@@ -50,7 +51,7 @@ import {
   getLocalGpuToken,
   saveLocalGpuToken,
 } from '../services/secureKeys';
-import { syncAllSmartNotifications } from '../services/notifications';
+import { syncAllSmartNotifications, formatQuestTimeLabel } from '../services/notifications';
 import { ensureOnline } from '../services/network';
 
 interface ApiKeySettingsModalProps {
@@ -77,6 +78,7 @@ export function ApiKeySettingsModal({
     streakEnabled: true,
     morningEnabled: true,
   });
+  const [questTimeDisplay, setQuestTimeDisplay] = useState<string>(() => formatQuestTimeLabel(null));
   const [isSaving, setIsSaving] = useState(false);
   const [testingStatusText, setTestingStatusText] = useState('');
   const [keyValidationMap, setKeyValidationMap] = useState<
@@ -110,16 +112,18 @@ export function ApiKeySettingsModal({
   const loadSettings = async () => {
     try {
       await ensureGeminiKeysInitialized();
-      const [speakEnabled, notif, gpuUrl, gpuToken] = await Promise.all([
+      const [speakEnabled, notif, gpuUrl, gpuToken, savedQuestTime] = await Promise.all([
         getAutoSpeakSetting(),
         getNotificationSettings(),
         getLocalGpuUrlSetting(),
         getLocalGpuToken(),
+        getSetting('quest_time'),
       ]);
       const loadedKeys = getGeminiKeys();
       setActiveKeys(loadedKeys);
       setAutoSpeak(speakEnabled);
       setNotifSettings(notif);
+      setQuestTimeDisplay(formatQuestTimeLabel(savedQuestTime));
       setLocalGpuUrl(gpuUrl);
       setLocalGpuToken(gpuToken);
       setDiagnostics(getDiagnostics());
@@ -390,7 +394,7 @@ export function ApiKeySettingsModal({
                 <View style={styles.notifRow}>
                   <View style={styles.notifTitleRow}>
                     <Feather name="moon" size={15} color="#475569" />
-                    <Text style={styles.notifTitle}>Nhắc ôn tập buổi tối (20:30)</Text>
+                    <Text style={styles.notifTitle}>{`Nhắc ôn tập buổi tối (${questTimeDisplay})`}</Text>
                   </View>
                   <Switch
                     value={notifSettings.eveningEnabled}

@@ -27,6 +27,7 @@ import { ensureOnline } from '../services/network';
 import { getRandomPhrase } from '../constants/phrases';
 import { getField } from '../constants/fields';
 import { speakChinese } from '../utils/speak';
+import { COLORS } from '../theme/tokens';
 import { AISentenceItem, VocabularyItem } from '../types';
 
 export function HomeScreen() {
@@ -267,7 +268,7 @@ export function HomeScreen() {
   }, [pasteText, field, setMascotState]);
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView
           contentContainerStyle={styles.content}
@@ -468,7 +469,7 @@ export function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#FFFDF9' },
+  safe: { flex: 1, backgroundColor: COLORS.canvas },
   content: { paddingTop: 6, paddingBottom: 32 },
   screenHeader: {
     flexDirection: 'row',

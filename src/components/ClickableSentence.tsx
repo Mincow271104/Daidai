@@ -14,6 +14,7 @@ import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { speakChinese } from '../utils/speak';
 import { useScrollLockStore } from '../store/scrollLockStore';
+import { COLORS, resolveSelectedTextColor } from '../theme/tokens';
 
 interface ClickableSentenceProps {
   sentence: string;
@@ -22,6 +23,7 @@ interface ClickableSentenceProps {
   textStyle?: StyleProp<TextStyle>;
   containerStyle?: StyleProp<ViewStyle>;
   highlightColor?: string;
+  selectedTextColor?: string;
   enableFloatingPill?: boolean;
   onScrollLock?: (locked: boolean) => void;
 }
@@ -32,10 +34,15 @@ export function ClickableSentence({
   onPressWord,
   textStyle,
   containerStyle,
-  highlightColor = '#6366F1',
+  highlightColor = COLORS.primaryPressed,
+  selectedTextColor,
   enableFloatingPill = true,
   onScrollLock,
 }: ClickableSentenceProps) {
+  const resolvedSelectedTextColor = useMemo(
+    () => resolveSelectedTextColor(highlightColor, selectedTextColor),
+    [highlightColor, selectedTextColor]
+  );
   const chars = useMemo(() => Array.from(sentence), [sentence]);
   const layouts = useRef<Record<number, LayoutRectangle>>({});
   const containerWidthRef = useRef<number>(360);
@@ -551,7 +558,7 @@ interface WordEntry {
                 style={[
                   styles.charText,
                   textStyle,
-                  isSelected && styles.charTextSelected,
+                  isSelected && { color: resolvedSelectedTextColor },
                 ]}
               >
                 {ch}
@@ -640,11 +647,8 @@ const styles = StyleSheet.create({
   charText: {
     fontSize: 20,
     fontWeight: '800',
-    color: '#0F172A',
+    color: COLORS.textPrimary,
     letterSpacing: 0,
-  },
-  charTextSelected: {
-    color: '#FFFFFF',
   },
   spaceBox: {
     width: 6,

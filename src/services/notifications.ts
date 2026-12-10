@@ -9,7 +9,7 @@ import {
   getRandomLearnedWord,
 } from '../database/repository';
 
-function parseQuestTime(raw: string | null): { hour: number; minute: number } {
+export function parseQuestTime(raw: string | null): { hour: number; minute: number } {
   if (!raw) return { hour: 20, minute: 30 };
   const match = raw.trim().match(/^(\d{1,2}):(\d{2})$/);
   if (!match) return { hour: 20, minute: 30 };
@@ -26,6 +26,11 @@ function parseQuestTime(raw: string | null): { hour: number; minute: number } {
     return { hour: 20, minute: 30 };
   }
   return { hour, minute };
+}
+
+export function formatQuestTimeLabel(raw: string | null): string {
+  const { hour, minute } = parseQuestTime(raw);
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 }
 
 export async function requestNotificationPermission(): Promise<boolean> {
