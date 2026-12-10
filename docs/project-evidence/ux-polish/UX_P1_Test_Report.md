@@ -50,21 +50,71 @@ Computed via `getContrastRatio()` in `src/theme/tokens.ts` (sRGB WCAG 2.1 relati
 
 ---
 
-## 4. Physical-Device & Manual Verification Checklist (`DEFERRED — NOT TESTED`)
+## 4. Native Build Artifacts (PO Device Verification Ready)
 
-Per PO build policy, live native IPA/APK rendering checks were **not** executed during `UX-P1` and remain deferred until consolidated post-polish builds:
+Both native build artifacts were produced directly from `feature/global-ux-polish-p1` @ `e16ab086fa5005af625ccc2ecb60dd2a749d4a4a` with zero code or build-config changes:
 
-| Check ID | Visual / Runtime Verification Scenario | Status |
-|---|---|---|
-| `M-UXP1-01` | Tap & drag Chinese text selection in all 5 flows (`Home`, `Conversation` Me/Partner, `AiChat`, `FlashCard`, `ConfirmCard` primary + natural box) and inspect rendered foreground readability | **`DEFERRED — NOT TESTED`** |
-| `M-UXP1-02` | Toggle Airplane Mode / Wi-Fi to confirm `OfflineNotice` offline + restored banner clears iPhone notch/Dynamic Island and Android status bar cleanly | **`DEFERRED — NOT TESTED`** |
-| `M-UXP1-03` | Switch across all 6 bottom tabs on notched iPhone + Android edge-to-edge to verify consistent top clearance and no doubled bottom gap above tab bar | **`DEFERRED — NOT TESTED`** |
-| `M-UXP1-04` | Open Settings after seeding/restoring `quest_time='21:45'` (or `'19:15'`) to verify read-only `(21:45)` label renders cleanly with no editor controls | **`DEFERRED — NOT TESTED`** |
-| `M-UXP1-05` | Cold-launch app to verify `Conversation` remains default initial tab and `Home` mic / `Quests` start buttons retain `#10B981` emerald color | **`DEFERRED — NOT TESTED`** |
+| Platform | Build Process / Profile | Run / Build ID | Status | Artifact & Metadata |
+|---|---|---|---|---|
+| **iOS (Unsigned IPA)** | GitHub Actions `Build iOS IPA (Free Sideload)` (`.github/workflows/build-ios.yml`, `macos-26`) | Run [`48528415439`](https://github.com/Mincow271104/Daidai/actions/runs/48528415439) (`8m26s`) | `completed` / `success` | Artifact `daidai-ipa` (ID `16397574708`, `13,565,515` bytes, `sha256:9aac251c9b23f2f66c020f61fd0961c1282de24e5f40ef6f543b10a148ff8a95`, expires `2026-12-24T10:54:11Z`) |
+| **Android (Preview APK)** | EAS Build (`npx eas-cli build --platform android --profile preview --non-interactive --no-wait`, account `mincow`) | Build [`ef7e774b-8e43-4767-9a86-d2d08b92271f`](https://expo.dev/accounts/mincow/projects/daidai-app/builds/ef7e774b-8e43-4767-9a86-d2d08b92271f) | `FINISHED` | [APK Download](https://expo.dev/artifacts/eas/IfELe5llDaRit1xwNVdRX541xuCRn8chb0XB8pp9yv0.apk) (`com.daidai.app`, SDK `57.0.0`, v`1.0.0` (`1`), expires `2026-12-24T10:46:26.232Z`) |
 
 ---
 
-## 5. Pre-Existing Scope & Limitation Disclosures
+## 5. Safe-Area & `OfflineNotice` Source Layout Analysis (Runtime Verification Pending)
 
-- No live Gemini API evaluation (`SIT-LIVE-01`) or physical-device hardware check (`DEV-01`–`DEV-04`) was executed.
+Inspected in `App.tsx`, `src/components/OfflineNotice.tsx`, and all six tab screens (`ConversationScreen.tsx`, `AiChatScreen.tsx`, `HomeScreen.tsx`, `VocabScreen.tsx`, `QuestScreen.tsx`, `FieldScreen.tsx`):
+
+- **Normal online state (`OfflineNotice` returns `null`):** `<NavigationContainer>` occupies the full root container under `<SafeAreaProvider>`. Every tab screen renders `<SafeAreaView edges={['top', 'left', 'right']}>`, consuming `insets.top` once and omitting `'bottom'` so there is no doubled bottom gap above the `Tab.Navigator` bar (`height: 86 / paddingBottom: 24` on iOS, `66 / 8` on Android).
+- **Offline / Restored banner visible (`isOffline || showRestored`):** `OfflineNotice` is a normal flow-layout sibling above `<NavigationContainer>` that applies `computeOfflineNoticePadding(insets.top, insets.left, insets.right)` (`paddingTop: insets.top + 6`), while child tab `SafeAreaView`s continue reading `insets.top` from `SafeAreaProvider`. Because no iOS Simulator or Android emulator/device is available on the Windows host, this runtime visual spacing could **not** be reproduced by the agent. Per UX-P1 verification policy, no speculative layout edit was made; the PO checklist (Section 6.B) explicitly tests for any duplicated top gap while the banner is visible.
+
+---
+
+## 6. PO Physical-Device Verification Checklist (`DEFERRED — NOT TESTED`)
+
+All items below require execution by the Product Owner on the installed iOS IPA (`48528415439`) and/or Android APK (`ef7e774b-8e43-4767-9a86-d2d08b92271f`):
+
+### A. Safe areas and navigation
+| Check ID | Verification Scenario | Expected Result | Status |
+|---|---|---|---|
+| `PO-UXP1-A1` | Cold launch app | Opens on `Conversation` tab | **`DEFERRED — NOT TESTED`** |
+| `PO-UXP1-A2` | Visit all 6 tabs | Each screen header clears status bar / notch / Dynamic Island | **`DEFERRED — NOT TESTED`** |
+| `PO-UXP1-A3` | Check top & bottom spacing | No excessive top blank space; no doubled bottom gap above tab bar | **`DEFERRED — NOT TESTED`** |
+| `PO-UXP1-A4` | Portrait / landscape & notched iPhone / Android | Clean horizontal & vertical clearance | **`DEFERRED — NOT TESTED`** |
+
+### B. Offline banner
+| Check ID | Verification Scenario | Expected Result | Status |
+|---|---|---|---|
+| `PO-UXP1-B1` | Enable Airplane Mode / disable network | `Không có kết nối Internet...` banner is readable, clears status bar, does not overlap header (note any extra top gap below banner) | **`DEFERRED — NOT TESTED`** |
+| `PO-UXP1-B2` | Restore connectivity + switch tabs | `Đã kết nối lại Internet` appears ~2.5s then disappears with zero residual blank space across tabs | **`DEFERRED — NOT TESTED`** |
+
+### C. Selected Chinese text (`>= 4.5:1` contrast)
+| Check ID | Production Flow | Expected Result | Status |
+|---|---|---|---|
+| `PO-UXP1-C1` | `Home` transcription / learning text | Selected characters readable; tap/drag/word selection & scrolling work | **`DEFERRED — NOT TESTED`** |
+| `PO-UXP1-C2` | `Conversation` — user's message | Selected characters readable on `#E0E7FF` highlight | **`DEFERRED — NOT TESTED`** |
+| `PO-UXP1-C3` | `Conversation` — partner's message | Selected characters readable on `#D1FAE5` highlight | **`DEFERRED — NOT TESTED`** |
+| `PO-UXP1-C4` | `AiChat` | Selected characters readable on `#EEF2FF` highlight | **`DEFERRED — NOT TESTED`** |
+| `PO-UXP1-C5` | `FlashCard` | Selected characters readable on `#EEF2FF` highlight | **`DEFERRED — NOT TESTED`** |
+| `PO-UXP1-C6` | `ConfirmCard` standard sentence | Selected characters readable on `#EEF2FF` highlight | **`DEFERRED — NOT TESTED`** |
+| `PO-UXP1-C7` | `ConfirmCard` natural sentence (`natural_tw`) | Selected characters readable on `#FEF3C7` highlight | **`DEFERRED — NOT TESTED`** |
+
+### D. Settings and notification time readback
+| Check ID | Verification Scenario | Expected Result | Status |
+|---|---|---|---|
+| `PO-UXP1-D1` | Open Settings (`ApiKeySettingsModal`) | Evening reminder label reflects stored `quest_time` (e.g. `21:45` after restore/supported update) | **`DEFERRED — NOT TESTED`** |
+| `PO-UXP1-D2` | Inspect Settings controls | Display is read-only; no time editor present; notification scheduling unchanged | **`DEFERRED — NOT TESTED`** |
+
+### E. Brand and navigation invariants
+| Check ID | Verification Scenario | Expected Result | Status |
+|---|---|---|---|
+| `PO-UXP1-E1` | Inspect `Home` voice CTA & `Quests` start CTA | Both remain emerald `#10B981` | **`DEFERRED — NOT TESTED`** |
+| `PO-UXP1-E2` | Inspect bottom tab bar | 6 tabs in order (`Conversation`, `AiChat`, `Home`, `Vocab`, `Quests`, `Field`), `Conversation` default | **`DEFERRED — NOT TESTED`** |
+
+---
+
+## 7. Pre-Existing Scope & Limitation Disclosures
+
+- No iOS Simulator or Android emulator/device (`adb` unavailable) exists on the Windows verification host; therefore all runtime visual checks (`PO-UXP1-A1`–`E2` and `DEV-01`–`DEV-04`) remain `DEFERRED — NOT TESTED` for PO execution.
+- No live Gemini API evaluation (`SIT-LIVE-01`) was executed.
 - No screenshots were captured (`screenshots/UX_P1/` was not created because no live device screenshots exist).

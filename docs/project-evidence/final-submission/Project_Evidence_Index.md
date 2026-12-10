@@ -44,7 +44,8 @@ Central traceability directory linking the public archival proposal, architectur
 
 - **Code Branch & Commit SHA:** `feature/global-ux-polish-p1` @ [`e16ab086fa5005af625ccc2ecb60dd2a749d4a4a`](https://github.com/Mincow271104/Daidai/commit/e16ab086fa5005af625ccc2ecb60dd2a749d4a4a) *(based on `fix/stage-e-streak-date-sentinel` @ `f501d647fa05c4e04631bb0354fb11d544b0fc44`)*
 - **Ubuntu CI Run:** [`48524772712`](https://github.com/Mincow271104/Daidai/actions/runs/48524772712) (`completed` / `success`, 1m4s — `npm test` incl. `ux_p1_foundation_test`, both Python suites, `tsc`, `expo-doctor`, `expo config`)
-- **Evidence Branch & Deliverables Commit:** `docs/global-ux-polish-p1-evidence` @ [`e0c6c2c761d8c8c6e774563faa8d89deb50ce6a6`](https://github.com/Mincow271104/Daidai/commit/e0c6c2c761d8c8c6e774563faa8d89deb50ce6a6) *(+ index link commit; runtime physical-device visual check deferred until consolidated native builds)*
+- **Native Builds (`e16ab08`):** iOS IPA Run [`48528415439`](https://github.com/Mincow271104/Daidai/actions/runs/48528415439) (`daidai-ipa` `13,565,515` bytes, `completed` / `success`); Android `preview` APK Build [`ef7e774b-8e43-4767-9a86-d2d08b92271f`](https://expo.dev/accounts/mincow/projects/daidai-app/builds/ef7e774b-8e43-4767-9a86-d2d08b92271f) (`FINISHED`)
+- **Evidence Branch & Deliverables Commit:** `docs/global-ux-polish-p1-evidence` @ [`e0c6c2c761d8c8c6e774563faa8d89deb50ce6a6`](https://github.com/Mincow271104/Daidai/commit/e0c6c2c761d8c8c6e774563faa8d89deb50ce6a6) *(+ index & build-verification updates; PO device checklist `PO-UXP1-A1`–`E2` ready for physical-device testing)*
 - **UX-P1 Evidence Documents:**
   - Implementation Report: [UX_P1_Implementation_Report.md](../ux-polish/UX_P1_Implementation_Report.md)
   - Test & Verification Report (incl. WCAG contrast calculations): [UX_P1_Test_Report.md](../ux-polish/UX_P1_Test_Report.md)
