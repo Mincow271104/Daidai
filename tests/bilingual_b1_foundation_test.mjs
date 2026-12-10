@@ -16,6 +16,18 @@ const localeStoreMod = loadCompiled('src/store/localeStore.js');
 const repo = loadCompiled('src/database/repository.js');
 const backup = loadCompiled('src/services/backupService.js');
 const secureKeys = loadCompiled('src/services/secureKeys.js');
+const appBootstrapMod = loadCompiled('src/utils/appBootstrap.js');
+const backupRestoreFlowMod = loadCompiled('src/utils/backupRestoreFlow.js');
+
+function createDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 test('B1.1: Language resolution validates exact vi/en and rejects missing/unsupported/non-string values', () => {
   assert.equal(localeMod.DEFAULT_APP_LANGUAGE, 'vi');
@@ -129,26 +141,300 @@ test('B1.2b: Hydration & persistence failure fall back safely without hanging or
   }
 });
 
-test('B1.3: Startup hydration gate & Option D constraints verified in source', () => {
-  const appTsx = fs.readFileSync(path.join(projectRoot, 'App.tsx'), 'utf8');
+test('B1.3: Option D constraints & startup bootstrap isolation (P1)', async () => {
   const localeStoreTs = fs.readFileSync(path.join(projectRoot, 'src/store/localeStore.ts'), 'utf8');
   const localeTs = fs.readFileSync(path.join(projectRoot, 'src/i18n/locale.ts'), 'utf8');
-  const questTsx = fs.readFileSync(path.join(projectRoot, 'src/screens/QuestScreen.tsx'), 'utf8');
-
-  assert.match(appTsx, /useLocaleStore\.getState\(\)\.hydrate\(\)/);
-  assert.match(appTsx, /if\s*\(!isReady\)/);
-  // Hydration runs inside setup() before finally { setIsReady(true); }
-  const hydrateIdx = appTsx.indexOf('useLocaleStore.getState().hydrate()');
-  const readyIdx = appTsx.indexOf('setIsReady(true)');
-  assert.ok(hydrateIdx > 0 && readyIdx > hydrateIdx);
 
   // Option D: no OS locale detection anywhere in locale foundation
   for (const src of [localeStoreTs, localeTs]) {
     assert.equal(/DateTimeFormat|expo-localization|AppleLocale|localeIdentifier/i.test(src), false);
   }
 
-  // Post-restore sync in QuestScreen
-  assert.match(questTsx, /useLocaleStore\.getState\(\)\.hydrate\(\{\s*force:\s*true\s*\}\)/);
+  // Scenario 1-3: Unrelated init failures (Gemini, FieldStore, Notifications) do NOT block locale hydration
+  for (const failingStep of ['gemini', 'field', 'notifPerm', 'notifSync', 'notifInit']) {
+    await resetTestDatabase();
+    await repo.setSetting('app_language', 'en');
+    const store = localeStoreMod.useLocaleStore;
+    store.getState().resetForTest();
+
+    let readyCalls = 0;
+    const events = [];
+    await appBootstrapMod.runAppBootstrap({
+      initDatabase: async () => { events.push('db'); },
+      hydrateLocale: async () => {
+        events.push('hydrateLocale:start');
+        await store.getState().hydrate();
+        events.push('hydrateLocale:end');
+      },
+      markLocaleDbFailure: (e) => store.getState().markDbInitFailure(e),
+      initGeminiKeys: async () => {
+        if (failingStep === 'gemini') throw new Error('GEMINI_KEY_INIT_FAIL');
+      },
+      loadFieldStore: async () => {
+        if (failingStep === 'field') throw new Error('FIELD_LOAD_FAIL');
+      },
+      requestNotificationPermission: async () => {
+        if (failingStep === 'notifPerm') throw new Error('NOTIF_PERM_FAIL');
+        return false;
+      },
+      syncNotifications: async () => {
+        if (failingStep === 'notifSync') throw new Error('NOTIF_SYNC_FAIL');
+      },
+      handleInitialNotification: async () => {
+        if (failingStep === 'notifInit') throw new Error('NOTIF_INIT_FAIL');
+      },
+      onReady: () => {
+        readyCalls += 1;
+        events.push('ready');
+      },
+      onError: () => {},
+    });
+
+    assert.equal(readyCalls, 1, `onReady must fire once when ${failingStep} fails`);
+    assert.equal(store.getState().appLanguage, 'en', `saved 'en' preserved when ${failingStep} fails`);
+    assert.equal(store.getState().hydrated, true);
+    assert.equal(store.getState().persisted, true);
+    assert.ok(events.indexOf('hydrateLocale:end') < events.indexOf('ready'));
+  }
+
+  // Scenario 4: onReady waits for deferred hydrateLocale() before firing
+  {
+    const store = localeStoreMod.useLocaleStore;
+    store.getState().resetForTest();
+    const hydrateDeferred = createDeferred();
+    let readyBeforeResolve = false;
+    let readyCount = 0;
+
+    const bootstrapPromise = appBootstrapMod.runAppBootstrap({
+      initDatabase: async () => {},
+      hydrateLocale: () => hydrateDeferred.promise,
+      markLocaleDbFailure: (e) => store.getState().markDbInitFailure(e),
+      initGeminiKeys: async () => {},
+      loadFieldStore: async () => {},
+      requestNotificationPermission: async () => false,
+      syncNotifications: async () => {},
+      handleInitialNotification: async () => {},
+      onReady: () => {
+        readyCount += 1;
+      },
+      onError: () => {},
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    readyBeforeResolve = readyCount > 0;
+    assert.equal(readyBeforeResolve, false, 'onReady must not fire before hydrateLocale settles');
+
+    hydrateDeferred.resolve();
+    await bootstrapPromise;
+    assert.equal(readyCount, 1);
+  }
+
+  // Scenario 5: Locale read failure during hydrate() settles to 'vi', hydrated=true, persisted=false, error set
+  {
+    const { db } = await resetTestDatabase();
+    const store = localeStoreMod.useLocaleStore;
+    store.getState().resetForTest();
+    const origGetFirst = db.getFirstAsync.bind(db);
+    db.getFirstAsync = async (sql, ...args) => {
+      if (String(sql).includes('app_settings')) {
+        throw new Error('LOCALE_READ_FAIL');
+      }
+      return origGetFirst(sql, ...args);
+    };
+    try {
+      let readyCount = 0;
+      await appBootstrapMod.runAppBootstrap({
+        initDatabase: async () => {},
+        hydrateLocale: () => store.getState().hydrate(),
+        markLocaleDbFailure: (e) => store.getState().markDbInitFailure(e),
+        initGeminiKeys: async () => {},
+        loadFieldStore: async () => {},
+        requestNotificationPermission: async () => false,
+        syncNotifications: async () => {},
+        handleInitialNotification: async () => {},
+        onReady: () => { readyCount += 1; },
+        onError: () => {},
+      });
+      assert.equal(readyCount, 1);
+      assert.equal(store.getState().appLanguage, 'vi');
+      assert.equal(store.getState().hydrated, true);
+      assert.equal(store.getState().persisted, false);
+      assert.ok(store.getState().error?.includes('LOCALE_READ_FAIL'));
+    } finally {
+      db.getFirstAsync = origGetFirst;
+    }
+  }
+
+  // Scenario 6: initDatabase() failure marks DB init failure without hanging or claiming persisted=true
+  {
+    const store = localeStoreMod.useLocaleStore;
+    store.getState().resetForTest();
+    let readyCount = 0;
+    let recordedErr = null;
+
+    await appBootstrapMod.runAppBootstrap({
+      initDatabase: async () => {
+        throw new Error('DB_OPEN_CRASH');
+      },
+      hydrateLocale: async () => {
+        throw new Error('hydrateLocale must not run when initDatabase fails');
+      },
+      markLocaleDbFailure: (e) => store.getState().markDbInitFailure(e),
+      initGeminiKeys: async () => {},
+      loadFieldStore: async () => {},
+      requestNotificationPermission: async () => false,
+      syncNotifications: async () => {},
+      handleInitialNotification: async () => {},
+      onReady: () => { readyCount += 1; },
+      onError: (_stage, e) => { recordedErr = e; },
+    });
+
+    assert.equal(readyCount, 1);
+    assert.ok(recordedErr instanceof Error && recordedErr.message.includes('DB_OPEN_CRASH'));
+    assert.equal(store.getState().appLanguage, 'vi');
+    assert.equal(store.getState().hydrated, true);
+    assert.equal(store.getState().persisted, false);
+    assert.ok(store.getState().error?.includes('DB_OPEN_CRASH'));
+  }
+});
+
+test('B1.3b: Post-restore locale hydration is awaited before restore success (P2)', async () => {
+  // 1. Deferred forceHydrateLocale must finish BEFORE onSuccess fires
+  {
+    const { db } = await resetTestDatabase();
+    const store = localeStoreMod.useLocaleStore;
+    store.getState().resetForTest();
+    await repo.setSetting('app_language', 'en');
+    const enBackup = await backup.exportBackupPayloadWithDb(db);
+    await repo.setSetting('app_language', 'vi');
+    await store.getState().hydrate({ force: true });
+    assert.equal(store.getState().appLanguage, 'vi');
+
+    const hydrateDeferred = createDeferred();
+    const timeline = [];
+    let successSawLang = null;
+
+    const restorePromise = backupRestoreFlowMod.runBackupRestoreWithSync({
+      pickAndRestore: async () => {
+        await backup.restoreBackupPayloadWithDb(db, enBackup);
+        timeline.push('restored');
+        return {
+          status: 'success',
+          summary: {
+            vocabularyCount: 0,
+            reviewLogsCount: 0,
+            sessionsCount: 0,
+            turnsCount: 0,
+            questsCount: 0,
+            pronunciationCount: 0,
+          },
+        };
+      },
+      loadData: async () => {
+        timeline.push('loadData');
+      },
+      onBackupRestored: async () => {
+        await backupRestoreFlowMod.runQuestPostRestoreSync({
+          loadVocabulary: async () => {},
+          loadStats: async () => {},
+          refreshCounts: async () => {},
+          loadFieldStore: async () => {},
+          forceHydrateLocale: async () => {
+            timeline.push('forceHydrate:start');
+            await hydrateDeferred.promise;
+            await store.getState().hydrate({ force: true });
+            timeline.push('forceHydrate:end');
+          },
+          getLocaleError: () => store.getState().error,
+          syncNotifications: async () => {},
+          onLocaleWarning: (msg) => timeline.push(`warn:${msg}`),
+        });
+      },
+      onSuccess: () => {
+        successSawLang = store.getState().appLanguage;
+        timeline.push('onSuccess');
+      },
+    });
+
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(timeline.includes('forceHydrate:start'), true);
+    assert.equal(timeline.includes('onSuccess'), false, 'onSuccess must wait for forceHydrateLocale');
+
+    hydrateDeferred.resolve();
+    const result = await restorePromise;
+    assert.equal(result.status, 'success');
+    assert.equal(successSawLang, 'en');
+    assert.ok(timeline.indexOf('forceHydrate:end') < timeline.indexOf('onSuccess'));
+  }
+
+  // 2. Hydration failure during post-restore sync triggers warning without falsely claiming restored locale
+  {
+    const { db } = await resetTestDatabase();
+    const store = localeStoreMod.useLocaleStore;
+    store.getState().resetForTest();
+    let warned = null;
+    let successCount = 0;
+
+    await backupRestoreFlowMod.runBackupRestoreWithSync({
+      pickAndRestore: async () => ({
+        status: 'success',
+        summary: {
+          vocabularyCount: 0,
+          reviewLogsCount: 0,
+          sessionsCount: 0,
+          turnsCount: 0,
+          questsCount: 0,
+          pronunciationCount: 0,
+        },
+      }),
+      loadData: async () => {},
+      onBackupRestored: async () => {
+        const origGetFirst = db.getFirstAsync.bind(db);
+        db.getFirstAsync = async (sql, ...args) => {
+          if (String(sql).includes('app_settings')) {
+            throw new Error('POST_RESTORE_LOCALE_FAIL');
+          }
+          return origGetFirst(sql, ...args);
+        };
+        try {
+          const syncRes = await backupRestoreFlowMod.runQuestPostRestoreSync({
+            loadVocabulary: async () => {},
+            loadStats: async () => {},
+            refreshCounts: async () => {},
+            loadFieldStore: async () => {},
+            forceHydrateLocale: () => store.getState().hydrate({ force: true }),
+            getLocaleError: () => store.getState().error,
+            syncNotifications: async () => {},
+            onLocaleWarning: (msg) => { warned = msg; },
+          });
+          assert.equal(syncRes.localeSynced, false);
+          assert.ok(syncRes.localeError?.includes('POST_RESTORE_LOCALE_FAIL'));
+        } finally {
+          db.getFirstAsync = origGetFirst;
+        }
+      },
+      onSuccess: () => { successCount += 1; },
+    });
+
+    assert.equal(successCount, 1);
+    assert.ok(warned?.includes('POST_RESTORE_LOCALE_FAIL'));
+    assert.equal(store.getState().persisted, false);
+    assert.equal(store.getState().appLanguage, 'vi');
+  }
+
+  // 3. Cancelled restore skips loadData, onBackupRestored, and onSuccess
+  {
+    let sideEffects = 0;
+    const res = await backupRestoreFlowMod.runBackupRestoreWithSync({
+      pickAndRestore: async () => ({ status: 'cancelled' }),
+      loadData: async () => { sideEffects += 1; },
+      onBackupRestored: async () => { sideEffects += 1; },
+      onSuccess: () => { sideEffects += 1; },
+    });
+    assert.equal(res.status, 'cancelled');
+    assert.equal(sideEffects, 0);
+  }
 });
 
 test('B1.4: Backup export & restore compatibility for app_language without mutating learning data or exposing secrets', async () => {
@@ -201,12 +487,24 @@ test('B1.4: Backup export & restore compatibility for app_language without mutat
   await backup.restoreBackupPayloadWithDb(cleanDbWrap.db, cleanLegacyBackup);
   assert.equal(await repo.getSetting('app_language'), 'en');
 
-  // 3. Invalid backup language does not overwrite valid local 'en'
-  const invalidBackup = structuredClone(exported);
-  const invalidRow = invalidBackup.data.app_settings.find((r) => r.key === 'app_language');
-  invalidRow.value = 'fr';
-  // Use exported checksum? Restore validates checksum, so test isValidRestorableSetting indirectly or sign via internal canonical?
-  // Note: checksum rejects tampered payloads too; let's verify valid 'en' and valid 'vi' restore from genuine exports!
+  // 3. Valid-checksummed backup with invalid app_language ('fr') does not overwrite local 'en',
+  // while valid settings/data in the same backup still restore cleanly
+  const tamperedBackup = structuredClone(exported);
+  const tamperedRow = tamperedBackup.data.app_settings.find((r) => r.key === 'app_language');
+  tamperedRow.value = 'fr';
+
+  const signedInvalidBackup = structuredClone(tamperedBackup);
+  signedInvalidBackup.data.app_settings.push({ key: 'quest_time', value: '21:15' });
+  const { checksum_sha256: _ignoredChecksum, ...payloadWithoutChecksum } = signedInvalidBackup;
+  signedInvalidBackup.checksum_sha256 = backup.computeBackupChecksum(payloadWithoutChecksum);
+
+  await repo.setSetting('app_language', 'en');
+  await repo.setSetting('quest_time', '20:00');
+  await backup.restoreBackupPayloadWithDb(cleanDbWrap.db, signedInvalidBackup);
+  assert.equal(await repo.getSetting('app_language'), 'en');
+  assert.equal(await repo.getSetting('quest_time'), '21:15');
+
+  // Also verify valid 'en' backup restores cleanly over 'vi'
   await repo.setSetting('app_language', 'vi');
   await backup.restoreBackupPayloadWithDb(cleanDbWrap.db, exported);
   assert.equal(await repo.getSetting('app_language'), 'en');
@@ -220,12 +518,12 @@ test('B1.4: Backup export & restore compatibility for app_language without mutat
   await backup.restoreBackupPayloadWithDb(cleanDbWrap.db, exportedVi);
   assert.equal(await repo.getSetting('app_language'), 'vi');
 
-  // Verify invalid backup language value rejected by validator & tampered backup rejected cleanly
+  // Verify invalid backup language value rejected by validator & tampered-checksum backup rejected cleanly
   assert.equal(backup.isValidRestorableSetting('app_language', 'fr'), false);
   assert.equal(backup.isValidRestorableSetting('app_language', ''), false);
   assert.equal(backup.isValidRestorableSetting('app_language', 'en'), true);
   assert.equal(backup.isValidRestorableSetting('app_language', 'vi'), true);
-  await assert.rejects(() => backup.restoreBackupPayloadWithDb(cleanDbWrap.db, invalidBackup));
+  await assert.rejects(() => backup.restoreBackupPayloadWithDb(cleanDbWrap.db, tamperedBackup));
   assert.equal(await repo.getSetting('app_language'), 'vi');
 
   // Verify learning vocabulary row remained untouched across backup/restore

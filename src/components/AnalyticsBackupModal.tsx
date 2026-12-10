@@ -16,13 +16,14 @@ import {
   MIN_TOPIC_ATTEMPTS_FOR_RECOMMENDATION,
 } from '../database/analyticsRepo';
 import { exportAndShareBackupFile, pickAndRestoreBackupFile } from '../services/backupService';
+import { runBackupRestoreWithSync } from '../utils/backupRestoreFlow';
 
 interface AnalyticsBackupModalProps {
   visible: boolean;
   scope: 'domain' | 'communication';
   onClose: () => void;
   onPracticeTopic: (topic: string) => void;
-  onBackupRestored?: () => void;
+  onBackupRestored?: () => void | Promise<void>;
 }
 
 export function AnalyticsBackupModal({
@@ -69,17 +70,17 @@ export function AnalyticsBackupModal({
   const handleRestore = async () => {
     setBackupBusy(true);
     try {
-      const res = await pickAndRestoreBackupFile();
-      if (res.cancelled) return;
-      if (res.summary) {
-        const s = res.summary;
-        Alert.alert(
-          'Khôi phục thành công',
-          `Đã thêm: ${s.inserted} | Cập nhật cài đặt: ${s.overwrittenSettings} | Bỏ qua trùng lặp: ${s.skippedDuplicate} | Giữ tiến độ FSRS hiện tại: ${s.preservedConflict} | Bỏ qua mồ côi: ${s.skippedOrphan}`
-        );
-        await loadData();
-        onBackupRestored?.();
-      }
+      await runBackupRestoreWithSync({
+        pickAndRestore: pickAndRestoreBackupFile,
+        loadData,
+        onBackupRestored,
+        onSuccess: (s) => {
+          Alert.alert(
+            'Khôi phục thành công',
+            `Đã thêm: ${s.inserted} | Cập nhật cài đặt: ${s.overwrittenSettings} | Bỏ qua trùng lặp: ${s.skippedDuplicate} | Giữ tiến độ FSRS hiện tại: ${s.preservedConflict} | Bỏ qua mồ côi: ${s.skippedOrphan}`
+          );
+        },
+      });
     } catch (e: any) {
       Alert.alert('Từ chối tệp sao lưu', e?.message || 'Bản sao lưu không hợp lệ hoặc bị hỏng.');
     } finally {

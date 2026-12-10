@@ -16,6 +16,7 @@ interface LocaleStoreState {
   error: string | null;
   hydrate: (options?: { force?: boolean }) => Promise<AppLanguage>;
   setAppLanguage: (next: AppLanguage) => Promise<LocaleSetResult>;
+  markDbInitFailure: (err?: unknown) => void;
   resetForTest: () => void;
 }
 
@@ -129,6 +130,23 @@ export const useLocaleStore = create<LocaleStoreState>((set, get) => ({
         error: msg,
       };
     }
+  },
+
+  markDbInitFailure: (err) => {
+    const msg =
+      err instanceof Error
+        ? err.message
+        : typeof err === 'string' && err
+          ? err
+          : 'Database initialization failed';
+    console.warn('[LocaleStore] Database init failed, using in-memory vi:', msg);
+    mutationEpoch += 1;
+    set({
+      appLanguage: DEFAULT_APP_LANGUAGE,
+      hydrated: true,
+      persisted: false,
+      error: msg,
+    });
   },
 
   resetForTest: () => {

@@ -14,6 +14,7 @@ import { useMascotStore } from '../store/mascotStore';
 import { useVocabularyStore } from '../store/vocabularyStore';
 import { useFieldStore } from '../store/fieldStore';
 import { useLocaleStore } from '../store/localeStore';
+import { runQuestPostRestoreSync } from '../utils/backupRestoreFlow';
 import { recordAnswer, UserFsrsRating } from '../services/fsrs';
 import {
   insertQuestHistory,
@@ -711,13 +712,19 @@ export function QuestScreen() {
         scope={activeTab}
         onClose={() => setAnalyticsVisible(false)}
         onPracticeTopic={(topic) => startTopicPractice(topic)}
-        onBackupRestored={() => {
-          loadVocabulary();
-          loadStats();
-          refreshCounts();
-          useFieldStore.getState().load();
-          useLocaleStore.getState().hydrate({ force: true }).catch(() => {});
-          syncAllSmartNotifications().catch(() => {});
+        onBackupRestored={async () => {
+          await runQuestPostRestoreSync({
+            loadVocabulary,
+            loadStats,
+            refreshCounts,
+            loadFieldStore: () => useFieldStore.getState().load(),
+            forceHydrateLocale: () => useLocaleStore.getState().hydrate({ force: true }),
+            getLocaleError: () => useLocaleStore.getState().error,
+            syncNotifications: syncAllSmartNotifications,
+            onLocaleWarning: (msg) => {
+              console.warn('[QuestScreen] Post-restore locale sync fallback to vi:', msg);
+            },
+          });
         }}
       />
     </SafeAreaView>

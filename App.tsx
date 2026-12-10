@@ -15,6 +15,7 @@ import { requestNotificationPermission, syncAllSmartNotifications } from './src/
 import { initNetworkListener } from './src/services/network';
 import { OfflineNotice } from './src/components/OfflineNotice';
 import { createNotificationResponseRouter, RootTabName } from './src/utils/notificationRouting';
+import { runAppBootstrap } from './src/utils/appBootstrap';
 import { COLORS } from './src/theme/tokens';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { ConversationScreen } from './src/screens/ConversationScreen';
@@ -60,23 +61,22 @@ export default function App() {
   );
 
   useEffect(() => {
-    async function setup() {
-      try {
-        await initDatabase();
-        await ensureGeminiKeysInitialized();
-        await Promise.all([
-          useFieldStore.getState().load(),
-          useLocaleStore.getState().hydrate(),
-        ]);
-        await requestNotificationPermission();
-        await syncAllSmartNotifications();
-        const lastResponse = await Notifications.getLastNotificationResponseAsync();
-        notificationRouterRef.current.handleResponse(lastResponse);
-      } catch (err) {
-        console.error('Setup error:', err);
-      } finally {
-        setIsReady(true);
-      }
+    function setup() {
+      return runAppBootstrap({
+        initDatabase,
+        hydrateLocale: () => useLocaleStore.getState().hydrate(),
+        markLocaleDbFailure: (err) => useLocaleStore.getState().markDbInitFailure(err),
+        initGeminiKeys: ensureGeminiKeysInitialized,
+        loadFieldStore: () => useFieldStore.getState().load(),
+        requestNotificationPermission,
+        syncNotifications: syncAllSmartNotifications,
+        handleInitialNotification: async () => {
+          const lastResponse = await Notifications.getLastNotificationResponseAsync();
+          notificationRouterRef.current.handleResponse(lastResponse);
+        },
+        onReady: () => setIsReady(true),
+        onError: (stage, err) => console.error(`Setup error (${stage}):`, err),
+      });
     }
     setup();
 
