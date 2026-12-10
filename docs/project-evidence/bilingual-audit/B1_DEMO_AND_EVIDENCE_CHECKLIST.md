@@ -1,6 +1,6 @@
 # DaiDai 2.0 — Package B1 Demo & Evidence Checklist
 
-- **Code Branch & Commit:** `feature/bilingual-b1-foundation` @ [`eafa5bb28e7ea6d4e0ec56338edbba28f69908cb`](https://github.com/Mincow271104/Daidai/commit/eafa5bb28e7ea6d4e0ec56338edbba28f69908cb)
+- **Code Branch & Commit:** `feature/bilingual-b1-foundation` @ [`7cf45c712c3ef3e9fece41f033b3865c596bb2ac`](https://github.com/Mincow271104/Daidai/commit/7cf45c712c3ef3e9fece41f033b3865c596bb2ac)
 
 ---
 
@@ -8,8 +8,8 @@
 
 | Evidence Item | Status | Location / Reference |
 |---|---|---|
-| B1 implementation commit & diff | **CAPTURED** | `feature/bilingual-b1-foundation` @ `eafa5bb` |
-| Focused B1 test suite (`5/5` PASS) | **CAPTURED** | `tests/bilingual_b1_foundation_test.mjs` (`T-B1-01` in `B1_TEST_REPORT.md`) |
+| B1 implementation commit & diff | **CAPTURED** | `feature/bilingual-b1-foundation` @ `7cf45c7` *(follow-up hardening over `eafa5bb`)* |
+| Focused B1 test suite (`6/6` PASS) | **CAPTURED** | `tests/bilingual_b1_foundation_test.mjs` (`T-B1-01` in `B1_TEST_REPORT.md`) |
 | Full regression suite (`npm test`) & static checks (`tsc`, `expo-doctor`) | **CAPTURED** | `T-B1-04`–`T-B1-09` in `B1_TEST_REPORT.md` |
 | Startup hydration & Option D data-flow design | **CAPTURED** | `B1_IMPLEMENTATION_REPORT.md`, `B1_DESIGN_RATIONALE_AND_ACADEMIC_EVIDENCE.md` |
 

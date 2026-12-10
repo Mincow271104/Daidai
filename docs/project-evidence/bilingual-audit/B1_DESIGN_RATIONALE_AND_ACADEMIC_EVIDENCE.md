@@ -1,6 +1,6 @@
 # DaiDai 2.0 — Package B1 Design Rationale & Academic Evidence
 
-- **Code Reference:** `feature/bilingual-b1-foundation` @ [`eafa5bb28e7ea6d4e0ec56338edbba28f69908cb`](https://github.com/Mincow271104/Daidai/commit/eafa5bb28e7ea6d4e0ec56338edbba28f69908cb)
+- **Code Reference:** `feature/bilingual-b1-foundation` @ [`7cf45c712c3ef3e9fece41f033b3865c596bb2ac`](https://github.com/Mincow271104/Daidai/commit/7cf45c712c3ef3e9fece41f033b3865c596bb2ac)
 
 ---
 
@@ -16,7 +16,7 @@ Earlier preflight analysis showed that inferring "fresh install vs. legacy upgra
 
 - **Single Source of Truth:** `src/i18n/locale.ts` provides `isSupportedAppLanguage()` and `resolveAppLanguage()`, shared by `src/store/localeStore.ts`, `App.tsx`, and `src/services/backupService.ts`.
 - **Zero-Mutation Persistence:** Storing `app_language` in existing `app_settings` (`user_version = 3`) avoids SQLite schema migrations. Switching or restoring `app_language` never rewrites `vocabulary`, `fsrs_state`, `quest_history`, `conversation_*`, or `ai_chat_*`.
-- **No-Flash Startup Gate:** `App.tsx` gates rendering behind `isReady` while `useLocaleStore.getState().hydrate()` executes inside `setup()`, with a non-blocking in-memory `'vi'` fallback on DB errors.
+- **No-Flash Startup Gate:** `App.tsx` gates rendering behind `isReady` while `runAppBootstrap()` executes `initDatabase()` and `useLocaleStore.getState().hydrate()` in isolation from Gemini/Field/Notification failures, using `markDbInitFailure()` on DB open failure so startup never hangs or falsely claims persistence.
 
 ---
 
@@ -27,8 +27,8 @@ Earlier preflight analysis showed that inferring "fresh install vs. legacy upgra
 | Exact `vi \| en` type & central resolver | `src/i18n/types.ts`, `src/i18n/locale.ts` | `T-B1-01` (`B1.1` PASS) |
 | Option D fallback (no OS detection) | `resolveAppLanguage()`, `useLocaleStore.hydrate()` | `T-B1-01` (`B1.2`, `B1.3` PASS) |
 | Failure safety & non-falsified save state | `persisted` flag + `try/catch` in `localeStore.ts` | `T-B1-01` (`B1.2b` PASS) |
-| No-flash startup gate | `App.tsx` `setup()` before `setIsReady(true)` | `T-B1-01` (`B1.3`), `T-B1-02` (`SIT-01` PASS) |
-| Backup export/restore compatibility | `backupService.ts` allowlist + `QuestScreen.tsx` sync | `T-B1-01` (`B1.4`), `T-B1-03` (`SIT-06` PASS) |
+| No-flash startup gate & isolation | `runAppBootstrap()` in `App.tsx` before `setIsReady(true)` | `T-B1-01` (`B1.3` behavioral PASS), `T-B1-02` (`SIT-01` PASS) |
+| Backup export/restore compatibility & async sync | `backupService.ts` allowlist + `runBackupRestoreWithSync()` / `runQuestPostRestoreSync()` | `T-B1-01` (`B1.3b`, `B1.4` PASS), `T-B1-03` (`SIT-06` PASS) |
 | Zero schema/dep changes | `user_version = 3`, `package.json` unchanged | `T-B1-01`, `T-B1-06` (`21/21` PASS) |
 
 ---
