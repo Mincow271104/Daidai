@@ -277,3 +277,185 @@ test('401/403 and non-thinkingConfig 400 stop immediately without alternate-mode
     }
   }
 });
+
+test('Task A: project-wide & ambiguous 429 stop multi-key rotation; model-specific 429 falls back; billing stops', async () => {
+  // 1. Project-wide 429 with 2 BYOK keys -> must NOT rotate to key 2 or cycle models
+  await resetTestDatabase();
+  mockState.secureStore.clear();
+  await secureKeys.saveSecureGeminiKeys(['KEY_PROJ_1', 'KEY_PROJ_2']);
+  await api.ensureGeminiKeysInitialized();
+  api.setCustomUserKeys(['KEY_PROJ_1', 'KEY_PROJ_2']);
+  modelCap.invalidateModelCapabilitiesCache();
+  api.clearModelCooldownsForTest();
+
+  const seenKeysProj = [];
+  const seenModelsProj = [];
+  api.setGeminiFetchOverrideForTest(async (url, init) => {
+    const u = String(url);
+    if (u.includes('/v1beta/models?')) {
+      return createFetchResponse(200, {
+        models: [
+          { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-3.6-flash', supportedGenerationMethods: ['generateContent'] },
+        ],
+      });
+    }
+    seenKeysProj.push(init?.headers?.['x-goog-api-key']);
+    seenModelsProj.push(u.split('/models/')[1].split(':')[0]);
+    return createFetchResponse(429, {
+      error: {
+        code: 429,
+        status: 'RESOURCE_EXHAUSTED',
+        message: 'Quota exceeded',
+        details: [
+          {
+            '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
+            violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaMetric: 'generativelanguage.googleapis.com/generate_content_free_tier_requests' }],
+          },
+          { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '45s' },
+        ],
+      },
+    });
+  });
+
+  try {
+    await assert.rejects(
+      () => api.sendAiChatMessage('Project quota test', [], [], 'flash'),
+      (err) => err.message.includes('429') && err.message.includes('45 giây')
+    );
+    assert.deepEqual(seenKeysProj, ['KEY_PROJ_1']);
+    assert.deepEqual(seenModelsProj, ['gemini-3.5-flash-lite']);
+  } finally {
+    api.setGeminiFetchOverrideForTest(undefined);
+  }
+
+  // 2. Ambiguous 429 -> conservative stop (no key rotation, no model cycling)
+  await resetTestDatabase();
+  mockState.secureStore.clear();
+  await secureKeys.saveSecureGeminiKeys(['KEY_AMB_1', 'KEY_AMB_2']);
+  await api.ensureGeminiKeysInitialized();
+  api.setCustomUserKeys(['KEY_AMB_1', 'KEY_AMB_2']);
+  modelCap.invalidateModelCapabilitiesCache();
+  api.clearModelCooldownsForTest();
+  const seenKeysAmb = [];
+  api.setGeminiFetchOverrideForTest(async (url, init) => {
+    const u = String(url);
+    if (u.includes('/v1beta/models?')) {
+      return createFetchResponse(200, {
+        models: [
+          { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-3.6-flash', supportedGenerationMethods: ['generateContent'] },
+        ],
+      });
+    }
+    seenKeysAmb.push(init?.headers?.['x-goog-api-key']);
+    return createFetchResponse(429, { error: { code: 429, message: 'Too many requests' } });
+  });
+  try {
+    await assert.rejects(() => api.sendAiChatMessage('Ambiguous 429', [], [], 'flash'));
+    assert.deepEqual(seenKeysAmb, ['KEY_AMB_1']);
+  } finally {
+    api.setGeminiFetchOverrideForTest(undefined);
+  }
+
+  // 3. Model-specific 429 -> bounded fallback to next eligible model
+  await setupSingleByokKey('KEY_MODEL_429');
+  const seenModelsSpec = [];
+  api.setGeminiFetchOverrideForTest(async (url) => {
+    const u = String(url);
+    if (u.includes('/v1beta/models?')) {
+      return createFetchResponse(200, {
+        models: [
+          { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-3.6-flash', supportedGenerationMethods: ['generateContent'] },
+        ],
+      });
+    }
+    const model = u.split('/models/')[1].split(':')[0];
+    seenModelsSpec.push(model);
+    if (model === 'gemini-3.5-flash-lite') {
+      return createFetchResponse(429, {
+        error: {
+          code: 429,
+          details: [
+            {
+              '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
+              violations: [{ quotaId: 'PerModelLimit', quotaDimensions: { model: 'gemini-3.5-flash-lite' } }],
+            },
+          ],
+        },
+      });
+    }
+    return createFetchResponse(200, makeAiChatPayload('Model-429 Fallback OK'));
+  });
+  try {
+    const reply = await api.sendAiChatMessage('Model specific 429', [], [], 'flash');
+    assert.equal(reply.content, 'Model-429 Fallback OK');
+    assert.deepEqual(seenModelsSpec, ['gemini-3.5-flash-lite', 'gemini-3.6-flash']);
+  } finally {
+    api.setGeminiFetchOverrideForTest(undefined);
+    delete process.env.GEMINI_API_KEY;
+  }
+
+  // 4. Billing / tier restriction -> stops immediately
+  const billingClass = api.classifyGemini429(
+    JSON.stringify({ error: { code: 429, details: [{ reason: 'BILLING_DISABLED' }] } }),
+    null
+  );
+  assert.equal(billingClass.scope, 'billing_or_tier');
+});
+
+test('Task B & C: deduplicated snapshot, single attempt per model, cooldown expiry & strict eligibility', async () => {
+  // Task C: preview, paid-only, deprecated, and unlisted models excluded from defaults
+  assert.equal(api.isEligibleDefaultGeminiModel('gemini-3-flash-preview'), false);
+  assert.equal(api.isEligibleDefaultGeminiModel('gemini-4-carbon'), false);
+  assert.equal(api.isEligibleDefaultGeminiModel('gemini-2.5-flash-lite'), false);
+  assert.equal(api.isEligibleDefaultGeminiModel('unlisted-random-model'), false);
+  assert.deepEqual(
+    api.selectAuthoritativeModelPool([
+      'gemini-3-flash-preview',
+      'gemini-4-carbon',
+      'gemini-3.5-flash-lite',
+      'gemini-3.5-flash-lite',
+      'gemini-3.6-flash',
+    ]),
+    ['gemini-3.5-flash-lite', 'gemini-3.6-flash']
+  );
+
+  // Task B: deduplicated snapshot & cooldown expiry
+  await setupSingleByokKey('KEY_COOLDOWN_TEST');
+  const attempts = [];
+  api.setGeminiFetchOverrideForTest(async (url) => {
+    const u = String(url);
+    if (u.includes('/v1beta/models?')) {
+      return createFetchResponse(200, {
+        models: [
+          { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-3.6-flash', supportedGenerationMethods: ['generateContent'] },
+        ],
+      });
+    }
+    const model = u.split('/models/')[1].split(':')[0];
+    attempts.push(model);
+    return createFetchResponse(503, { error: { code: 503, status: 'UNAVAILABLE' } });
+  });
+
+  try {
+    // Even if duplicate models exist in pool, each model is attempted at most once
+    await assert.rejects(() => api.sendAiChatMessage('Cooldown check', [], [], 'flash'));
+    assert.deepEqual(attempts, ['gemini-3.5-flash-lite', 'gemini-3.6-flash']);
+    assert.ok(api.getModelCooldownRemainingMs('gemini-3.5-flash-lite') > 0);
+
+    // During cooldown, orderModelsByCooldown keeps deduplicated order and after expiry restores primary
+    const now = Date.now();
+    const afterExpiry = api.orderModelsByCooldown(
+      ['gemini-3.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.6-flash'],
+      now + 65_000
+    );
+    assert.deepEqual(afterExpiry, ['gemini-3.5-flash-lite', 'gemini-3.6-flash']);
+    assert.equal(api.getModelCooldownRemainingMs('gemini-3.5-flash-lite', now + 65_000), 0);
+  } finally {
+    api.setGeminiFetchOverrideForTest(undefined);
+    delete process.env.GEMINI_API_KEY;
+  }
+});

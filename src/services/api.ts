@@ -253,11 +253,12 @@ export function getLocalGpuCandidates(): string[] {
 
 export interface GeminiModelCatalogEntry {
   id: string;
-  lifecycle: 'ga' | 'alias' | 'preview' | 'deprecated';
+  lifecycle: 'ga' | 'alias' | 'preview' | 'experimental' | 'deprecated';
   officialFreeTier: boolean;
   apiSurface: 'generateContent' | 'other';
   retiredOrRestricted?: boolean;
   verifiedAt: string;
+  lastSmokeTest?: { date: string; status: number | 'NET_ERR'; ok: boolean };
 }
 
 /**
@@ -265,16 +266,18 @@ export interface GeminiModelCatalogEntry {
  * Google Gemini API docs & live smoke tests (kept separate from runtime models.list).
  */
 export const GEMINI_FREE_TIER_MODEL_CATALOG: readonly GeminiModelCatalogEntry[] = [
-  { id: 'gemini-3.5-flash-lite', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
-  { id: 'gemini-flash-lite-latest', lifecycle: 'alias', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
-  { id: 'gemini-3.6-flash', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
-  { id: 'gemini-4-hydrogen', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
-  { id: 'gemini-3.5-flash', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
-  { id: 'gemini-3.1-flash-lite', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
-  { id: 'gemini-3.8-flash', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
-  { id: 'gemini-3.7-flash', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
-  { id: 'gemini-flash-latest', lifecycle: 'alias', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
-  { id: 'gemini-2.5-flash-lite', lifecycle: 'deprecated', officialFreeTier: true, apiSurface: 'generateContent', retiredOrRestricted: true, verifiedAt: '2026-12-10' },
+  { id: 'gemini-3.5-flash-lite', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10', lastSmokeTest: { date: '2026-12-10', status: 200, ok: true } },
+  { id: 'gemini-flash-lite-latest', lifecycle: 'alias', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10', lastSmokeTest: { date: '2026-12-10', status: 200, ok: true } },
+  { id: 'gemini-3.6-flash', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10', lastSmokeTest: { date: '2026-12-10', status: 200, ok: true } },
+  { id: 'gemini-4-hydrogen', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10', lastSmokeTest: { date: '2026-12-10', status: 200, ok: true } },
+  { id: 'gemini-3.5-flash', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10', lastSmokeTest: { date: '2026-12-10', status: 200, ok: true } },
+  { id: 'gemini-3.1-flash-lite', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10', lastSmokeTest: { date: '2026-12-10', status: 503, ok: false } },
+  { id: 'gemini-3.8-flash', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10', lastSmokeTest: { date: '2026-12-10', status: 200, ok: true } },
+  { id: 'gemini-3.7-flash', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10', lastSmokeTest: { date: '2026-12-10', status: 503, ok: false } },
+  { id: 'gemini-flash-latest', lifecycle: 'alias', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10', lastSmokeTest: { date: '2026-12-10', status: 503, ok: false } },
+  { id: 'gemini-3-flash-preview', lifecycle: 'preview', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
+  { id: 'gemini-4-carbon', lifecycle: 'ga', officialFreeTier: false, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
+  { id: 'gemini-2.5-flash-lite', lifecycle: 'deprecated', officialFreeTier: true, apiSurface: 'generateContent', retiredOrRestricted: true, verifiedAt: '2026-12-10', lastSmokeTest: { date: '2026-12-10', status: 404, ok: false } },
   { id: 'gemini-2.5-flash', lifecycle: 'deprecated', officialFreeTier: false, apiSurface: 'generateContent', retiredOrRestricted: true, verifiedAt: '2026-12-10' },
 ];
 
@@ -331,14 +334,22 @@ export function clearModelCooldownsForTest(): void {
   modelCooldownUntil.clear();
 }
 
-function markModelCooldown(model: string, durationMs = MODEL_COOLDOWN_MS): void {
-  modelCooldownUntil.set(model, Date.now() + Math.max(1000, durationMs));
+export function getModelCooldownRemainingMs(model: string, nowMs = Date.now()): number {
+  const until = modelCooldownUntil.get(model) ?? 0;
+  return until > nowMs ? until - nowMs : 0;
 }
 
-function orderModelsByCooldown(models: readonly string[], nowMs = Date.now()): string[] {
+function markModelCooldown(model: string, durationMs = MODEL_COOLDOWN_MS, nowMs = Date.now()): void {
+  modelCooldownUntil.set(model, nowMs + Math.max(1000, durationMs));
+}
+
+export function orderModelsByCooldown(models: readonly string[], nowMs = Date.now()): string[] {
   const ready: string[] = [];
   const cooling: string[] = [];
+  const seen = new Set<string>();
   for (const m of models) {
+    if (!m || seen.has(m)) continue;
+    seen.add(m);
     const until = modelCooldownUntil.get(m) ?? 0;
     if (until > nowMs) {
       cooling.push(m);
@@ -350,16 +361,97 @@ function orderModelsByCooldown(models: readonly string[], nowMs = Date.now()): s
   return [...ready, ...cooling];
 }
 
+export type Quota429Scope =
+  | 'billing_or_tier'
+  | 'project_wide'
+  | 'model_specific'
+  | 'short_lived_rpm'
+  | 'ambiguous';
+
+export interface Quota429Classification {
+  scope: Quota429Scope;
+  retryAfterMs: number | null;
+}
+
+function parseProtoDurationMs(raw: unknown): number | null {
+  if (typeof raw !== 'string') return null;
+  const m = raw.trim().match(/^(\d+(?:\.\d+)?)s$/i);
+  if (!m) return null;
+  const sec = Number(m[1]);
+  return Number.isFinite(sec) && sec >= 0 ? Math.round(sec * 1000) : null;
+}
+
+export function classifyGemini429(bodyText: string, headerRetryAfterMs: number | null): Quota429Classification {
+  let parsed: any = null;
+  try {
+    parsed = JSON.parse(bodyText);
+  } catch {
+    parsed = null;
+  }
+
+  const errObj = parsed?.error ?? parsed ?? {};
+  const details: any[] = Array.isArray(errObj?.details) ? errObj.details : [];
+  let retryAfterMs = headerRetryAfterMs;
+
+  for (const d of details) {
+    if (retryAfterMs === null && typeof d?.retryDelay === 'string') {
+      retryAfterMs = parseProtoDurationMs(d.retryDelay);
+    }
+  }
+
+  const msg = String(errObj?.message ?? bodyText ?? '').toLowerCase();
+
+  // 1. Billing / tier restriction
+  for (const d of details) {
+    const reason = String(d?.reason ?? '').toUpperCase();
+    if (reason.includes('BILLING') || reason.includes('TIER') || reason.includes('FREE_TIER_DISABLED')) {
+      return { scope: 'billing_or_tier', retryAfterMs };
+    }
+  }
+  if (msg.includes('billing') || msg.includes('free tier is not available')) {
+    return { scope: 'billing_or_tier', retryAfterMs };
+  }
+
+  // 2. Structured QuotaFailure inspection
+  const quotaFailure = details.find((d) => String(d?.['@type'] ?? '').includes('QuotaFailure'));
+  if (quotaFailure && Array.isArray(quotaFailure.violations) && quotaFailure.violations.length > 0) {
+    const v = quotaFailure.violations[0];
+    const quotaId = String(v?.quotaId ?? '').toLowerCase();
+    const quotaMetric = String(v?.quotaMetric ?? '').toLowerCase();
+    const dims = v?.quotaDimensions && typeof v.quotaDimensions === 'object' ? v.quotaDimensions : {};
+    const hasModelDim = typeof dims.model === 'string' && dims.model.trim().length > 0;
+
+    if (quotaId.includes('perday') || quotaId.includes('daily') || quotaMetric.includes('per_day')) {
+      return { scope: 'project_wide', retryAfterMs };
+    }
+    if (hasModelDim || quotaId.includes('permodel') || quotaMetric.includes('per_model')) {
+      return { scope: 'model_specific', retryAfterMs };
+    }
+    if (quotaId.includes('perproject') || quotaMetric.includes('per_project') || quotaMetric.includes('free_tier_requests')) {
+      return { scope: 'project_wide', retryAfterMs };
+    }
+  }
+
+  // 3. Textual fallback signals
+  if (msg.includes('per_model') || msg.includes('model_requests') || msg.includes('this model')) {
+    return { scope: 'model_specific', retryAfterMs };
+  }
+  if (msg.includes('per minute') || msg.includes('per_minute') || msg.includes('rpm')) {
+    return { scope: 'short_lived_rpm', retryAfterMs };
+  }
+  if (msg.includes('per_project') || msg.includes('per day') || msg.includes('daily') || msg.includes('generate_content_free_tier_requests')) {
+    return { scope: 'project_wide', retryAfterMs };
+  }
+  if (retryAfterMs !== null && retryAfterMs > 5000) {
+    return { scope: 'project_wide', retryAfterMs };
+  }
+
+  return { scope: 'ambiguous', retryAfterMs };
+}
+
 export function isProjectWideQuota429(bodyText: string, retryAfterMs: number | null): boolean {
-  if (retryAfterMs !== null && retryAfterMs > 5000) return true;
-  const lower = bodyText.toLowerCase();
-  if (lower.includes('per_model') || lower.includes('model_requests')) return false;
-  return (
-    lower.includes('quota exceeded') ||
-    lower.includes('per_project') ||
-    lower.includes('generate_content_free_tier_requests') ||
-    lower.includes('resource_exhausted')
-  );
+  const { scope } = classifyGemini429(bodyText, retryAfterMs);
+  return scope === 'project_wide' || scope === 'billing_or_tier' || scope === 'ambiguous';
 }
 
 // ─── Schemas ───────────────────────────────────────────────────────────────
@@ -758,7 +850,9 @@ async function callGemini<T>(
 
   // Lặp qua tất cả API Keys có sẵn (nếu key hiện tại lỗi hoặc hết quota, chuyển sang key tiếp theo)
   const totalKeysToTry = Math.max(1, keys.length);
+  let abortKeyRotation = false;
   for (let k = 0; k < totalKeysToTry; k++) {
+    if (abortKeyRotation) break;
     const currentKey = getActiveGeminiKey();
     const capResult = await getAvailableModelsForKey(currentKey, baseModels, {
       fetchImpl: geminiFetchOverrideForTest,
@@ -772,11 +866,16 @@ async function callGemini<T>(
       break;
     }
     const activeModels = orderModelsByCooldown(capResult.models);
+    const attemptedModelsThisKey = new Set<string>();
     let keySucceeded = false;
     let quotaHitOnThisKey = false;
 
     for (let i = 0; i < activeModels.length; i++) {
       const model = activeModels[i];
+      if (attemptedModelsThisKey.has(model)) {
+        continue;
+      }
+      attemptedModelsThisKey.add(model);
 
       const generationConfig: any = {
         responseMimeType: 'application/json',
@@ -908,12 +1007,13 @@ async function callGemini<T>(
           if (res.status === 429) {
             hadQuotaExceeded = true;
             quotaHitOnThisKey = true;
-            if (res.retryAfterMs !== null) {
-              lastRetryAfterSec = Math.max(1, Math.ceil(res.retryAfterMs / 1000));
+            const classified429 = classifyGemini429(body, res.retryAfterMs);
+            const effectiveRetryMs = classified429.retryAfterMs;
+            if (effectiveRetryMs !== null) {
+              lastRetryAfterSec = Math.max(1, Math.ceil(effectiveRetryMs / 1000));
             }
-            markModelCooldown(model, res.retryAfterMs ?? MODEL_COOLDOWN_MS);
+            markModelCooldown(model, effectiveRetryMs ?? MODEL_COOLDOWN_MS);
             checkAndNotifyLastKeyQuota(keys, currentKey);
-            const projectWide = isProjectWideQuota429(body, res.retryAfterMs);
             appendDiagnostic({
               timestamp: Date.now(),
               logicalCallCount,
@@ -923,19 +1023,34 @@ async function callGemini<T>(
               status: res.status,
               latencyMs: Date.now() - callStartedAt,
               cacheHit: false,
-              errorCategory: projectWide ? 'http_429_project' : 'http_429_model',
+              errorCategory: `http_429_${classified429.scope}`,
             });
-            if (keys.length > 1) {
-              console.warn(`[Gemini] Key #${(currentKeyIndex % keys.length) + 1} hết quota (429) trên model ${model}. Đổi ngay key mới...`);
-              rotateGeminiKey();
+            if (classified429.scope === 'billing_or_tier') {
+              throw Object.assign(
+                new Error(
+                  'Tài khoản/dự án Gemini hiện không khả dụng cho gói miễn phí hoặc cần bật thanh toán (429). Vui lòng kiểm tra Google AI Studio.'
+                ),
+                { nonRetryableGeminiError: true }
+              );
+            }
+            if (classified429.scope === 'project_wide' || classified429.scope === 'ambiguous') {
+              console.warn(`[Gemini] Dừng xoay vòng model/key do 429 (${classified429.scope}) trên ${model}.`);
+              abortKeyRotation = true;
               break;
             }
-            if (projectWide) {
-              console.warn(`[Gemini] Hạn mức Project/Key (429) trên ${model}; dừng xoay vòng model để tránh spam.`);
-              break;
+            if (classified429.scope === 'short_lived_rpm') {
+              if (keys.length > 1) {
+                console.warn(`[Gemini] Key #${(currentKeyIndex % keys.length) + 1} chạm RPM (429) trên ${model}. Đổi sang key tiếp theo...`);
+                rotateGeminiKey();
+                break;
+              }
+              if (effectiveRetryMs !== null && effectiveRetryMs > 2000) {
+                console.warn(`[Gemini] RPM cooldown ${effectiveRetryMs}ms trên ${model}; dừng xoay vòng model.`);
+                break;
+              }
             }
-            if (res.retryAfterMs !== null && res.retryAfterMs > 0 && res.retryAfterMs <= 2000) {
-              await new Promise((r) => setTimeout(r, res.retryAfterMs!));
+            if (effectiveRetryMs !== null && effectiveRetryMs > 0 && effectiveRetryMs <= 2000) {
+              await new Promise((r) => setTimeout(r, effectiveRetryMs));
             }
             continue;
           }
