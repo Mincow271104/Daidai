@@ -12,8 +12,9 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { SCENARIOS, Scenario } from '../constants/scenarios';
+import { SCENARIOS, Scenario, getScenarioTitle } from '../constants/scenarios';
 import { SpeakPractice } from './SpeakPractice';
+import { useTranslation } from '../i18n';
 import {
   DialogueTurn,
   CustomScenario,
@@ -46,6 +47,7 @@ interface DialogueModalProps {
 type DialogueStage = 'select_scenario' | 'in_dialogue' | 'recap';
 
 export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModalProps) {
+  const { appLanguage, t } = useTranslation();
   const [stage, setStage] = useState<DialogueStage>('select_scenario');
   const [activeScenario, setActiveScenario] = useState<Scenario | CustomScenario | null>(null);
 
@@ -141,7 +143,7 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
         speakChinese(turns[0].character_tw);
       }
     } catch (e: any) {
-      Alert.alert('Lỗi', e.message || 'Không thể tạo kịch bản');
+      Alert.alert(t('common.error'), e.message || t('components.dialogueCreateFail'));
     } finally {
       setIsGeneratingCustom(false);
       setLoadingScenarioId(null);
@@ -175,7 +177,7 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
     if (isGeneratingRef.current) return;
     const prompt = customPromptInput.trim();
     if (!prompt) {
-      Alert.alert('Thông báo', 'Vui lòng nhập tình huống bạn muốn luyện tập.');
+      Alert.alert(t('common.notice'), t('components.dialogueEmptyPrompt'));
       return;
     }
 
@@ -209,7 +211,7 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
       setSelectedOptionIndex(null);
       speakChinese(turns[0].character_tw);
     } catch (e: any) {
-      Alert.alert('Lỗi', e.message || 'Không thể tạo kịch bản.');
+      Alert.alert(t('common.error'), e.message || t('components.dialogueCreateFail'));
     } finally {
       setIsGeneratingCustom(false);
       isGeneratingRef.current = false;
@@ -312,7 +314,7 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       onSaveSentence?.();
     } catch (e: any) {
-      Alert.alert('Lỗi', e.message || 'Không thể lưu câu');
+      Alert.alert(t('common.error'), e.message || t('components.dialogueSaveSentenceFail'));
     }
   };
 
@@ -329,10 +331,10 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
               <Feather name="message-square" size={18} color="#6366F1" />
               <Text style={styles.modalTitle}>
                 {stage === 'select_scenario'
-                  ? 'Hội thoại nhập vai chuẩn Đài Loan'
-                  : stage === 'in_dialogue'
-                  ? activeScenario?.title
-                  : 'Tổng kết hội thoại'}
+                  ? t('components.dialogueModalTitleSelect')
+                  : stage === 'in_dialogue' && activeScenario
+                  ? getScenarioTitle(activeScenario, appLanguage)
+                  : t('components.dialogueModalTitleRecap')}
               </Text>
             </View>
             <Pressable onPress={onClose} hitSlop={10}>
@@ -351,7 +353,7 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
                 >
                   <View style={styles.customTitleRow}>
                     <Feather name="plus-circle" size={18} color="#6366F1" />
-                    <Text style={styles.customHeaderTitle}>Tự tạo tình huống của bạn</Text>
+                    <Text style={styles.customHeaderTitle}>{t('components.dialogueCreateToggle')}</Text>
                   </View>
                   <Feather
                     name={showCreateCustom ? 'chevron-up' : 'chevron-down'}
@@ -363,24 +365,24 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
                 {showCreateCustom && (
                   <View style={styles.customForm}>
                     <Text style={styles.customInputHint}>
-                      Tình huống bạn muốn luyện tập:
+                      {t('components.dialogueCreatePromptHint')}
                     </Text>
                     <TextInput
                       style={styles.customInput}
                       value={customPromptInput}
                       onChangeText={setCustomPromptInput}
-                      placeholder="Mô tả bối cảnh (VD: Phục vụ tại quán lẩu, Phỏng vấn xin việc...)"
+                      placeholder={t('components.dialogueCreatePromptPlaceholder')}
                       placeholderTextColor="#94A3B8"
                     />
 
                     <Text style={[styles.customInputHint, { marginTop: 10 }]}>
-                      Vai trò của bạn (không bắt buộc):
+                      {t('components.dialogueCreateRoleHint')}
                     </Text>
                     <TextInput
                       style={styles.customInput}
                       value={customRoleInput}
                       onChangeText={setCustomRoleInput}
-                      placeholder="VD: Nhân viên phục vụ, Ứng viên, Khách hàng..."
+                      placeholder={t('components.dialogueCreateRolePlaceholder')}
                       placeholderTextColor="#94A3B8"
                     />
                     <Pressable
@@ -396,7 +398,7 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
                       ) : (
                         <>
                           <Feather name="zap" size={15} color="#FFFFFF" />
-                          <Text style={styles.createCustomBtnText}>Tạo & Nhập vai ngay (1 click)</Text>
+                          <Text style={styles.createCustomBtnText}>{t('components.dialogueCreateBtn')}</Text>
                         </>
                       )}
                     </Pressable>
@@ -407,7 +409,7 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
               {/* Danh sách kịch bản tự tạo đã lưu */}
               {customScenarios.length > 0 && (
                 <View style={styles.savedCustomSection}>
-                  <Text style={styles.sectionSubtitle}>🌟 TÌNH HUỐNG CỦA BẠN (LƯU OFFLINE):</Text>
+                  <Text style={styles.sectionSubtitle}>{t('components.dialogueSavedSection')}</Text>
                   <View style={styles.scenariosGrid}>
                     {customScenarios.map((cs) => (
                       <View key={cs.id} style={styles.scenarioCard}>
@@ -426,7 +428,7 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
                           onPress={() => startSavedCustomScenario(cs)}
                           disabled={loadingScenarioId !== null || isGeneratingCustom}
                         >
-                          <Text style={styles.scenarioStartText}>Luyện lại (0 API) →</Text>
+                          <Text style={styles.scenarioStartText}>{t('components.dialogueReplayBtn')}</Text>
                         </Pressable>
                       </View>
                     ))}
@@ -435,7 +437,7 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
               )}
 
               {/* Danh sách kịch bản có sẵn */}
-              <Text style={styles.sectionSubtitle}>BỐI CẢNH GIAO TIẾP PHỔ BIẾN:</Text>
+              <Text style={styles.sectionSubtitle}>{t('components.dialoguePopularSection')}</Text>
               <View style={styles.scenariosGrid}>
                 {SCENARIOS.map((sc) => {
                   const isLoadingThis = loadingScenarioId === sc.id;
@@ -449,10 +451,10 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
                       disabled={isBlocked}
                     >
                       <View style={styles.scenarioCardTop}>
-                        <Text style={styles.scenarioTitle}>{sc.title}</Text>
+                        <Text style={styles.scenarioTitle}>{getScenarioTitle(sc, appLanguage)}</Text>
                         {sc.prebaked_turns && (
                           <View style={styles.zeroQuotaBadge}>
-                            <Text style={styles.zeroQuotaBadgeText}>Sẵn sàng</Text>
+                            <Text style={styles.zeroQuotaBadgeText}>{t('components.dialogueReadyBadge')}</Text>
                           </View>
                         )}
                       </View>
@@ -461,10 +463,10 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
                         {isLoadingThis ? (
                           <View style={styles.scenarioLoadingRow}>
                             <ActivityIndicator size="small" color="#6366F1" />
-                            <Text style={styles.scenarioLoadingText}>Đang chuẩn bị...</Text>
+                            <Text style={styles.scenarioLoadingText}>{t('components.dialoguePreparing')}</Text>
                           </View>
                         ) : (
-                          <Text style={styles.scenarioStartText}>Bắt đầu →</Text>
+                          <Text style={styles.scenarioStartText}>{t('components.dialogueStartBtn')}</Text>
                         )}
                       </View>
                     </Pressable>
@@ -480,12 +482,12 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
               {/* Chỉ số lượt linh hoạt 3 - 5 lượt & Vai trò */}
               <View style={styles.turnIndicatorRow}>
                 <Text style={styles.turnIndicatorText}>
-                  {`Lượt ${turnIndex}/${allTurns.length}`}
+                  {t('components.dialogueTurnIndicator', { current: turnIndex, total: allTurns.length })}
                 </Text>
                 {currentTurn.user_role_name ? (
                   <View style={styles.userRoleBadge}>
                     <Text style={styles.userRoleBadgeText} numberOfLines={1}>
-                      Vai của bạn: {currentTurn.user_role_name}
+                      {t('components.dialogueYourRole', { role: resolveTurnRoles(currentTurn, appLanguage).userRole })}
                     </Text>
                   </View>
                 ) : null}
@@ -497,10 +499,10 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
                   <View style={styles.characterBubbleHeader}>
                     <View style={styles.characterRoleWrapper}>
                       <Text style={styles.characterName}>
-                        {resolveTurnRoles(currentTurn).partnerRole}
+                        {resolveTurnRoles(currentTurn, appLanguage).partnerRole}
                       </Text>
                       <Text style={styles.roleMetaText}>
-                        {`Vai của bạn: ${resolveTurnRoles(currentTurn).userRole}`}
+                        {t('components.dialogueYourRole', { role: resolveTurnRoles(currentTurn, appLanguage).userRole })}
                       </Text>
                     </View>
                     <Pressable
@@ -513,11 +515,13 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
                   </View>
                   <Text style={styles.characterTw}>{currentTurn.character_tw}</Text>
                   <Text style={styles.characterPinyin}>{currentTurn.character_pinyin}</Text>
-                  <Text style={styles.characterVi}>{currentTurn.character_vi}</Text>
+                  <Text style={styles.characterVi}>
+                    {appLanguage === 'en' ? (currentTurn.character_en || currentTurn.character_vi) : currentTurn.character_vi}
+                  </Text>
                 </View>
 
                 <Text style={styles.replyPrompt}>
-                  {`Chọn câu phản hồi của bạn (${currentTurn.user_role_name || 'Bạn'}):`}
+                  {t('components.dialogueReplyPrompt', { role: resolveTurnRoles(currentTurn, appLanguage).userRole })}
                 </Text>
 
                 {/* Danh sách 3 Lựa chọn phản hồi */}
@@ -566,7 +570,9 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
                           </View>
                           <Text style={styles.optionPinyin}>{opt.pinyin}</Text>
                           {hasAnswered && (
-                            <Text style={styles.optionVi}>{opt.vi}</Text>
+                            <Text style={styles.optionVi}>
+                              {appLanguage === 'en' ? (opt.en || opt.vi) : opt.vi}
+                            </Text>
                           )}
                         </Pressable>
 
@@ -575,7 +581,7 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
                           <SpeakPractice
                             targetSentence={opt.tw}
                             targetPinyin={opt.pinyin}
-                            title="Luyện phát âm câu trả lời này"
+                            title={t('components.dialoguePracticeReplyTitle')}
                           />
                         )}
                       </View>
@@ -588,16 +594,16 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
                   const chosen = currentTurn.options[selectedOptionIndex];
                   const better = currentTurn.options[currentTurn.correct_index];
                   const isRight = selectedOptionIndex === currentTurn.correct_index;
-                  const rationale = getOptionExplanation(chosen, isRight, better);
+                  const rationale = getOptionExplanation(chosen, isRight, better, appLanguage);
                   return (
                     <View style={[styles.feedbackCard, isRight ? styles.feedbackCardRight : styles.feedbackCardWrong]}>
                       <Text style={[styles.feedbackCardTitle, isRight ? styles.textCorrect : styles.feedbackTitleWrong]}>
-                        {isRight ? '✓ Phản hồi tự nhiên chuẩn Đài Loan' : '✕ Chưa thật tự nhiên trong ngữ cảnh này'}
+                        {isRight ? t('components.dialogueFeedbackRight') : t('components.dialogueFeedbackWrong')}
                       </Text>
                       <Text style={styles.feedbackCardText}>{rationale}</Text>
                       {!isRight && better?.tw ? (
                         <Text style={styles.feedbackBetterHint}>
-                          {`Gợi ý phù hợp hơn: ${better.tw}`}
+                          {t('components.dialogueBetterHint', { tw: better.tw })}
                         </Text>
                       ) : null}
                     </View>
@@ -612,8 +618,8 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
                   >
                     <Text style={styles.continueTurnBtnText}>
                       {isLastTurn
-                        ? 'Xem tổng kết phiên hội thoại →'
-                        : 'Tiếp tục câu tiếp theo →'}
+                        ? t('components.dialogueViewSummaryBtn')
+                        : t('components.dialogueNextTurnBtn')}
                     </Text>
                     <Feather name="arrow-right" size={16} color="#FFFFFF" />
                   </Pressable>
@@ -625,7 +631,9 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
           {/* GIAI ĐOẠN 3: TỔNG KẾT & LƯU CÂU */}
           {stage === 'recap' && (() => {
             const summary = buildDialogueSummary({
-              scenarioTitle: activeScenario?.title || 'Hội thoại nhập vai',
+              scenarioTitle: activeScenario
+                ? getScenarioTitle(activeScenario, appLanguage)
+                : t('dialogueSummary.defaultScenarioTitle'),
               turns: allTurns,
               selectedIndices,
               recapSentences,
@@ -635,18 +643,25 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
             <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={false}>
               <View style={styles.recapHeaderBox}>
                 <Feather name="award" size={26} color="#6366F1" />
-                <Text style={styles.recapHeaderTitle}>Hoàn thành kịch bản!</Text>
+                <Text style={styles.recapHeaderTitle}>{t('components.dialogueRecapTitle')}</Text>
                 <Text style={styles.recapHeaderDesc}>
-                  {`${summary.scenarioTitle} · Vai của bạn: ${summary.userRole} · Đối tác: ${summary.partnerRole}`}
+                  {t('components.dialogueRecapMeta', {
+                    title: summary.scenarioTitle,
+                    userRole: summary.userRole,
+                    partnerRole: summary.partnerRole,
+                  })}
                 </Text>
                 <Text style={styles.summaryStatsLine}>
-                  {`Đã hoàn thành ${summary.completedTurns} lượt · Chọn phù hợp ${summary.correctCount}/${summary.completedTurns} lượt`}
+                  {t('components.dialogueRecapStats', {
+                    completed: summary.completedTurns,
+                    correct: summary.correctCount,
+                  })}
                 </Text>
               </View>
 
               {summary.reminders.length > 0 && (
                 <View style={styles.remindersCard}>
-                  <Text style={styles.remindersTitle}>Ghi nhớ giao tiếp Đài Loan</Text>
+                  <Text style={styles.remindersTitle}>{t('components.dialogueRemindersTitle')}</Text>
                   {summary.reminders.map((r, idx) => (
                     <Text key={idx} style={styles.reminderItem}>{`• ${r}`}</Text>
                   ))}
@@ -664,7 +679,9 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
                         </Text>
                         <Text style={styles.recapTw}>{s.tw}</Text>
                         <Text style={styles.recapPinyin}>{s.pinyin}</Text>
-                        <Text style={styles.recapVi}>{s.vi}</Text>
+                        <Text style={styles.recapVi}>
+                          {appLanguage === 'en' ? (s.en || s.vi) : s.vi}
+                        </Text>
                       </View>
                       <View style={styles.recapItemRight}>
                         <Pressable
@@ -685,7 +702,7 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
                             color={isSaved ? '#059669' : '#FFFFFF'}
                           />
                           <Text style={[styles.saveBtnText, isSaved && styles.saveBtnTextDisabled]}>
-                            {isSaved ? 'Đã lưu' : 'Lưu'}
+                            {isSaved ? t('components.dialogueSavedChip') : t('components.dialogueSaveChip')}
                           </Text>
                         </Pressable>
                       </View>
@@ -695,7 +712,7 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
               </View>
 
               <Pressable style={styles.doneBtn} onPress={onClose}>
-                <Text style={styles.doneBtnText}>Xong</Text>
+                <Text style={styles.doneBtnText}>{t('components.dialogueDoneBtn')}</Text>
               </Pressable>
             </ScrollView>
             );

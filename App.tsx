@@ -11,6 +11,7 @@ import { initDatabase } from './src/database/schema';
 import { ensureGeminiKeysInitialized } from './src/services/api';
 import { useFieldStore } from './src/store/fieldStore';
 import { useLocaleStore } from './src/store/localeStore';
+import { useTranslation } from './src/i18n';
 import { requestNotificationPermission, syncAllSmartNotifications } from './src/services/notifications';
 import { initNetworkListener } from './src/services/network';
 import { OfflineNotice } from './src/components/OfflineNotice';
@@ -53,6 +54,7 @@ const NAV_THEME = {
 
 export default function App() {
   const [isReady, setIsReady] = useState(false);
+  const { t } = useTranslation();
   const notificationRouterRef = useRef(
     createNotificationResponseRouter({
       isReady: () => navigationRef.isReady(),
@@ -139,7 +141,7 @@ export default function App() {
             name="Conversation"
             component={ConversationScreen}
             options={{
-              tabBarLabel: 'Hội thoại',
+              tabBarLabel: t('tabs.conversation'),
               tabBarIcon: ({ color, focused }) => (
                 <View style={[styles.tabIconWrap, focused && styles.tabIconWrapActive]}>
                   <Feather name="message-circle" size={19} color={color} />
@@ -152,7 +154,7 @@ export default function App() {
             name="AiChat"
             component={AiChatScreen}
             options={{
-              tabBarLabel: 'Trợ lý AI',
+              tabBarLabel: t('tabs.aiChat'),
               tabBarIcon: ({ color, focused }) => (
                 <View style={[styles.tabIconWrap, focused && styles.tabIconWrapActive]}>
                   <Feather name="message-square" size={19} color={color} />
@@ -165,7 +167,7 @@ export default function App() {
             name="Home"
             component={HomeScreen}
             options={{
-              tabBarLabel: 'Học tập',
+              tabBarLabel: t('tabs.home'),
               tabBarIcon: ({ color, focused }) => (
                 <View style={[styles.tabIconWrap, focused && styles.tabIconWrapActive]}>
                   <Feather name="mic" size={19} color={color} />
@@ -178,7 +180,7 @@ export default function App() {
             name="Vocab"
             component={VocabScreen}
             options={{
-              tabBarLabel: 'Kho từ',
+              tabBarLabel: t('tabs.vocab'),
               tabBarIcon: ({ color, focused }) => (
                 <View style={[styles.tabIconWrap, focused && styles.tabIconWrapActive]}>
                   <Feather name="book-open" size={19} color={color} />
@@ -191,7 +193,7 @@ export default function App() {
             name="Quests"
             component={QuestScreen}
             options={{
-              tabBarLabel: 'Bài tập',
+              tabBarLabel: t('tabs.quests'),
               tabBarIcon: ({ color, focused }) => (
                 <View style={[styles.tabIconWrap, focused && styles.tabIconWrapActive]}>
                   <Feather name="award" size={19} color={color} />
@@ -204,7 +206,7 @@ export default function App() {
             name="Field"
             component={FieldScreen}
             options={{
-              tabBarLabel: 'Ngành nghề',
+              tabBarLabel: t('tabs.field'),
               tabBarIcon: ({ color, focused }) => (
                 <View style={[styles.tabIconWrap, focused && styles.tabIconWrapActive]}>
                   <Feather name="briefcase" size={19} color={color} />

@@ -1,5 +1,6 @@
 import { useRef, useState, useCallback, useEffect } from 'react';
 import { Alert } from 'react-native';
+import { t } from '../i18n';
 import { AudioModule, useAudioRecorder, RecordingPresets, RecordingStatus } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
 import {
@@ -180,8 +181,8 @@ export function useRecorder(options?: UseRecorderOptions): RecorderHook {
       const perm = await AudioModule.requestRecordingPermissionsAsync();
       if (!perm.granted) {
         Alert.alert(
-          'Quyền Microphone',
-          'Vui lòng cấp quyền truy cập Microphone trong Cài đặt thiết bị để sử dụng tính năng ghi âm giọng nói.'
+          t('services.recorderMicTitle'),
+          t('services.recorderMicDenied')
         );
         return false;
       }

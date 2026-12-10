@@ -5,6 +5,7 @@ import { Feather } from '@expo/vector-icons';
 import { AIQuest } from '../types';
 import { UserFsrsRating } from '../services/fsrs';
 import { speakChinese } from '../utils/speak';
+import { useTranslation } from '../i18n';
 
 interface QuestCardProps {
   quest: AIQuest;
@@ -13,6 +14,7 @@ interface QuestCardProps {
 }
 
 export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
+  const { t } = useTranslation();
   const [selected, setSelected] = useState<number | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [selfCheckRevealed, setSelfCheckRevealed] = useState(false);
@@ -205,18 +207,18 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
 
   const kindLabel =
     quest.kind === 'self_check'
-      ? 'Thẻ tự kiểm tra'
+      ? t('components.questKindSelfCheck')
       : quest.kind === 'reorder'
-      ? 'Sắp xếp cụm'
+      ? t('components.questKindReorder')
       : quest.kind === 'fill_blank'
-      ? 'Điền chỗ trống'
+      ? t('components.questKindFillBlank')
       : quest.kind === 'listen_to_vi'
-      ? 'Nghe & Chọn nghĩa'
+      ? t('components.questKindListenVi')
       : quest.kind === 'listen_to_tw'
-      ? 'Nghe & Chọn chữ'
+      ? t('components.questKindListenTw')
       : quest.kind === 'tw_to_vi'
-      ? 'Nghĩa tiếng Việt'
-      : 'Anh → Phồn thể';
+      ? t('components.questKindTwToVi')
+      : t('components.questKindEnToTw');
 
   return (
     <Animated.View style={[styles.container, { opacity: opacityAnim, transform: [{ translateX: shakeAnim }] }]}>
@@ -262,7 +264,7 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
                 }}
               >
                 <Feather name="eye" size={16} color="#FFFFFF" />
-                <Text style={styles.continueBtnText}>Xem đáp án</Text>
+                <Text style={styles.continueBtnText}>{t('components.questRevealAnswer')}</Text>
               </Pressable>
             )}
           </View>
@@ -278,7 +280,7 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
           {/* Khung chứa các cụm đang được ghép */}
           <View style={styles.assemblyBox}>
             {selectedChunks.length === 0 ? (
-              <Text style={styles.assemblyPlaceholder}>Chạm các cụm từ bên dưới để ghép câu...</Text>
+              <Text style={styles.assemblyPlaceholder}>{t('components.questReorderPlaceholder')}</Text>
             ) : (
               <View style={styles.chunkWrap}>
                 {selectedChunks.map((chunk, idx) => (
@@ -299,7 +301,7 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
           {revealed && quest.answer_chunks && (
             <View style={styles.revealedAnswerBox}>
               <View style={styles.revealedAnswerHeader}>
-                <Text style={styles.revealedAnswerLabel}>Câu đúng:</Text>
+                <Text style={styles.revealedAnswerLabel}>{t('components.questCorrectSentence')}</Text>
                 {quest.target_sentence ? (
                   <Pressable
                     style={styles.revealedSpeakerBtn}
@@ -334,7 +336,7 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
           {!revealed && selectedChunks.length > 0 && (
             <Pressable style={styles.resetBtn} onPress={handleResetChunks}>
               <Feather name="rotate-ccw" size={14} color="#6366F1" />
-              <Text style={styles.resetBtnText}>Làm lại</Text>
+              <Text style={styles.resetBtnText}>{t('components.questResetChunks')}</Text>
             </Pressable>
           )}
         </View>
@@ -420,14 +422,14 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
         <View style={styles.listenSection}>
           <Pressable style={styles.bigSpeakerBtn} onPress={playAudio}>
             <Feather name="volume-2" size={32} color="#6366F1" />
-            <Text style={styles.speakerPrompt}>Bấm để nghe lại</Text>
+            <Text style={styles.speakerPrompt}>{t('components.questTapToReplay')}</Text>
           </Pressable>
           <Text style={styles.question}>{quest.question}</Text>
 
           {revealed && quest.audio_text ? (
             <View style={styles.revealedAnswerBox}>
               <View style={styles.revealedAnswerHeader}>
-                <Text style={styles.revealedAnswerLabel}>Phát âm đúng:</Text>
+                <Text style={styles.revealedAnswerLabel}>{t('components.questCorrectPronunciation')}</Text>
                 <Pressable
                   style={styles.revealedSpeakerBtn}
                   onPress={() => speakChinese(quest.audio_text!)}
@@ -483,14 +485,14 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
         <View style={styles.listenSection}>
           <Pressable style={styles.bigSpeakerBtn} onPress={playAudio}>
             <Feather name="volume-2" size={32} color="#6366F1" />
-            <Text style={styles.speakerPrompt}>Bấm để nghe lại</Text>
+            <Text style={styles.speakerPrompt}>{t('components.questTapToReplay')}</Text>
           </Pressable>
           <Text style={styles.question}>{quest.question}</Text>
 
           {revealed && quest.audio_text ? (
             <View style={styles.revealedAnswerBox}>
               <View style={styles.revealedAnswerHeader}>
-                <Text style={styles.revealedAnswerLabel}>Chữ đúng:</Text>
+                <Text style={styles.revealedAnswerLabel}>{t('components.questCorrectChars')}</Text>
                 <Pressable
                   style={styles.revealedSpeakerBtn}
                   onPress={() => speakChinese(quest.audio_text!)}
@@ -701,33 +703,33 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
       {quest.kind === 'self_check' && selfCheckRevealed ? (
         <View style={styles.fsrsBar}>
           <Pressable style={[styles.fsrsBtn, styles.fsrsBtnAgain]} onPress={() => handleSubmitWithRating('again')}>
-            <Text style={styles.fsrsBtnAgainText}>Quên</Text>
+            <Text style={styles.fsrsBtnAgainText}>{t('components.questFsrsAgain')}</Text>
           </Pressable>
           <Pressable style={[styles.fsrsBtn, styles.fsrsBtnHard]} onPress={() => handleSubmitWithRating('hard')}>
-            <Text style={styles.fsrsBtnHardText}>Khó</Text>
+            <Text style={styles.fsrsBtnHardText}>{t('components.questFsrsHard')}</Text>
           </Pressable>
           <Pressable style={[styles.fsrsBtn, styles.fsrsBtnGood]} onPress={() => handleSubmitWithRating('good')}>
-            <Text style={styles.fsrsBtnGoodText}>Tốt</Text>
+            <Text style={styles.fsrsBtnGoodText}>{t('components.questFsrsGood')}</Text>
           </Pressable>
           <Pressable style={[styles.fsrsBtn, styles.fsrsBtnEasy]} onPress={() => handleSubmitWithRating('easy')}>
-            <Text style={styles.fsrsBtnEasyText}>Dễ</Text>
+            <Text style={styles.fsrsBtnEasyText}>{t('components.questFsrsEasy')}</Text>
           </Pressable>
         </View>
       ) : revealed && pendingAnswerRef.current?.isCorrect ? (
         <View style={styles.fsrsBar}>
           <Pressable style={[styles.fsrsBtn, styles.fsrsBtnHard]} onPress={() => handleSubmitWithRating('hard')}>
-            <Text style={styles.fsrsBtnHardText}>Khó</Text>
+            <Text style={styles.fsrsBtnHardText}>{t('components.questFsrsHard')}</Text>
           </Pressable>
           <Pressable style={[styles.fsrsBtn, styles.fsrsBtnGood]} onPress={() => handleSubmitWithRating('good')}>
-            <Text style={styles.fsrsBtnGoodText}>Tốt (Tiếp)</Text>
+            <Text style={styles.fsrsBtnGoodText}>{t('components.questFsrsGoodNext')}</Text>
           </Pressable>
           <Pressable style={[styles.fsrsBtn, styles.fsrsBtnEasy]} onPress={() => handleSubmitWithRating('easy')}>
-            <Text style={styles.fsrsBtnEasyText}>Dễ</Text>
+            <Text style={styles.fsrsBtnEasyText}>{t('components.questFsrsEasy')}</Text>
           </Pressable>
         </View>
       ) : revealed ? (
         <Pressable style={styles.continueBtn} onPress={() => handleSubmitWithRating('again')}>
-          <Text style={styles.continueBtnText}>Tiếp tục</Text>
+          <Text style={styles.continueBtnText}>{t('components.questContinueBtn')}</Text>
           <Feather name="arrow-right" size={18} color="#FFFFFF" />
         </Pressable>
       ) : null}

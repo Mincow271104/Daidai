@@ -13,12 +13,13 @@ import {
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { VocabularyItem } from '../types';
-import { Topic, getTopic } from '../constants/topics';
+import { Topic, getTopic, getTopicLabel } from '../constants/topics';
 import {
   getUserTopics,
   createUserTopic,
   updateVocabularyTopicAndScope,
 } from '../database/repository';
+import { useTranslation } from '../i18n';
 
 interface MoveTopicModalProps {
   visible: boolean;
@@ -28,6 +29,7 @@ interface MoveTopicModalProps {
 }
 
 export function MoveTopicModal({ visible, item, onClose, onSuccess }: MoveTopicModalProps) {
+  const { appLanguage, t } = useTranslation();
   const [targetScope, setTargetScope] = useState<'communication' | 'domain'>('communication');
   const [topics, setTopics] = useState<Topic[]>([]);
   const [loading, setLoading] = useState(false);
@@ -79,7 +81,7 @@ export function MoveTopicModal({ visible, item, onClose, onSuccess }: MoveTopicM
       onSuccess();
       onClose();
     } catch (e: any) {
-      Alert.alert('Lỗi', e?.message || 'Không thể di chuyển từ vựng');
+      Alert.alert(t('common.error'), e?.message || t('components.moveTopicMoveFail'));
     } finally {
       setSaving(false);
     }
@@ -95,15 +97,22 @@ export function MoveTopicModal({ visible, item, onClose, onSuccess }: MoveTopicM
       setShowCreateInput(false);
       await handleSelectTopic(created.key);
     } catch (e: any) {
-      Alert.alert('Lỗi', e?.message || 'Không thể tạo chủ đề');
+      Alert.alert(t('common.error'), e?.message || t('components.moveTopicCreateFail'));
       setSaving(false);
     }
   };
 
   if (!item) return null;
 
-  const currentTopic = item.topic ? getTopic(item.topic) : null;
-  const currentScopeLabel = item.scope === 'domain' ? 'Chuyên ngành' : 'Giao tiếp';
+  const currentTopic = item.topic ? getTopic(item.topic, appLanguage) : null;
+  const currentScopeLabel =
+    item.scope === 'domain'
+      ? t('components.moveTopicScopeDomain')
+      : t('components.moveTopicScopeComm');
+  const targetScopeLabel =
+    targetScope === 'domain'
+      ? t('components.moveTopicScopeDomain')
+      : t('components.moveTopicScopeComm');
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -115,7 +124,7 @@ export function MoveTopicModal({ visible, item, onClose, onSuccess }: MoveTopicM
           <View style={styles.header}>
             <View style={styles.headerTitleRow}>
               <Feather name="folder" size={16} color="#0F172A" />
-              <Text style={styles.title}>Di chuyển chủ đề</Text>
+              <Text style={styles.title}>{t('components.moveTopicTitle')}</Text>
             </View>
             <Pressable onPress={onClose} hitSlop={10} style={styles.closeBtn}>
               <Feather name="x" size={16} color="#475569" />
@@ -131,9 +140,9 @@ export function MoveTopicModal({ visible, item, onClose, onSuccess }: MoveTopicM
               {item.vi || item.original_term}
             </Text>
             <View style={styles.currentBadgeRow}>
-              <Text style={styles.currentBadgeLabel}>Vị trí hiện tại:</Text>
+              <Text style={styles.currentBadgeLabel}>{t('components.moveTopicCurrentLocation')}</Text>
               <Text style={styles.currentBadgeValue} numberOfLines={2}>
-                {currentScopeLabel} • {currentTopic?.label || 'Khác'}
+                {currentScopeLabel} • {currentTopic?.label || t('common.other')}
               </Text>
             </View>
           </View>
@@ -155,7 +164,7 @@ export function MoveTopicModal({ visible, item, onClose, onSuccess }: MoveTopicM
                   targetScope === 'communication' && styles.scopeTabTextActive,
                 ]}
               >
-                Giao tiếp
+                {t('components.moveTopicScopeComm')}
               </Text>
             </Pressable>
 
@@ -174,7 +183,7 @@ export function MoveTopicModal({ visible, item, onClose, onSuccess }: MoveTopicM
                   targetScope === 'domain' && styles.scopeTabTextActive,
                 ]}
               >
-                Chuyên ngành
+                {t('components.moveTopicScopeDomain')}
               </Text>
             </Pressable>
           </View>
@@ -187,14 +196,14 @@ export function MoveTopicModal({ visible, item, onClose, onSuccess }: MoveTopicM
             >
               <Feather name="plus" size={14} color="#4F46E5" />
               <Text style={styles.newTopicBtnText} numberOfLines={1}>
-                Tạo chủ đề mới ({targetScope === 'domain' ? 'Chuyên ngành' : 'Giao tiếp'})
+                {t('components.moveTopicNewBtn', { scope: targetScopeLabel })}
               </Text>
             </Pressable>
           ) : (
             <View style={styles.createInputBox}>
               <TextInput
                 style={styles.createInput}
-                placeholder="Nhập tên chủ đề mới..."
+                placeholder={t('components.moveTopicNewPlaceholder')}
                 placeholderTextColor="#94A3B8"
                 value={newTopicName}
                 onChangeText={setNewTopicName}
@@ -221,7 +230,7 @@ export function MoveTopicModal({ visible, item, onClose, onSuccess }: MoveTopicM
 
           {/* Danh sách chủ đề đích để chọn */}
           <Text style={styles.sectionSubtitle}>
-            Chọn chủ đề đích ({topics.length}):
+            {t('components.moveTopicTargetList', { count: topics.length })}
           </Text>
 
           {loading ? (
@@ -232,8 +241,8 @@ export function MoveTopicModal({ visible, item, onClose, onSuccess }: MoveTopicM
             <View style={styles.emptyContainer}>
               <Text style={styles.emptyText}>
                 {targetScope === 'domain'
-                  ? 'Chưa có chủ đề chuyên ngành nào. Hãy bấm "Tạo chủ đề mới" ở trên nhé.'
-                  : 'Không có chủ đề nào.'}
+                  ? t('components.moveTopicEmptyDomain')
+                  : t('components.moveTopicEmptyComm')}
               </Text>
             </View>
           ) : (
@@ -242,15 +251,15 @@ export function MoveTopicModal({ visible, item, onClose, onSuccess }: MoveTopicM
               contentContainerStyle={styles.topicsListContent}
               showsVerticalScrollIndicator={false}
             >
-              {topics.map((t) => {
+              {topics.map((topicItem) => {
                 const isCurrent =
-                  item.scope === targetScope && (item.topic || 'other') === t.key;
+                  item.scope === targetScope && (item.topic || 'other') === topicItem.key;
 
                 return (
                   <Pressable
-                    key={t.key}
+                    key={topicItem.key}
                     style={[styles.topicItem, isCurrent && styles.topicItemCurrent]}
-                    onPress={() => handleSelectTopic(t.key)}
+                    onPress={() => handleSelectTopic(topicItem.key)}
                     disabled={saving}
                   >
                     <View style={styles.topicItemLeft}>
@@ -259,13 +268,13 @@ export function MoveTopicModal({ visible, item, onClose, onSuccess }: MoveTopicM
                         style={[styles.topicLabel, isCurrent && styles.topicLabelCurrent]}
                         numberOfLines={2}
                       >
-                        {t.label}
+                        {getTopicLabel(topicItem, appLanguage)}
                       </Text>
                     </View>
 
                     {isCurrent ? (
                       <View style={styles.currentTag}>
-                        <Text style={styles.currentTagText}>Hiện tại</Text>
+                        <Text style={styles.currentTagText}>{t('components.moveTopicCurrentTag')}</Text>
                       </View>
                     ) : (
                       <Feather name="chevron-right" size={14} color="#94A3B8" />

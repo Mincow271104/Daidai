@@ -17,8 +17,9 @@ import * as Haptics from 'expo-haptics';
 import { Feather, FontAwesome } from '@expo/vector-icons';
 import { useFieldStore } from '../store/fieldStore';
 import { useVocabularyStore } from '../store/vocabularyStore';
-import { FIELDS, getField, Field } from '../constants/fields';
+import { FIELDS, getField, getFieldLabel, Field } from '../constants/fields';
 import { suggestTerms } from '../services/api';
+import { useTranslation } from '../i18n';
 import {
   insertVocabulary,
   termExists,
@@ -36,6 +37,7 @@ import { COLORS } from '../theme/tokens';
 import { AITerm } from '../types';
 
 export function FieldScreen() {
+  const { appLanguage, t } = useTranslation();
   const isFocused = useIsFocused();
   const { field, setField, load: loadFieldStore } = useFieldStore();
   const { vocabulary, loadVocabulary, loadStats } = useVocabularyStore();
@@ -92,17 +94,17 @@ export function FieldScreen() {
   const prevBatchTermsRef = useRef<string[]>([]);
 
   const currentFieldObj = useMemo(() => {
-    return getField(field, customFields);
-  }, [field, customFields]);
+    return getField(field, customFields, appLanguage);
+  }, [appLanguage, field, customFields]);
 
   const loadSuggestions = useCallback(async (fieldKey: string) => {
     if (isLoadingRef.current) return;
-    const online = await ensureOnline('Gợi ý thuật ngữ');
+    const online = await ensureOnline(t('field.suggestFeature'));
     if (!online) return;
     isLoadingRef.current = true;
     setLoading(true);
     try {
-      const fObj = getField(fieldKey, customFields);
+      const fObj = getField(fieldKey, customFields, appLanguage);
 
       // 1. Lấy toàn bộ từ vựng đã lưu trong kho từ SQLite
       const savedItems = await getAllVocabulary();
@@ -154,12 +156,12 @@ export function FieldScreen() {
       // Cập nhật batch hiện tại để lần nhấn "Lấy từ khác" kế tiếp loại trừ đợt này
       prevBatchTermsRef.current = finalTerms.flatMap((t) => [t.original_term, t.tw_traditional]);
     } catch (e: any) {
-      Alert.alert('Thông báo', e?.message || 'Không thể tải từ gợi ý');
+      Alert.alert(t('common.notice'), e?.message || t('field.loadFail'));
     } finally {
       setLoading(false);
       isLoadingRef.current = false;
     }
-  }, [customFields]);
+  }, [appLanguage, customFields, t]);
 
   // Tải gợi ý khi đổi ngành (không reload khi lưu từ)
   useEffect(() => {
@@ -216,7 +218,7 @@ export function FieldScreen() {
         pinyin: term.pinyin,
         vi: term.vi,
         category: field,
-        context_sentence: `Thuật ngữ chuyên ngành ${currentFieldObj.label}`,
+        context_sentence: t('field.termContextPrefix', { field: currentFieldObj.label }),
         source: 'suggestion',
         scope: 'domain',
         kind: 'term',
@@ -236,7 +238,7 @@ export function FieldScreen() {
       await loadStats();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (e: any) {
-      Alert.alert('Lỗi', e?.message || 'Không thể thêm từ');
+      Alert.alert(t('common.error'), e?.message || t('field.addTermFail'));
     }
   };
 
@@ -252,7 +254,7 @@ export function FieldScreen() {
       setNewFieldName('');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err: any) {
-      Alert.alert('Lỗi', err?.message || 'Không thể thêm chuyên ngành');
+      Alert.alert(t('common.error'), err?.message || t('field.addFieldFail'));
     } finally {
       setIsAddingField(false);
     }
@@ -280,7 +282,7 @@ export function FieldScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
       <View style={styles.screenHeader}>
-        <Text style={styles.screenTitle}>Chuyên ngành</Text>
+        <Text style={styles.screenTitle}>{t('field.title')}</Text>
         <Pressable
           style={styles.settingsBtn}
           onPress={() => {
@@ -310,7 +312,7 @@ export function FieldScreen() {
             }}
           >
             <Feather name="plus" size={13} color="#4F46E5" />
-            <Text style={styles.addSectorChipText}>Thêm ngành</Text>
+            <Text style={styles.addSectorChipText}>{t('field.addFieldChip')}</Text>
           </Pressable>
 
           {allFields.map((f) => {
@@ -336,7 +338,7 @@ export function FieldScreen() {
                   />
                 </Pressable>
                 <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                  {f.label}
+                  {getFieldLabel(f.key, appLanguage, customFields)}
                 </Text>
               </Pressable>
             );
@@ -347,7 +349,7 @@ export function FieldScreen() {
       {/* Phần gợi ý từ vựng */}
       <View style={styles.sectionHeader}>
         <View style={styles.sectionTitleCol}>
-          <Text style={styles.sectionSuperTitle}>Thuật ngữ gợi ý</Text>
+          <Text style={styles.sectionSuperTitle}>{t('field.suggestedTitle')}</Text>
           <Text style={styles.sectionFieldLabel} numberOfLines={1} ellipsizeMode="tail">
             {currentFieldObj.label}
           </Text>
@@ -363,14 +365,14 @@ export function FieldScreen() {
           ) : (
             <Feather name="refresh-cw" size={12} color="#6366F1" />
           )}
-          <Text style={styles.refreshText}>{loading ? 'Đang tải...' : 'Lấy từ khác'}</Text>
+          <Text style={styles.refreshText}>{loading ? t('field.loadingShort') : t('field.refreshBtn')}</Text>
         </Pressable>
       </View>
 
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator color="#6366F1" size="large" />
-          <Text style={styles.loadingText}>Đang tìm thuật ngữ tiêu biểu...</Text>
+          <Text style={styles.loadingText}>{t('field.loadingTerms')}</Text>
         </View>
       ) : (
         <FlatList
@@ -400,7 +402,7 @@ export function FieldScreen() {
                     color={added ? '#059669' : '#FFFFFF'}
                   />
                   <Text style={[styles.addBtnText, added && styles.addBtnTextDisabled]}>
-                    {added ? 'Đã lưu' : 'Lưu từ'}
+                    {added ? t('field.savedBtn') : t('field.saveBtn')}
                   </Text>
                 </Pressable>
               </View>
@@ -408,7 +410,7 @@ export function FieldScreen() {
           }}
           ListEmptyComponent={
             <View style={styles.center}>
-              <Text style={styles.emptyText}>Bấm "Lấy từ khác" để tải gợi ý mới</Text>
+              <Text style={styles.emptyText}>{t('field.emptySuggestions')}</Text>
             </View>
           }
         />
@@ -425,7 +427,7 @@ export function FieldScreen() {
           <Pressable style={styles.modalBackdrop} onPress={() => setShowAddFieldModal(false)} />
           <View style={styles.modalContainer}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Thêm chuyên ngành mới</Text>
+              <Text style={styles.modalTitle}>{t('field.addModalTitle')}</Text>
               <Pressable onPress={() => setShowAddFieldModal(false)} hitSlop={8}>
                 <Feather name="x" size={16} color="#475569" />
               </Pressable>
@@ -433,7 +435,7 @@ export function FieldScreen() {
 
             <TextInput
               style={styles.modalInput}
-              placeholder="Nhập tên ngành (vd: Cơ khí, Y tế, Xây dựng...)"
+              placeholder={t('field.addModalPlaceholder')}
               placeholderTextColor="#94A3B8"
               value={newFieldName}
               onChangeText={setNewFieldName}
@@ -445,7 +447,7 @@ export function FieldScreen() {
                 style={styles.modalCancelBtn}
                 onPress={() => setShowAddFieldModal(false)}
               >
-                <Text style={styles.modalCancelBtnText}>Hủy</Text>
+                <Text style={styles.modalCancelBtnText}>{t('common.cancel')}</Text>
               </Pressable>
 
               <Pressable
@@ -459,7 +461,7 @@ export function FieldScreen() {
                 {isAddingField ? (
                   <ActivityIndicator color="#FFFFFF" size="small" />
                 ) : (
-                  <Text style={styles.modalConfirmBtnText}>Thêm ngành</Text>
+                  <Text style={styles.modalConfirmBtnText}>{t('field.addModalConfirm')}</Text>
                 )}
               </Pressable>
             </View>

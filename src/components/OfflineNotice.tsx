@@ -4,8 +4,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { useNetworkStore } from '../services/network';
 import { COLORS, computeOfflineNoticePadding } from '../theme/tokens';
+import { useTranslation } from '../i18n';
 
 export function OfflineNotice() {
+  const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const { isConnected, isInternetReachable, hasCheckedOnce } = useNetworkStore();
   const isOffline = hasCheckedOnce && (!isConnected || !isInternetReachable);
@@ -50,8 +52,8 @@ export function OfflineNotice() {
       />
       <Text style={[styles.text, showRestored ? styles.restoredText : styles.offlineText]}>
         {showRestored
-          ? 'Đã kết nối lại Internet'
-          : 'Không có kết nối Internet (chỉ dùng được tính năng offline)'}
+          ? t('components.offlineRestored')
+          : t('components.offlineBanner')}
       </Text>
     </View>
   );

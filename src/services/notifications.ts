@@ -1,5 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
+import { t } from '../i18n';
 import {
   getNotificationSettings,
   getSetting,
@@ -77,22 +78,25 @@ export async function scheduleEveningQuest(
 
     let contextMsg = '';
     if (vocabContextPreview && vocabContextPreview.trim()) {
-      contextMsg = `Hồi chiều sư phụ nói: "${vocabContextPreview.trim()}".`;
+      contextMsg = t('notifications.eveningContextSpoken', { preview: vocabContextPreview.trim() });
     } else {
       // Lấy từ vựng đến hạn cần ôn tập theo thuật toán FSRS
       const dueVocabs = await getDueVocabulary(1);
       if (dueVocabs.length > 0) {
         const item = dueVocabs[0];
-        contextMsg = `Thuật ngữ "${item.tw_traditional}" (${item.original_term}) sắp bay màu khỏi đầu DaiDai rồi!`;
+        contextMsg = t('notifications.eveningContextDue', {
+          tw: item.tw_traditional,
+          term: item.original_term,
+        });
       } else {
-        contextMsg = 'Sư phụ đã học được nhiều từ hay hôm nay!';
+        contextMsg = t('notifications.eveningContextDefault');
       }
     }
 
     const id = await Notifications.scheduleNotificationAsync({
       content: {
-        title: '🦜 DaiDai cần cứu nguy!',
-        body: `${contextMsg} Não DaiDai đang chập mạch rồi! Mau vào chỉ DaiDai trước khi nó rụng hết lông! 🆘`,
+        title: t('notifications.eveningTitle'),
+        body: t('notifications.eveningBody', { context: contextMsg }),
         sound: true,
         data: { type: 'evening_quest' },
       },
@@ -149,12 +153,12 @@ export async function scheduleStreakSaverAlert(): Promise<string> {
     const currentStreak = await getQuestStreak();
     const bodyMsg =
       currentStreak > 0
-        ? `Chỉ còn ít phút nữa là sang ngày mới! Vào làm 1 câu quiz 30 giây để bảo vệ ngọn lửa chuỗi ${currentStreak} ngày của chúng ta nào sư phụ! 🏃‍♂️💨`
-        : 'Sắp hết ngày rồi sư phụ ơi! Vào làm 1 câu quiz 30 giây để kích hoạt chuỗi ngày học mới cùng DaiDai nào! 🚀';
+        ? t('notifications.streakBodyActive', { count: currentStreak })
+        : t('notifications.streakBodyZero');
 
     const id = await Notifications.scheduleNotificationAsync({
       content: {
-        title: '🔥 Sư phụ ơi! Cứu Streak gấp!',
+        title: t('notifications.streakTitle'),
         body: bodyMsg,
         sound: true,
         data: { type: 'streak_saver' },
@@ -208,15 +212,19 @@ export async function scheduleMorningPhrase(): Promise<string> {
     }
 
     const randomWord = await getRandomLearnedWord();
-    let title = '☕ 10 giây khẩu ngữ Đài Loan buổi sáng!';
+    let title = t('notifications.morningTitleWithWord');
     let body = '';
 
     if (randomWord) {
       const meaning = randomWord.vi || randomWord.original_term;
-      body = `Hôm nay đi làm nhớ câu: "${randomWord.tw_traditional}" (${randomWord.pinyin}) - nghĩa là: ${meaning}. Bấm để nghe DaiDai đọc nhé! 🦜`;
+      body = t('notifications.morningBodyWithWord', {
+        tw: randomWord.tw_traditional,
+        pinyin: randomWord.pinyin,
+        meaning,
+      });
     } else {
-      title = '☕ Chào buổi sáng Sư phụ!';
-      body = 'Hôm nay đi làm nhớ câu chào: "大家早，今天辛苦了！" (Chào cả nhà!). Mở app nạp thêm thuật ngữ mới cùng DaiDai nhé! ☀️';
+      title = t('notifications.morningTitleEmpty');
+      body = t('notifications.morningBodyEmpty');
     }
 
     const id = await Notifications.scheduleNotificationAsync({
@@ -258,8 +266,8 @@ export async function cancelMorningPhrase(): Promise<void> {
 export async function scheduleTestNotification(): Promise<void> {
   await Notifications.scheduleNotificationAsync({
     content: {
-      title: '🦜 DaiDai test thông báo!',
-      body: 'Thông báo hoạt động cực kỳ mượt mà rồi Sư phụ ơi! 🎉 Chuẩn bị sẵn sàng cứu não DaiDai nhé! 🆘',
+      title: t('notifications.testTitle'),
+      body: t('notifications.testBody'),
       sound: true,
       data: { type: 'test' },
     },
@@ -306,7 +314,7 @@ export async function sendQuotaWarningNotification(
   try {
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('quota-warnings', {
-        name: 'Hạn mức API Key',
+        name: t('notifications.quotaChannelName'),
         importance: Notifications.AndroidImportance.HIGH,
         sound: 'default',
         vibrationPattern: [0, 250, 250, 250],

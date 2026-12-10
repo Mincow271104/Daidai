@@ -53,6 +53,9 @@ import {
 } from '../services/secureKeys';
 import { syncAllSmartNotifications, formatQuestTimeLabel } from '../services/notifications';
 import { ensureOnline } from '../services/network';
+import { AppLanguage, SUPPORTED_APP_LANGUAGES, useTranslation } from '../i18n';
+import { useLocaleStore } from '../store/localeStore';
+import { selectAppLanguageWithSync } from '../utils/localeSettingsFlow';
 
 interface ApiKeySettingsModalProps {
   visible: boolean;
@@ -65,6 +68,8 @@ export function ApiKeySettingsModal({
   onClose,
   onSettingsChanged,
 }: ApiKeySettingsModalProps) {
+  const { appLanguage, t } = useTranslation();
+  const [switchingLang, setSwitchingLang] = useState(false);
   const [keysInput, setKeysInput] = useState('');
   const [activeKeys, setActiveKeys] = useState<string[]>([]);
   const [localGpuUrl, setLocalGpuUrl] = useState('');
@@ -133,13 +138,37 @@ export function ApiKeySettingsModal({
       const initialMap: Record<string, { status: 'idle' | 'testing' | 'valid' | 'invalid'; message?: string }> = {};
       const initialQuota: Record<string, KeyQuotaInfo> = {};
       loadedKeys.forEach((k) => {
-        initialMap[k] = { status: 'valid', message: 'Khóa đã lưu' };
+        initialMap[k] = { status: 'valid', message: t('settings.keySaved') };
         initialQuota[k] = getKeyQuotaInfo(k);
       });
       setKeyValidationMap(initialMap);
       setQuotaMap(initialQuota);
     } catch {
       // ignore
+    }
+  };
+
+  const handleSelectLanguage = async (next: AppLanguage) => {
+    if (switchingLang || next === appLanguage) return;
+    setSwitchingLang(true);
+    Haptics.selectionAsync();
+    try {
+      const res = await selectAppLanguageWithSync({
+        next,
+        setAppLanguage: (lang) => useLocaleStore.getState().setAppLanguage(lang),
+        syncNotifications: syncAllSmartNotifications,
+      });
+      if (!res.ok || !res.persisted) {
+        Alert.alert(t('settings.langSaveFailedTitle'), t('settings.langSaveFailedMessage'));
+        return;
+      }
+      if (res.notificationSyncWarning) {
+        console.warn('[Settings] Notification sync after language change:', res.notificationSyncWarning);
+        Alert.alert(t('settings.langNotifWarnTitle'), t('settings.langNotifWarnMessage'));
+      }
+      onSettingsChanged?.();
+    } finally {
+      setSwitchingLang(false);
     }
   };
 
@@ -170,7 +199,7 @@ export function ApiKeySettingsModal({
       .filter(Boolean);
 
     if (tokens.length === 0) {
-      Alert.alert('Khóa không hợp lệ', 'Vui lòng nhập API Key.');
+      Alert.alert(t('settings.keyInvalidTitle'), t('settings.keyEmptyMessage'));
       return;
     }
 
@@ -178,19 +207,19 @@ export function ApiKeySettingsModal({
     for (const token of tokens) {
       if (/\s/.test(token)) {
         Alert.alert(
-          'Khóa không hợp lệ',
-          'API Key không được chứa khoảng trắng. Vui lòng kiểm tra lại chuỗi bạn vừa nhập.'
+          t('settings.keyInvalidTitle'),
+          t('settings.keyWhitespaceMessage')
         );
         return;
       }
     }
 
     // Kiểm tra kết nối mạng trước khi test ngầm
-    const online = await ensureOnline('Kiểm tra API Key');
+    const online = await ensureOnline(t('settings.keyOnlineFeature'));
     if (!online) return;
 
     setIsSaving(true);
-    setTestingStatusText('Đang kiểm tra kết nối với Google AI...');
+    setTestingStatusText(t('settings.keyTestingGoogle'));
 
     try {
       const validNewKeys: string[] = [];
@@ -199,8 +228,8 @@ export function ApiKeySettingsModal({
         const checkResult = await testGeminiApiKey(token);
         if (!checkResult.valid) {
           Alert.alert(
-            'Khóa không hoạt động',
-            `Không thể thêm khóa ${maskKey(token)}:\n${checkResult.reason}`
+            t('settings.keyNotWorkingTitle'),
+            t('settings.keyCannotAdd', { masked: maskKey(token), reason: checkResult.reason })
           );
           setIsSaving(false);
           setTestingStatusText('');
@@ -217,19 +246,19 @@ export function ApiKeySettingsModal({
       // Cập nhật trạng thái hợp lệ cho các key vừa thêm
       const updatedMap = { ...keyValidationMap };
       validNewKeys.forEach((k) => {
-        updatedMap[k] = { status: 'valid', message: 'Hoạt động tốt' };
+        updatedMap[k] = { status: 'valid', message: t('settings.keyValid') };
       });
       setKeyValidationMap(updatedMap);
 
       setKeysInput('');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       Alert.alert(
-        'Khóa hoạt động tốt',
-        `Đã kiểm tra thành công và lưu ${validNewKeys.length} khóa API vào ứng dụng.`
+        t('settings.keyAddedTitle'),
+        t('settings.keyAddedMessage', { count: validNewKeys.length })
       );
       onSettingsChanged?.();
     } catch (err: any) {
-      Alert.alert('Lỗi kiểm tra', err.message || 'Không thể xác thực API Key.');
+      Alert.alert(t('settings.keyTestErrorTitle'), err.message || t('settings.keyTestErrorFallback'));
     } finally {
       setIsSaving(false);
       setTestingStatusText('');
@@ -237,12 +266,12 @@ export function ApiKeySettingsModal({
   };
 
   const handleTestKey = async (keyToTest: string) => {
-    const online = await ensureOnline('Kiểm tra API Key');
+    const online = await ensureOnline(t('settings.keyOnlineFeature'));
     if (!online) return;
 
     setKeyValidationMap((prev) => ({
       ...prev,
-      [keyToTest]: { status: 'testing', message: 'Đang kiểm tra...' },
+      [keyToTest]: { status: 'testing', message: t('settings.keyChecking') },
     }));
     Haptics.selectionAsync();
 
@@ -258,10 +287,10 @@ export function ApiKeySettingsModal({
 
     if (result.valid) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      Alert.alert('Khóa hoạt động tốt', `${maskKey(keyToTest)}:\n${result.reason}`);
+      Alert.alert(t('settings.keyAddedTitle'), `${maskKey(keyToTest)}:\n${result.reason}`);
     } else {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      Alert.alert('Khóa báo lỗi', `${maskKey(keyToTest)}:\n${result.reason}`);
+      Alert.alert(t('settings.keyErrorTitle'), `${maskKey(keyToTest)}:\n${result.reason}`);
     }
   };
 
@@ -274,7 +303,7 @@ export function ApiKeySettingsModal({
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
       onSettingsChanged?.();
     } catch (err: any) {
-      Alert.alert('Lỗi bộ nhớ bảo mật', err?.message || 'Không thể xóa khóa khỏi SecureStore.');
+      Alert.alert(t('settings.secureStoreErrorTitle'), err?.message || t('settings.secureStoreDeleteError'));
     }
   };
 
@@ -288,10 +317,10 @@ export function ApiKeySettingsModal({
       const nextStatus = await checkLocalGpuConnection(localGpuUrl, localGpuToken);
       setGpuStatus(nextStatus);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      Alert.alert('Đã lưu cấu hình GPU', 'URL và Bearer Token (SecureStore) đã được cập nhật.');
+      Alert.alert(t('settings.gpuSavedTitle'), t('settings.gpuSavedMsg'));
       onSettingsChanged?.();
     } catch (err: any) {
-      Alert.alert('Lỗi lưu cấu hình GPU', err?.message || 'Không thể lưu Bearer Token vào SecureStore.');
+      Alert.alert(t('settings.gpuSaveErrTitle'), err?.message || t('settings.gpuSaveErrMsg'));
     } finally {
       setIsSavingGpu(false);
     }
@@ -311,15 +340,25 @@ export function ApiKeySettingsModal({
 
   const formatResetTime = (quota: KeyQuotaInfo): string => {
     if (quota.isCoolingDown || quota.status === 'exhausted_rpm') {
-      return `Reset sau ${quota.rpmResetSeconds}s`;
+      return t('settings.resetRpmOnly', { seconds: quota.rpmResetSeconds });
     }
     if (quota.status === 'exhausted_daily') {
-      return `Reset ngày sau ${quota.dailyResetHoursRemaining}h ${quota.dailyResetMinutesRemaining}p`;
+      return t('settings.resetDailyOnly', {
+        hours: quota.dailyResetHoursRemaining,
+        minutes: quota.dailyResetMinutesRemaining,
+      });
     }
     if (quota.rpmResetSeconds > 0) {
-      return `Hồi sau ${quota.rpmResetSeconds}s • Reset ngày sau ${quota.dailyResetHoursRemaining}h ${quota.dailyResetMinutesRemaining}p`;
+      return t('settings.resetRpmAndDaily', {
+        seconds: quota.rpmResetSeconds,
+        hours: quota.dailyResetHoursRemaining,
+        minutes: quota.dailyResetMinutesRemaining,
+      });
     }
-    return `Reset ngày sau ${quota.dailyResetHoursRemaining}h ${quota.dailyResetMinutesRemaining}p`;
+    return t('settings.resetDailyOnly', {
+      hours: quota.dailyResetHoursRemaining,
+      minutes: quota.dailyResetMinutesRemaining,
+    });
   };
 
   return (
@@ -336,7 +375,7 @@ export function ApiKeySettingsModal({
               <View style={styles.headerIcon}>
                 <Feather name="settings" size={20} color="#6366F1" />
               </View>
-              <Text style={styles.title}>Cài đặt & API Key</Text>
+              <Text style={styles.title}>{t('settings.title')}</Text>
             </View>
             <Pressable
               style={styles.closeBtn}
@@ -351,6 +390,47 @@ export function ApiKeySettingsModal({
           </View>
 
           <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false}>
+            {/* Tùy chọn 0: Ngôn ngữ ứng dụng (App Language) */}
+            <View style={styles.card}>
+              <View style={styles.cardHeader}>
+                <View style={[styles.cardIconBox, { backgroundColor: '#EEF2FF' }]}>
+                  <Feather name="globe" size={18} color="#6366F1" />
+                </View>
+                <View style={styles.cardInfo}>
+                  <Text style={styles.cardTitle}>{t('settings.appLanguageSection')}</Text>
+                  <Text style={styles.cardSubtitle}>{t('settings.appLanguageHint')}</Text>
+                </View>
+              </View>
+              <View style={styles.langRow}>
+                {SUPPORTED_APP_LANGUAGES.map((lang) => {
+                  const selected = appLanguage === lang;
+                  return (
+                    <Pressable
+                      key={lang}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected, disabled: switchingLang }}
+                      disabled={switchingLang}
+                      onPress={() => handleSelectLanguage(lang)}
+                      style={[
+                        styles.langOptionBtn,
+                        selected && styles.langOptionBtnActive,
+                        switchingLang && styles.langOptionBtnDisabled,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.langOptionText,
+                          selected && styles.langOptionTextActive,
+                        ]}
+                      >
+                        {lang === 'vi' ? t('settings.langVi') : t('settings.langEn')}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
             {/* Tùy chọn 1: Phát âm thanh sau khi dịch */}
             <View style={styles.card}>
               <View style={styles.cardHeader}>
@@ -362,11 +442,11 @@ export function ApiKeySettingsModal({
                   />
                 </View>
                 <View style={styles.cardInfo}>
-                  <Text style={styles.cardTitle}>Tự động phát giọng đọc</Text>
+                  <Text style={styles.cardTitle}>{t('settings.autoSpeakTitle')}</Text>
                   <Text style={styles.cardSubtitle}>
                     {autoSpeak
-                      ? 'Tự động phát âm thanh bản dịch cho người đối diện nghe'
-                      : 'Chỉ hiển thị văn bản (tiện cho nơi yên tĩnh hoặc phòng họp)'}
+                      ? t('settings.autoSpeakOn')
+                      : t('settings.autoSpeakOff')}
                   </Text>
                 </View>
                 <Switch
@@ -385,7 +465,7 @@ export function ApiKeySettingsModal({
                   <Feather name="bell" size={18} color="#6366F1" />
                 </View>
                 <View style={styles.cardInfo}>
-                  <Text style={styles.cardTitle}>Thông báo Thông minh</Text>
+                  <Text style={styles.cardTitle}>{t('settings.smartNotifTitle')}</Text>
                 </View>
               </View>
 
@@ -394,7 +474,7 @@ export function ApiKeySettingsModal({
                 <View style={styles.notifRow}>
                   <View style={styles.notifTitleRow}>
                     <Feather name="moon" size={15} color="#475569" />
-                    <Text style={styles.notifTitle}>{`Nhắc ôn tập buổi tối (${questTimeDisplay})`}</Text>
+                    <Text style={styles.notifTitle}>{t('settings.eveningReminder', { time: questTimeDisplay })}</Text>
                   </View>
                   <Switch
                     value={notifSettings.eveningEnabled}
@@ -408,7 +488,7 @@ export function ApiKeySettingsModal({
                 <View style={styles.notifRow}>
                   <View style={styles.notifTitleRow}>
                     <Feather name="zap" size={15} color="#475569" />
-                    <Text style={styles.notifTitle}>Cảnh báo cứu Streak (21:45)</Text>
+                    <Text style={styles.notifTitle}>{t('settings.streakReminder')}</Text>
                   </View>
                   <Switch
                     value={notifSettings.streakEnabled}
@@ -422,7 +502,7 @@ export function ApiKeySettingsModal({
                 <View style={[styles.notifRow, { borderBottomWidth: 0 }]}>
                   <View style={styles.notifTitleRow}>
                     <Feather name="sun" size={15} color="#475569" />
-                    <Text style={styles.notifTitle}>Khẩu ngữ đi làm buổi sáng (08:15)</Text>
+                    <Text style={styles.notifTitle}>{t('settings.morningReminder')}</Text>
                   </View>
                   <Switch
                     value={notifSettings.morningEnabled}
@@ -442,7 +522,7 @@ export function ApiKeySettingsModal({
                   <Feather name="key" size={18} color="#64748B" />
                 </View>
                 <View style={styles.cardInfo}>
-                  <Text style={styles.cardTitle}>Danh sách Gemini API Key</Text>
+                  <Text style={styles.cardTitle}>{t('settings.apiKeyListTitle')}</Text>
                 </View>
               </View>
 
@@ -450,7 +530,7 @@ export function ApiKeySettingsModal({
               {activeKeys.length > 0 ? (
                 <View style={styles.keyList}>
                   {activeKeys.map((k, idx) => {
-                    const statusInfo = keyValidationMap[k] || { status: 'valid', message: 'Đã lưu' };
+                    const statusInfo = keyValidationMap[k] || { status: 'valid', message: t('settings.keySaved') };
                     const quota = quotaMap[k] || getKeyQuotaInfo(k);
                     const rpmRatio = quota.rpmRemaining / quota.rpmLimit;
                     const rpdRatio = quota.rpdRemaining / quota.rpdLimit;
@@ -460,7 +540,7 @@ export function ApiKeySettingsModal({
                         {/* Dòng tiêu đề Key */}
                         <View style={styles.keyCardHeader}>
                           <View style={styles.keyBadge}>
-                            <Text style={styles.keyBadgeText}>Key #{idx + 1}</Text>
+                            <Text style={styles.keyBadgeText}>{t('settings.keyBadge', { index: idx + 1 })}</Text>
                           </View>
                           <Text style={styles.keyText} numberOfLines={1}>
                             {maskKey(k)}
@@ -475,12 +555,12 @@ export function ApiKeySettingsModal({
                             <Pressable
                               style={styles.statusPillInvalid}
                               onPress={() =>
-                                Alert.alert('Chi tiết lỗi', statusInfo.message || 'Khóa không hoạt động.')
+                                Alert.alert(t('settings.keyErrorDetailTitle'), statusInfo.message || t('settings.keyInvalidFallback'))
                               }
                               hitSlop={6}
                             >
                               <Feather name="alert-circle" size={10} color="#DC2626" />
-                              <Text style={styles.statusTextInvalid}>Lỗi</Text>
+                              <Text style={styles.statusTextInvalid}>{t('settings.keyErrorBadge')}</Text>
                             </Pressable>
                           ) : null}
 
@@ -507,7 +587,7 @@ export function ApiKeySettingsModal({
                         {/* Thanh năng lượng & Thời gian reset */}
                         <View style={styles.energyPanel}>
                           <View style={styles.energyRow}>
-                            <Text style={styles.energyLabel} numberOfLines={1}>Phút</Text>
+                            <Text style={styles.energyLabel} numberOfLines={1}>{t('settings.energyMinute')}</Text>
                             <View style={styles.energyTrack}>
                               <View
                                 style={[
@@ -522,7 +602,7 @@ export function ApiKeySettingsModal({
                           </View>
 
                           <View style={styles.energyRow}>
-                            <Text style={styles.energyLabel} numberOfLines={1}>Ngày</Text>
+                            <Text style={styles.energyLabel} numberOfLines={1}>{t('settings.energyDay')}</Text>
                             <View style={styles.energyTrack}>
                               <View
                                 style={[
@@ -549,7 +629,7 @@ export function ApiKeySettingsModal({
                 </View>
               ) : (
                 <View style={styles.emptyKeyBox}>
-                  <Text style={styles.emptyKeyText}>Chưa có API Key nào được lưu.</Text>
+                  <Text style={styles.emptyKeyText}>{t('settings.emptyKeys')}</Text>
                 </View>
               )}
 
@@ -560,7 +640,7 @@ export function ApiKeySettingsModal({
                     style={styles.input}
                     value={keysInput}
                     onChangeText={setKeysInput}
-                    placeholder="Dán Gemini API Key tại đây..."
+                    placeholder={t('settings.keyInputPlaceholder')}
                     placeholderTextColor="#94A3B8"
                     autoCapitalize="none"
                     autoCorrect={false}
@@ -579,26 +659,28 @@ export function ApiKeySettingsModal({
                     <>
                       <ActivityIndicator size="small" color="#FFFFFF" />
                       <Text style={styles.saveBtnText}>
-                        {testingStatusText || 'Đang kiểm tra...'}
+                        {testingStatusText || t('settings.keyChecking')}
                       </Text>
                     </>
                   ) : (
                     <>
                       <Feather name="check-circle" size={16} color="#FFFFFF" />
-                      <Text style={styles.saveBtnText}>Kiểm tra & Thêm Khóa</Text>
+                      <Text style={styles.saveBtnText}>{t('settings.checkAndAddKey')}</Text>
                     </>
                   )}
                 </Pressable>
               </View>
 
               <Text style={styles.helperText}>
-                BYOK (Bring Your Own Key): Tạo khóa cá nhân miễn phí tại{' '}
-                <Text style={styles.helperLink}>aistudio.google.com</Text>. Khóa được lưu riêng biệt trong{' '}
-                <Text style={styles.helperLink}>SecureStore</Text> và gửi qua header x-goog-api-key.
+                {t('settings.byokHelperPrefix')}
+                <Text style={styles.helperLink}>aistudio.google.com</Text>
+                {t('settings.byokHelperMid')}
+                <Text style={styles.helperLink}>SecureStore</Text>
+                {t('settings.byokHelperSuffix')}
               </Text>
               {getLastSecureStoreError() ? (
                 <Text style={[styles.helperText, { color: '#DC2626', marginTop: 4 }]}>
-                  Lỗi SecureStore: {getLastSecureStoreError()}
+                  {t('settings.secureStorePrefix', { error: getLastSecureStoreError() || '' })}
                 </Text>
               ) : null}
             </View>
@@ -610,16 +692,16 @@ export function ApiKeySettingsModal({
                   <Feather name="shield" size={18} color="#64748B" />
                 </View>
                 <View style={styles.cardInfo}>
-                  <Text style={styles.cardTitle}>Local GPU Speech Server (Tùy chọn)</Text>
+                  <Text style={styles.cardTitle}>{t('settings.gpuTitle')}</Text>
                   <Text style={styles.cardSub}>
-                    Trạng thái:{' '}
+                    {t('settings.gpuStatusPrefix')}
                     {gpuStatus === 'reachable'
-                      ? 'Sẵn sàng (reachable)'
+                      ? t('settings.gpuReachable')
                       : gpuStatus === 'unauthorized'
-                        ? 'Cần Bearer Token hợp lệ'
+                        ? t('settings.gpuUnauthorized')
                         : gpuStatus === 'unavailable'
-                          ? 'Không kết nối được (fallback Gemini)'
-                          : 'Chưa cấu hình'}
+                          ? t('settings.gpuUnavailable')
+                          : t('settings.gpuUnconfigured')}
                   </Text>
                 </View>
               </View>
@@ -629,7 +711,7 @@ export function ApiKeySettingsModal({
                     style={styles.input}
                     value={localGpuUrl}
                     onChangeText={setLocalGpuUrl}
-                    placeholder="URL server (VD: https://xxx.trycloudflare.com)"
+                    placeholder={t('settings.gpuUrlPlaceholder')}
                     placeholderTextColor="#94A3B8"
                     autoCapitalize="none"
                     autoCorrect={false}
@@ -640,7 +722,7 @@ export function ApiKeySettingsModal({
                     style={styles.input}
                     value={localGpuToken}
                     onChangeText={setLocalGpuToken}
-                    placeholder="Bearer Token (từ server/gpu_auth_config.json)"
+                    placeholder={t('settings.gpuTokenPlaceholder')}
                     placeholderTextColor="#94A3B8"
                     autoCapitalize="none"
                     autoCorrect={false}
@@ -654,7 +736,7 @@ export function ApiKeySettingsModal({
                 >
                   <Feather name="shield" size={16} color="#FFFFFF" />
                   <Text style={styles.saveBtnText}>
-                    {isSavingGpu ? 'Đang lưu...' : 'Lưu cấu hình Local GPU'}
+                    {isSavingGpu ? t('common.saving') : t('settings.gpuSaveBtn')}
                   </Text>
                 </Pressable>
               </View>
@@ -668,10 +750,10 @@ export function ApiKeySettingsModal({
                 </View>
                 <View style={styles.cardInfo}>
                   <Text style={styles.cardTitle}>
-                    {`Chẩn đoán bộ nhớ tạm (tối đa ${MAX_DIAGNOSTIC_ENTRIES} sự kiện)`}
+                    {t('settings.diagTitle', { max: MAX_DIAGNOSTIC_ENTRIES })}
                   </Text>
                   <Text style={styles.cardSub}>
-                    Chỉ lưu trong RAM, không chứa API key, Bearer token, URL hay nội dung hội thoại.
+                    {t('settings.diagSubtitle')}
                   </Text>
                 </View>
               </View>
@@ -680,7 +762,7 @@ export function ApiKeySettingsModal({
                   style={styles.diagBtn}
                   onPress={() => setDiagnostics(getDiagnostics())}
                 >
-                  <Text style={styles.diagBtnText}>Làm mới ({diagnostics.length})</Text>
+                  <Text style={styles.diagBtnText}>{t('settings.diagRefresh', { count: diagnostics.length })}</Text>
                 </Pressable>
                 <Pressable
                   style={styles.diagBtnClear}
@@ -689,11 +771,11 @@ export function ApiKeySettingsModal({
                     setDiagnostics([]);
                   }}
                 >
-                  <Text style={styles.diagBtnClearText}>Xóa chẩn đoán</Text>
+                  <Text style={styles.diagBtnClearText}>{t('settings.diagClear')}</Text>
                 </Pressable>
               </View>
               {diagnostics.length === 0 ? (
-                <Text style={styles.cardSub}>Chưa có sự kiện nào trong phiên hiện tại.</Text>
+                <Text style={styles.cardSub}>{t('settings.diagEmpty')}</Text>
               ) : (
                 diagnostics.slice(-5).reverse().map((d, idx) => (
                   <View key={`${d.timestamp}_${idx}`} style={styles.diagRow}>
@@ -1062,5 +1144,35 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#D97706',
     marginTop: 2,
+  },
+  langRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 12,
+  },
+  langOptionBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  langOptionBtnActive: {
+    borderColor: '#6366F1',
+    backgroundColor: '#EEF2FF',
+  },
+  langOptionBtnDisabled: {
+    opacity: 0.65,
+  },
+  langOptionText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  langOptionTextActive: {
+    color: '#4338CA',
   },
 });

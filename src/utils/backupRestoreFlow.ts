@@ -1,3 +1,4 @@
+import { t, translate } from '../i18n';
 import {
   AppLanguage,
   DEFAULT_APP_LANGUAGE,
@@ -36,21 +37,29 @@ export function formatBackupRestoreAlert(
   summary: NonNullable<BackupRestoreResult['summary']>,
   localeResult?: PostRestoreLocaleResult
 ): RestoreAlertPresentation {
-  const summaryLine = `Đã thêm: ${summary.inserted} | Cập nhật cài đặt: ${summary.overwrittenSettings} | Bỏ qua trùng lặp: ${summary.skippedDuplicate} | Giữ tiến độ FSRS hiện tại: ${summary.preservedConflict} | Bỏ qua mồ côi: ${summary.skippedOrphan}`;
+  const summaryLine = t('backup.restoreSummaryLine', {
+    inserted: summary.inserted,
+    overwrittenSettings: summary.overwrittenSettings,
+    skippedDuplicate: summary.skippedDuplicate,
+    preservedConflict: summary.preservedConflict,
+    skippedOrphan: summary.skippedOrphan,
+  });
   if (localeResult && !localeResult.localeSynced) {
-    const langLabel =
-      localeResult.effectiveAppLanguage === 'en' ? 'English' : 'Tiếng Việt';
+    const langLabel = translate(
+      localeResult.effectiveAppLanguage,
+      localeResult.effectiveAppLanguage === 'en' ? 'settings.langEn' : 'settings.langVi'
+    );
     return {
-      title: 'Khôi phục dữ liệu hoàn tất (chưa đồng bộ ngôn ngữ)',
-      message:
-        `Đã khôi phục dữ liệu, nhưng chưa đồng bộ được ngôn ngữ ứng dụng.\n` +
-        `Ứng dụng hiện đang dùng ${langLabel} làm ngôn ngữ dự phòng. Bạn có thể thử khởi động lại hoặc khôi phục lại sau.\n\n` +
-        summaryLine,
+      title: t('backup.restorePartialTitle'),
+      message: t('backup.restorePartialBody', {
+        language: langLabel,
+        summary: summaryLine,
+      }),
       isLocaleWarning: true,
     };
   }
   return {
-    title: 'Khôi phục thành công',
+    title: t('backup.restoreSuccessTitle'),
     message: summaryLine,
     isLocaleWarning: false,
   };

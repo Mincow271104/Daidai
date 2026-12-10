@@ -2,6 +2,8 @@ import { getDatabase, initDatabase } from './schema';
 import { MigrationDbAdapter } from './migrations';
 import { DUE_PREDICATE_SQL, getDueVocabularyCountWithDb } from './dueQueries';
 import { VocabularyItem } from '../types';
+import { getTopicLabel } from '../constants/topics';
+import { t } from '../i18n';
 
 export const MIN_TOPIC_ATTEMPTS_FOR_RECOMMENDATION = 3;
 
@@ -219,7 +221,12 @@ export async function getAnalyticsDashboardWithDb(
     recommendation = {
       kind: 'weakest_topic',
       topic: weakest.topic,
-      reason: `Chủ đề "${weakest.topic}" có độ chính xác ${weakest.accuracyPct}% (${weakest.incorrectCount} lần sai / ${weakest.attempts} lượt làm).`,
+      reason: t('services.analyticsWeakestReason', {
+        topic: getTopicLabel(weakest.topic),
+        accuracy: weakest.accuracyPct ?? 0,
+        incorrect: weakest.incorrectCount,
+        attempts: weakest.attempts,
+      }),
       sampleAttempts: weakest.attempts,
       accuracyPct: weakest.accuracyPct,
     };
@@ -228,7 +235,10 @@ export async function getAnalyticsDashboardWithDb(
     recommendation = {
       kind: 'due_items',
       topic: topDueTopic,
-      reason: `Chưa đủ dữ liệu sai theo chủ đề (cần ≥ ${MIN_TOPIC_ATTEMPTS_FOR_RECOMMENDATION} lượt/chủ đề), nhưng bạn đang có ${due} mục đến hạn ôn tập.`,
+      reason: t('services.analyticsDueReason', {
+        minAttempts: MIN_TOPIC_ATTEMPTS_FOR_RECOMMENDATION,
+        due,
+      }),
       sampleAttempts: recentAttempts.length,
       accuracyPct: null,
     };
@@ -236,7 +246,9 @@ export async function getAnalyticsDashboardWithDb(
     recommendation = {
       kind: 'insufficient_evidence',
       topic: null,
-      reason: `Chưa có chủ đề nào đủ ${MIN_TOPIC_ATTEMPTS_FOR_RECOMMENDATION} lượt kiểm tra có lỗi sai và hiện không có mục đến hạn.`,
+      reason: t('services.analyticsInsufficientReason', {
+        minAttempts: MIN_TOPIC_ATTEMPTS_FOR_RECOMMENDATION,
+      }),
       sampleAttempts: recentAttempts.length,
       accuracyPct: null,
     };
@@ -244,7 +256,7 @@ export async function getAnalyticsDashboardWithDb(
     recommendation = {
       kind: 'all_caught_up',
       topic: null,
-      reason: 'Chưa có dữ liệu từ vựng trong phạm vi này.',
+      reason: t('services.analyticsEmptyScope'),
       sampleAttempts: 0,
       accuracyPct: null,
     };

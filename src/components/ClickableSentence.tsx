@@ -15,6 +15,7 @@ import * as Haptics from 'expo-haptics';
 import { speakChinese } from '../utils/speak';
 import { useScrollLockStore } from '../store/scrollLockStore';
 import { COLORS, resolveSelectedTextColor } from '../theme/tokens';
+import { useTranslation } from '../i18n';
 
 interface ClickableSentenceProps {
   sentence: string;
@@ -39,6 +40,7 @@ export function ClickableSentence({
   enableFloatingPill = true,
   onScrollLock,
 }: ClickableSentenceProps) {
+  const { t } = useTranslation();
   const resolvedSelectedTextColor = useMemo(
     () => resolveSelectedTextColor(highlightColor, selectedTextColor),
     [highlightColor, selectedTextColor]
@@ -501,14 +503,14 @@ interface WordEntry {
         >
           <Pressable style={styles.pillBtn} onPress={handlePillSpeak} hitSlop={6}>
             <Feather name="volume-2" size={13} color="#FFFFFF" />
-            <Text style={styles.pillBtnText}>Nghe</Text>
+            <Text style={styles.pillBtnText}>{t('components.pillListen')}</Text>
           </Pressable>
 
           <View style={styles.pillDivider} />
 
           <Pressable style={styles.pillBtn} onPress={handlePillExplain} hitSlop={6}>
             <Feather name="search" size={13} color="#FFFFFF" />
-            <Text style={styles.pillBtnText}>Tra nghĩa</Text>
+            <Text style={styles.pillBtnText}>{t('components.pillLookup')}</Text>
           </Pressable>
 
           <View style={styles.pillDivider} />

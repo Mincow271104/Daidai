@@ -48,8 +48,10 @@ import { WordContextModal } from '../components/WordContextModal';
 import { useScrollLockStore } from '../store/scrollLockStore';
 import { useFieldStore } from '../store/fieldStore';
 import { useVocabularyStore } from '../store/vocabularyStore';
+import { formatDateTime, useTranslation } from '../i18n';
 
 export function AiChatScreen() {
+  const { appLanguage, t } = useTranslation();
   const activeField = useFieldStore((s) => s.field);
   const [sessions, setSessions] = useState<AiChatSession[]>([]);
   const [currentSession, setCurrentSession] = useState<AiChatSession | null>(null);
@@ -189,7 +191,7 @@ export function AiChatScreen() {
   const handleStartNewSession = async () => {
     Haptics.selectionAsync();
     try {
-      const newSess = await createAiChatSession('Hội thoại mới');
+      const newSess = await createAiChatSession(t('aiChat.newSessionTitle'));
       setCurrentSession(newSess);
       setMessages([]);
       await loadSessions();
@@ -252,7 +254,7 @@ export function AiChatScreen() {
     const text = inputText.trim();
     if (!text || isProcessing) return;
 
-    const online = await ensureOnline('Gửi tin nhắn');
+    const online = await ensureOnline(t('aiChat.sendFeature'));
     if (!online) return;
 
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -269,7 +271,10 @@ export function AiChatScreen() {
         session = await createAiChatSession(title);
         setCurrentSession(session);
         isFirstMessageInSession = true;
-      } else if (session.title === 'Hội thoại mới' && messages.length === 0) {
+      } else if (
+        (session.title === 'Hội thoại mới' || session.title === t('aiChat.newSessionTitle')) &&
+        messages.length === 0
+      ) {
         const newTitle = text.slice(0, 30);
         await updateAiChatSessionTitle(session.id, newTitle);
         session.title = newTitle;
@@ -318,7 +323,7 @@ export function AiChatScreen() {
 
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err: any) {
-      Alert.alert('Lỗi', err.message || 'Không thể nhận phản hồi từ Trợ lý AI.');
+      Alert.alert(t('common.error'), err.message || t('aiChat.replyError'));
     } finally {
       setIsProcessing(false);
     }
@@ -333,7 +338,7 @@ export function AiChatScreen() {
         prev.map((m) => (m.id === msg.id ? { ...m, feedback: nextFeedback } : m))
       );
       if (nextFeedback === 1) {
-        showToast('Cảm ơn bạn đã xác nhận câu trả lời chuẩn!');
+        showToast(t('aiChat.positiveToast'));
       }
     } catch (e) {
       console.warn('Feedback error:', e);
@@ -352,7 +357,7 @@ export function AiChatScreen() {
     if (!feedbackTargetMessage) return;
     const correction = userCorrectionText.trim();
     if (!correction) {
-      Alert.alert('Thông báo', 'Vui lòng nhập cách diễn đạt chuẩn hoặc lý do góp ý.');
+      Alert.alert(t('common.notice'), t('aiChat.emptyCorrectionMsg'));
       return;
     }
 
@@ -387,7 +392,7 @@ export function AiChatScreen() {
 
       setFeedbackModalVisible(false);
       setFeedbackTargetMessage(null);
-      showToast('Đã ghi nhận góp ý! Trợ lý AI sẽ ghi nhớ để trả lời chuẩn hơn.');
+      showToast(t('aiChat.feedbackSavedToast'));
     } catch (e) {
       console.warn('Submit feedback error:', e);
     }
@@ -404,7 +409,7 @@ export function AiChatScreen() {
 
       const exists = await termExists(originalTerm, kind, tw, 'communication');
       if (exists) {
-        showToast('Đã có trong Kho từ vựng!');
+        showToast(t('aiChat.alreadyInVocabToast'));
         return;
       }
 
@@ -424,7 +429,7 @@ export function AiChatScreen() {
       });
       useVocabularyStore.getState().loadVocabulary().catch(() => {});
       useVocabularyStore.getState().loadStats().catch(() => {});
-      showToast('Đã lưu vào Kho từ vựng!');
+      showToast(t('aiChat.savedToVocabToast'));
     } catch (e) {
       console.warn('Save to vocab error:', e);
     }
@@ -483,7 +488,7 @@ export function AiChatScreen() {
               >
                 <View style={styles.thoughtHeaderLeft}>
                   <Feather name="cpu" size={12} color="#6366F1" />
-                  <Text style={styles.thoughtHeaderText}>Phân tích & Phản biện ngầm</Text>
+                  <Text style={styles.thoughtHeaderText}>{t('aiChat.thoughtTitle')}</Text>
                 </View>
                 <Feather
                   name={isThoughtExpanded ? 'chevron-up' : 'chevron-down'}
@@ -577,7 +582,7 @@ export function AiChatScreen() {
                   color="#6366F1"
                 />
                 <Text style={styles.toggleAllText}>
-                  {isAllExpanded ? 'Thu gọn chi tiết' : 'Mở rộng chi tiết'}
+                  {isAllExpanded ? t('aiChat.collapseDetails') : t('aiChat.expandDetails')}
                 </Text>
               </Pressable>
             </View>
@@ -593,7 +598,7 @@ export function AiChatScreen() {
               >
                 <View style={styles.accordionHeaderLeft}>
                   <Feather name="layers" size={13} color="#4F46E5" />
-                  <Text style={styles.accordionHeaderText}>Biến thể theo ngữ cảnh</Text>
+                  <Text style={styles.accordionHeaderText}>{t('aiChat.variationsTitle')}</Text>
                   <View style={styles.countBadge}>
                     <Text style={styles.countBadgeText}>{metadataObj!.variations!.length}</Text>
                   </View>
@@ -610,7 +615,7 @@ export function AiChatScreen() {
                     <View key={vIdx} style={styles.variationCard}>
                       <View style={styles.variationHeader}>
                         <View style={styles.variationTag}>
-                          <Text style={styles.variationTagText}>{v.tag || `Cách nói #${vIdx + 1}`}</Text>
+                          <Text style={styles.variationTagText}>{v.tag || t('aiChat.variationFallback', { index: vIdx + 1 })}</Text>
                         </View>
                         <Pressable
                           style={styles.iconBtn}
@@ -648,7 +653,7 @@ export function AiChatScreen() {
               >
                 <View style={styles.accordionHeaderLeft}>
                   <Feather name="bookmark" size={13} color="#4F46E5" />
-                  <Text style={styles.accordionHeaderText}>Từ vựng đắt giá nên nhớ</Text>
+                  <Text style={styles.accordionHeaderText}>{t('aiChat.keyVocabTitle')}</Text>
                   <View style={styles.countBadge}>
                     <Text style={styles.countBadgeText}>{metadataObj!.key_words!.length}</Text>
                   </View>
@@ -699,7 +704,7 @@ export function AiChatScreen() {
               >
                 <View style={styles.accordionHeaderLeft}>
                   <Feather name="info" size={13} color="#4F46E5" />
-                  <Text style={styles.accordionHeaderText}>Lưu ý văn hóa ứng xử bản xứ</Text>
+                  <Text style={styles.accordionHeaderText}>{t('aiChat.cultureTitle')}</Text>
                 </View>
                 <Feather
                   name={isCultureExpanded ? 'chevron-up' : 'chevron-down'}
@@ -736,7 +741,7 @@ export function AiChatScreen() {
                   item.feedback === 1 && styles.feedbackTextActive,
                 ]}
               >
-                Chuẩn
+                {t('aiChat.thumbsUp')}
               </Text>
             </Pressable>
 
@@ -759,7 +764,7 @@ export function AiChatScreen() {
                   item.feedback === -1 && styles.feedbackTextNegativeActive,
                 ]}
               >
-                Chưa chuẩn
+                {t('aiChat.thumbsDown')}
               </Text>
             </Pressable>
           </View>
@@ -773,7 +778,7 @@ export function AiChatScreen() {
       {/* Header thanh lịch, tối giản */}
       <View style={styles.header}>
         <View style={styles.headerLeft}>
-          <Text style={styles.headerTitle}>Trợ lý AI</Text>
+          <Text style={styles.headerTitle}>{t('aiChat.title')}</Text>
           <View style={styles.twTag}>
             <Text style={styles.twTagText}>繁體</Text>
           </View>
@@ -885,9 +890,9 @@ export function AiChatScreen() {
               <View style={styles.emptyIconBox}>
                 <Feather name="message-square" size={32} color="#64748B" />
               </View>
-              <Text style={styles.emptyTitle}>Trợ lý tiếng Trung Phồn thể</Text>
+              <Text style={styles.emptyTitle}>{t('aiChat.emptyTitle')}</Text>
               <Text style={styles.emptySubtitle}>
-                Hỏi từ vựng, diễn đạt theo ngữ cảnh, hoặc phân biệt cách dùng từ chuẩn bản xứ Đài Loan.
+                {t('aiChat.emptySubtitle')}
               </Text>
             </View>
           }
@@ -897,7 +902,7 @@ export function AiChatScreen() {
         {isProcessing && (
           <View style={styles.loadingRow}>
             <ActivityIndicator size="small" color="#6366F1" />
-            <Text style={styles.loadingText}>Trợ lý AI đang soạn câu trả lời...</Text>
+            <Text style={styles.loadingText}>{t('aiChat.loadingText')}</Text>
           </View>
         )}
 
@@ -929,8 +934,8 @@ export function AiChatScreen() {
             onChangeText={setInputText}
             placeholder={
               recorder.isRecording
-                ? 'Đang lắng nghe...'
-                : 'Nhập câu hỏi hoặc tình huống...'
+                ? t('aiChat.listeningPlaceholder')
+                : t('aiChat.inputPlaceholder')
             }
             placeholderTextColor="#94A3B8"
             multiline
@@ -966,7 +971,7 @@ export function AiChatScreen() {
             <View style={styles.modalHeader}>
               <View style={styles.modalHeaderTitleRow}>
                 <Feather name="clock" size={17} color="#475569" />
-                <Text style={styles.modalTitle}>Hội thoại gần đây (Tối đa 5)</Text>
+                <Text style={styles.modalTitle}>{t('aiChat.historyTitle')}</Text>
               </View>
               <Pressable
                 onPress={() => setHistoryModalVisible(false)}
@@ -979,12 +984,7 @@ export function AiChatScreen() {
             <View style={styles.sessionList}>
               {sessions.map((s, idx) => {
                 const isActive = currentSession?.id === s.id;
-                const dateStr = new Date(s.updated_at).toLocaleDateString('vi-VN', {
-                  day: '2-digit',
-                  month: '2-digit',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                });
+                const dateStr = formatDateTime(s.updated_at, appLanguage);
 
                 return (
                   <View
@@ -1002,7 +1002,7 @@ export function AiChatScreen() {
                         ]}
                         numberOfLines={1}
                       >
-                        {s.title || `Hội thoại #${idx + 1}`}
+                        {s.title || t('aiChat.sessionFallback', { index: idx + 1 })}
                       </Text>
                       <Text style={styles.sessionDate}>{dateStr}</Text>
                     </Pressable>
@@ -1019,7 +1019,7 @@ export function AiChatScreen() {
               })}
 
               {sessions.length === 0 && (
-                <Text style={styles.emptySessionText}>Chưa có hội thoại nào được lưu.</Text>
+                <Text style={styles.emptySessionText}>{t('aiChat.emptySessions')}</Text>
               )}
             </View>
 
@@ -1028,7 +1028,7 @@ export function AiChatScreen() {
               onPress={handleStartNewSession}
             >
               <Feather name="plus" size={16} color="#FFFFFF" />
-              <Text style={styles.newSessionModalBtnText}>Bắt đầu hội thoại mới</Text>
+              <Text style={styles.newSessionModalBtnText}>{t('aiChat.startNewSessionBtn')}</Text>
             </Pressable>
           </Pressable>
         </Pressable>
@@ -1053,7 +1053,7 @@ export function AiChatScreen() {
               <View style={styles.modalHeader}>
                 <View style={styles.modalHeaderTitleRow}>
                   <Feather name="edit-3" size={17} color="#475569" />
-                  <Text style={styles.modalTitle}>Góp ý & Sửa lỗi cho AI</Text>
+                  <Text style={styles.modalTitle}>{t('aiChat.feedbackModalTitle')}</Text>
                 </View>
                 <Pressable
                   onPress={() => setFeedbackModalVisible(false)}
@@ -1064,28 +1064,28 @@ export function AiChatScreen() {
               </View>
 
               <Text style={styles.feedbackGuideText}>
-                Trợ lý AI sẽ ghi nhớ câu sửa này và áp dụng chuẩn ngữ cảnh Đài Loan cho các lần hỏi tiếp theo.
+                {t('aiChat.feedbackModalHint')}
               </Text>
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.fieldLabel}>Cách diễn đạt chuẩn của người Đài (*)</Text>
+                <Text style={styles.fieldLabel}>{t('aiChat.feedbackCorrectionLabel')}</Text>
                 <TextInput
                   style={styles.feedbackInput}
                   value={userCorrectionText}
                   onChangeText={setUserCorrectionText}
-                  placeholder="Ví dụ: Người Đài thường nói là..."
+                  placeholder={t('aiChat.feedbackCorrectionPlaceholder')}
                   placeholderTextColor="#94A3B8"
                   multiline
                 />
               </View>
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.fieldLabel}>Lý do hoặc ghi chú (không bắt buộc)</Text>
+                <Text style={styles.fieldLabel}>{t('aiChat.feedbackReasonLabel')}</Text>
                 <TextInput
                   style={[styles.feedbackInput, { height: 60 }]}
                   value={userReasonText}
                   onChangeText={setUserReasonText}
-                  placeholder="Ví dụ: Từ này bên Đại Lục hay dùng, Đài Loan dùng từ khác..."
+                  placeholder={t('aiChat.feedbackReasonPlaceholder')}
                   placeholderTextColor="#94A3B8"
                   multiline
                 />
@@ -1096,14 +1096,14 @@ export function AiChatScreen() {
                   style={styles.modalCancelBtn}
                   onPress={() => setFeedbackModalVisible(false)}
                 >
-                  <Text style={styles.modalCancelBtnText}>Hủy</Text>
+                  <Text style={styles.modalCancelBtnText}>{t('common.cancel')}</Text>
                 </Pressable>
 
                 <Pressable
                   style={styles.modalSubmitBtn}
                   onPress={handleSubmitNegativeFeedback}
                 >
-                  <Text style={styles.modalSubmitBtnText}>Lưu góp ý</Text>
+                  <Text style={styles.modalSubmitBtnText}>{t('aiChat.feedbackSubmitBtn')}</Text>
                 </Pressable>
               </View>
             </Pressable>
@@ -1122,7 +1122,7 @@ export function AiChatScreen() {
         onWordSaved={() => {
           useVocabularyStore.getState().loadVocabulary().catch(() => {});
           useVocabularyStore.getState().loadStats().catch(() => {});
-          showToast('Đã lưu từ vựng vào kho ôn tập!');
+          showToast(t('aiChat.savedWordToast'));
         }}
       />
     </SafeAreaView>

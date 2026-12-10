@@ -9,9 +9,10 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { FIELDS, Field, setCustomFieldsCache } from '../constants/fields';
+import { FIELDS, Field, getFieldLabel, setCustomFieldsCache } from '../constants/fields';
 import { getUserCustomFields } from '../database/repository';
 import { useFieldStore } from '../store/fieldStore';
+import { useTranslation } from '../i18n';
 
 interface FieldPickerModalProps {
   visible: boolean;
@@ -33,6 +34,7 @@ const FIELD_ICONS: Record<string, keyof typeof Feather.glyphMap> = {
 };
 
 export function FieldPickerModal({ visible, onClose }: FieldPickerModalProps) {
+  const { appLanguage, t } = useTranslation();
   const currentField = useFieldStore((s) => s.field);
   const setField = useFieldStore((s) => s.setField);
   const [customFields, setCustomFields] = useState<Field[]>([]);
@@ -77,7 +79,7 @@ export function FieldPickerModal({ visible, onClose }: FieldPickerModalProps) {
           <View style={styles.header}>
             <View style={styles.headerTitleWrap}>
               <Feather name="briefcase" size={18} color="#6366F1" />
-              <Text style={styles.headerTitle}>Chọn lĩnh vực chuyên ngành</Text>
+              <Text style={styles.headerTitle}>{t('components.fieldPickerTitle')}</Text>
             </View>
             <Pressable onPress={onClose} hitSlop={10} style={styles.closeBtn}>
               <Feather name="x" size={18} color="#64748B" />
@@ -85,7 +87,7 @@ export function FieldPickerModal({ visible, onClose }: FieldPickerModalProps) {
           </View>
 
           <Text style={styles.subtitle}>
-            App sẽ ưu tiên trích xuất và lưu thuật ngữ chuyên môn đúng với ngành này:
+            {t('components.fieldPickerSubtitle')}
           </Text>
 
           <ScrollView style={styles.listScroll} showsVerticalScrollIndicator={false}>
@@ -108,7 +110,7 @@ export function FieldPickerModal({ visible, onClose }: FieldPickerModalProps) {
                   </View>
                   <View style={styles.itemContent}>
                     <Text style={[styles.itemLabel, isSelected && styles.itemLabelSelected]}>
-                      {item.label}
+                      {getFieldLabel(item.key, appLanguage, customFields)}
                     </Text>
                   </View>
                   {isSelected ? (

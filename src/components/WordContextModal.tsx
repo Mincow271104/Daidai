@@ -16,6 +16,7 @@ import { insertVocabulary } from '../database/repository';
 import { speakChinese } from '../utils/speak';
 import { getTopic } from '../constants/topics';
 import { TopicPickerModal } from './TopicPickerModal';
+import { useTranslation } from '../i18n';
 
 interface WordContextModalProps {
   visible: boolean;
@@ -36,6 +37,7 @@ export function WordContextModal({
   onClose,
   onWordSaved,
 }: WordContextModalProps) {
+  const { appLanguage, t } = useTranslation();
   const [data, setData] = useState<WordContextExplanation | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
@@ -70,7 +72,7 @@ export function WordContextModal({
             .catch(() => {});
         })
         .catch((err) => {
-          setError(err?.message || 'Không thể tra nghĩa từ này.');
+          setError(err?.message || t('components.wordContextError'));
         })
         .finally(() => {
           setIsLoading(false);
@@ -101,7 +103,7 @@ export function WordContextModal({
         })
         .catch(() => {});
     } catch (err: any) {
-      setError(err?.message || 'Không thể kết nối AI để phân tích sâu.');
+      setError(err?.message || t('components.wordContextDeepError'));
     } finally {
       setIsLoading(false);
       isDeepAnalyzingRef.current = false;
@@ -147,7 +149,7 @@ export function WordContextModal({
           <View style={styles.header}>
             <View style={styles.headerTitleWrap}>
               <Feather name="book-open" size={16} color="#6366F1" />
-              <Text style={styles.headerTitle}>Giải nghĩa trong ngữ cảnh</Text>
+              <Text style={styles.headerTitle}>{t('components.wordContextTitle')}</Text>
             </View>
             <Pressable onPress={onClose} hitSlop={12} style={styles.closeBtn}>
               <Feather name="x" size={20} color="#94A3B8" />
@@ -157,13 +159,13 @@ export function WordContextModal({
           {isLoading ? (
             <View style={styles.loadingBox}>
               <ActivityIndicator color="#6366F1" size="small" />
-              <Text style={styles.loadingText}>Đang tra cứu theo ngữ cảnh câu...</Text>
+              <Text style={styles.loadingText}>{t('components.wordContextLoading')}</Text>
             </View>
           ) : error ? (
             <View style={styles.errorBox}>
               <Text style={styles.errorText}>{error}</Text>
               <Pressable style={styles.retryBtn} onPress={handleDeepAnalyzeAI}>
-                <Text style={styles.retryBtnText}>Thử lại</Text>
+                <Text style={styles.retryBtnText}>{t('common.retry')}</Text>
               </Pressable>
             </View>
           ) : data ? (
@@ -181,12 +183,12 @@ export function WordContextModal({
                   {data.is_local ? (
                     <View style={styles.localBadge}>
                       <Feather name="database" size={11} color="#059669" />
-                      <Text style={styles.localBadgeText}>Đã có trong kho từ (0ms)</Text>
+                      <Text style={styles.localBadgeText}>{t('components.wordContextLocalBadge')}</Text>
                     </View>
                   ) : (
                     <View style={styles.aiBadge}>
                       <Feather name="cpu" size={11} color="#4F46E5" />
-                      <Text style={styles.aiBadgeText}>Phân tích ngữ cảnh AI</Text>
+                      <Text style={styles.aiBadgeText}>{t('components.wordContextAiBadge')}</Text>
                     </View>
                   )}
 
@@ -203,7 +205,7 @@ export function WordContextModal({
                         <Feather name="zap" size={11} color="#6366F1" />
                       )}
                       <Text style={styles.deepAiBtnText}>
-                        {isLoading ? 'Đang phân tích...' : 'Phân tích sâu với AI'}
+                        {isLoading ? t('components.wordContextAnalyzing') : t('components.wordContextDeepAnalyze')}
                       </Text>
                     </Pressable>
                   ) : null}
@@ -228,7 +230,7 @@ export function WordContextModal({
                 <View style={styles.inContextCard}>
                   <View style={styles.badgeRow}>
                     <View style={styles.contextBadge}>
-                      <Text style={styles.contextBadgeText}>Nghĩa trong câu này</Text>
+                      <Text style={styles.contextBadgeText}>{t('components.wordContextMeaningInSentence')}</Text>
                     </View>
                   </View>
                   <Text style={styles.viContextText}>{data.vi_in_context}</Text>
@@ -240,7 +242,7 @@ export function WordContextModal({
                 {/* General Meaning */}
                 {data.general_meaning ? (
                   <View style={styles.generalCard}>
-                    <Text style={styles.sectionLabel}>Nghĩa thông thường:</Text>
+                    <Text style={styles.sectionLabel}>{t('components.wordContextGeneralMeaning')}</Text>
                     <Text style={styles.generalText}>{data.general_meaning}</Text>
                   </View>
                 ) : null}
@@ -249,7 +251,7 @@ export function WordContextModal({
                 {data.example_tw ? (
                   <View style={styles.exampleCard}>
                     <View style={styles.exampleHeader}>
-                      <Text style={styles.sectionLabel}>Ví dụ thực tế:</Text>
+                      <Text style={styles.sectionLabel}>{t('components.wordContextExample')}</Text>
                       <Pressable
                         onPress={() => speakChinese(data.example_tw!)}
                         hitSlop={8}
@@ -272,19 +274,19 @@ export function WordContextModal({
               <View style={styles.footer}>
                 {!isSaved && (
                   <View style={styles.topicSelectorRow}>
-                    <Text style={styles.topicSelectorLabel}>Chủ đề:</Text>
+                    <Text style={styles.topicSelectorLabel}>{t('components.wordContextTopicLabel')}</Text>
                     <Pressable
                       style={styles.topicSelectorBtn}
                       onPress={() => setShowTopicPicker(true)}
                     >
                       <Feather name="folder" size={13} color="#6366F1" />
                       <Text style={styles.topicSelectorBtnText}>
-                        {getTopic(selectedTopic).label}
+                        {getTopic(selectedTopic, appLanguage).label}
                       </Text>
                       {selectedTopic === aiSuggestedTopic && selectedTopic !== 'other' && (
                         <View style={styles.aiTagBadgeMini}>
                           <Feather name="zap" size={9} color="#6366F1" />
-                          <Text style={styles.aiTagBadgeMiniText}>AI gợi ý</Text>
+                          <Text style={styles.aiTagBadgeMiniText}>{t('components.topicPickerAiBadge')}</Text>
                         </View>
                       )}
                       <Feather name="chevron-down" size={13} color="#64748B" />
@@ -303,7 +305,7 @@ export function WordContextModal({
                     color={isSaved ? '#047857' : '#FFFFFF'}
                   />
                   <Text style={[styles.saveBtnText, isSaved && styles.saveBtnTextSaved]}>
-                    {isSaved ? 'Đã lưu trong kho từ' : 'Lưu từ / đoạn này vào kho từ'}
+                    {isSaved ? t('components.wordContextSavedBtn') : t('components.wordContextSaveBtn')}
                   </Text>
                 </Pressable>
               </View>

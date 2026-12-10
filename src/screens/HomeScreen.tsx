@@ -29,8 +29,10 @@ import { getField } from '../constants/fields';
 import { speakChinese } from '../utils/speak';
 import { COLORS } from '../theme/tokens';
 import { AISentenceItem, VocabularyItem } from '../types';
+import { useTranslation } from '../i18n';
 
 export function HomeScreen() {
+  const { appLanguage, t } = useTranslation();
   const isFocused = useIsFocused();
   const isScrollLocked = useScrollLockStore((s) => s.isScrollLocked);
   const { state: mascotState, message, setState: setMascotState } = useMascotStore();
@@ -50,7 +52,7 @@ export function HomeScreen() {
   useEffect(() => {
     loadVocabulary();
     loadStats();
-    setMascotState('idle', getRandomPhrase('idle'));
+    setMascotState('idle', getRandomPhrase('idle', appLanguage));
   }, []);
 
   useEffect(() => {
@@ -136,34 +138,34 @@ export function HomeScreen() {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         setMascotState(
           'eureka',
-          `Đã lưu ${savedSentencesCount} câu và ${savedTermsCount} thuật ngữ.`
+          t('home.savedSummary', { sentences: savedSentencesCount, terms: savedTermsCount })
         );
       } else {
-        setMascotState('confused', 'Các nội dung này đã có sẵn trong kho.');
+        setMascotState('confused', t('home.alreadySaved'));
       }
 
       setTranscribedText('');
       setPasteText('');
       setShowPasteInput(false);
-      setTimeout(() => setMascotState('idle', getRandomPhrase('idle')), 5000);
+      setTimeout(() => setMascotState('idle', getRandomPhrase('idle', appLanguage)), 5000);
     },
-    [field, loadVocabulary, loadStats, setMascotState, transcribedText]
+    [appLanguage, field, loadVocabulary, loadStats, setMascotState, t, transcribedText]
   );
 
   const handleRecordingComplete = useCallback(
     async (uri: string, durationMs: number) => {
       if (durationMs < 500) {
-        setMascotState('confused', 'Ngắn quá, sư phụ nói dài hơn chút nhé.');
+        setMascotState('confused', t('home.tooShort'));
         return;
       }
-      const online = await ensureOnline('Phân tích giọng nói');
+      const online = await ensureOnline(t('home.voiceAnalyzeFeature'));
       if (!online) {
-        setMascotState('idle', getRandomPhrase('idle'));
+        setMascotState('idle', getRandomPhrase('idle', appLanguage));
         return;
       }
       setIsProcessing(true);
       setPendingItems(null);
-      setMascotState('processing', getRandomPhrase('processing'));
+      setMascotState('processing', getRandomPhrase('processing', appLanguage));
       try {
         const result = await processAudio(uri, field, durationMs);
         const spoken = result.transcribed_text?.trim() ?? '';
@@ -172,46 +174,46 @@ export function HomeScreen() {
 
         if (result.items && result.items.length > 0) {
           setPendingItems(result.items);
-          setMascotState('eureka', 'Đã phân tích xong! Hãy kiểm tra lại câu nhé.');
+          setMascotState('eureka', t('home.analyzedReady'));
         } else {
-          setMascotState('confused', 'Không nhận diện được câu nào.');
+          setMascotState('confused', t('home.noSentenceRecognized'));
         }
       } catch (err: any) {
-        setMascotState('confused', 'Có lỗi xảy ra, thử lại nhé.');
+        setMascotState('confused', t('home.genericErrorRetry'));
         if (err.message && err.message.includes('API Key')) {
           Alert.alert(
-            'Chưa có API Key',
-            'Bạn chưa thêm Gemini API Key. Bạn có muốn mở Cài đặt để thêm khóa miễn phí ngay không?',
+            t('home.missingKeyTitle'),
+            t('home.missingKeyMsg'),
             [
-              { text: 'Để sau', style: 'cancel' },
-              { text: 'Mở Cài đặt', onPress: () => setSettingsModalVisible(true) },
+              { text: t('home.laterBtn'), style: 'cancel' },
+              { text: t('home.openSettingsBtn'), onPress: () => setSettingsModalVisible(true) },
             ]
           );
         } else {
-          Alert.alert('Lỗi', err.message);
+          Alert.alert(t('common.error'), err.message);
         }
       } finally {
         setIsProcessing(false);
       }
     },
-    [field, setMascotState]
+    [appLanguage, field, setMascotState, t]
   );
 
   const handleRecordingStart = useCallback(() => {
-    setMascotState('listening', getRandomPhrase('listening'));
+    setMascotState('listening', getRandomPhrase('listening', appLanguage));
     setNewlyAdded([]);
     setPendingItems(null);
     setTranscribedText('');
     setAudioSource(null);
-  }, [setMascotState]);
+  }, [appLanguage, setMascotState]);
 
   const handleRecordingCancel = useCallback(() => {
-    setMascotState('idle', 'Không sao đâu, nói lại nhé sư phụ! 🦜');
+    setMascotState('idle', t('home.cancelRecMsg'));
     setTranscribedText('');
     setNewlyAdded([]);
     setPendingItems(null);
     setAudioSource(null);
-  }, [setMascotState]);
+  }, [setMascotState, t]);
 
   const togglePaste = useCallback(async () => {
     const next = !showPasteInput;
@@ -232,40 +234,40 @@ export function HomeScreen() {
     if (isProcessingRef.current) return;
     const text = pasteText.trim();
     if (!text) return;
-    const online = await ensureOnline('Phân tích câu');
+    const online = await ensureOnline(t('home.textAnalyzeFeature'));
     if (!online) return;
     isProcessingRef.current = true;
     setIsProcessing(true);
     setNewlyAdded([]);
     setPendingItems(null);
-    setMascotState('processing', getRandomPhrase('processing'));
+    setMascotState('processing', getRandomPhrase('processing', appLanguage));
     try {
       const result = await analyzeText(text, field);
       if (result.items && result.items.length > 0) {
         setPendingItems(result.items);
-        setMascotState('eureka', 'Đã phân tích xong! Hãy kiểm tra lại câu nhé.');
+        setMascotState('eureka', t('home.analyzedReady'));
       } else {
-        setMascotState('confused', 'Không tách được câu nào từ đoạn văn.');
+        setMascotState('confused', t('home.noSentenceExtracted'));
       }
     } catch (err: any) {
-      setMascotState('confused', 'Có lỗi xảy ra, thử lại nhé.');
+      setMascotState('confused', t('home.genericErrorRetry'));
       if (err.message && err.message.includes('API Key')) {
         Alert.alert(
-          'Chưa có API Key',
-          'Bạn chưa thêm Gemini API Key. Bạn có muốn mở Cài đặt để thêm khóa miễn phí ngay không?',
+          t('home.missingKeyTitle'),
+          t('home.missingKeyMsg'),
           [
-            { text: 'Để sau', style: 'cancel' },
-            { text: 'Mở Cài đặt', onPress: () => setSettingsModalVisible(true) },
+            { text: t('home.laterBtn'), style: 'cancel' },
+            { text: t('home.openSettingsBtn'), onPress: () => setSettingsModalVisible(true) },
           ]
         );
       } else {
-        Alert.alert('Lỗi', err.message);
+        Alert.alert(t('common.error'), err.message);
       }
     } finally {
       setIsProcessing(false);
       isProcessingRef.current = false;
     }
-  }, [pasteText, field, setMascotState]);
+  }, [appLanguage, pasteText, field, setMascotState, t]);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
@@ -278,7 +280,7 @@ export function HomeScreen() {
         >
           <View style={styles.screenHeader}>
             <View style={styles.screenHeaderLeft}>
-              <Text style={styles.screenTitle}>Học tập</Text>
+              <Text style={styles.screenTitle}>{t('home.title')}</Text>
             </View>
             <View style={styles.headerRightActions}>
               <Pressable
@@ -288,7 +290,7 @@ export function HomeScreen() {
               >
                 <Feather name="briefcase" size={12} color="#6366F1" />
                 <Text style={styles.fieldSelectorText} numberOfLines={1} ellipsizeMode="tail">
-                  {getField(field).label}
+                  {getField(field, undefined, appLanguage).label}
                 </Text>
                 <Feather name="chevron-down" size={12} color="#6366F1" />
               </Pressable>
@@ -312,7 +314,7 @@ export function HomeScreen() {
           {transcribedText && !isProcessing ? (
             <View style={styles.transcribedBox}>
               <View style={styles.transcribedHeaderRow}>
-                <Text style={styles.transcribedLabel}>Đã nhận diện:</Text>
+                <Text style={styles.transcribedLabel}>{t('home.transcribedLabel')}</Text>
                 {/[\u4e00-\u9fa5]/.test(transcribedText) && (
                   <Pressable
                     onPress={() => speakChinese(transcribedText)}
@@ -320,7 +322,7 @@ export function HomeScreen() {
                     style={styles.transcribedSpeakBtn}
                   >
                     <Feather name="volume-2" size={13} color="#6366F1" />
-                    <Text style={styles.transcribedSpeakText}>Phát âm</Text>
+                    <Text style={styles.transcribedSpeakText}>{t('home.speakBtn')}</Text>
                   </Pressable>
                 )}
               </View>
@@ -340,7 +342,7 @@ export function HomeScreen() {
           {isProcessing && (
             <View style={styles.processingRow}>
               <ActivityIndicator color="#6366F1" />
-              <Text style={styles.processingText}>Đang phân tích...</Text>
+              <Text style={styles.processingText}>{t('home.analyzingText')}</Text>
             </View>
           )}
 
@@ -374,7 +376,7 @@ export function HomeScreen() {
                     { color: audioSource === 'local' ? '#10B981' : '#6366F1' },
                   ]}
                 >
-                  {audioSource === 'local' ? 'Xử lý qua Laptop GPU' : 'Xử lý qua Gemini Cloud'}
+                  {audioSource === 'local' ? t('home.sourceGpu') : t('home.sourceCloud')}
                 </Text>
               </View>
             )}
@@ -383,7 +385,7 @@ export function HomeScreen() {
           <View style={styles.actionsRow}>
             <Pressable style={styles.pasteToggleBtn} onPress={togglePaste}>
               <Feather name="clipboard" size={14} color="#64748B" />
-              <Text style={styles.pasteToggleBtnText}>Dán văn bản</Text>
+              <Text style={styles.pasteToggleBtnText}>{t('home.pasteToggleBtn')}</Text>
             </Pressable>
           </View>
 
@@ -393,7 +395,7 @@ export function HomeScreen() {
                 style={styles.pasteInput}
                 value={pasteText}
                 onChangeText={setPasteText}
-                placeholder="Dán câu tiếng Việt, tiếng Anh hoặc tiếng Trung..."
+                placeholder={t('home.pastePlaceholder')}
                 placeholderTextColor="#94A3B8"
                 multiline
               />
@@ -405,7 +407,7 @@ export function HomeScreen() {
                 {isProcessing ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.pasteSubmitText}>Phân tích</Text>
+                  <Text style={styles.pasteSubmitText}>{t('home.analyzeBtn')}</Text>
                 )}
               </Pressable>
             </View>
@@ -414,7 +416,7 @@ export function HomeScreen() {
           {/* Thẻ vừa học được */}
           {newlyAdded.length > 0 && (
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Vừa học được</Text>
+              <Text style={styles.sectionTitle}>{t('home.newlyLearnedTitle')}</Text>
               {newlyAdded.map((item) => (
                 <FlashCard key={item.id} item={item} />
               ))}
@@ -424,7 +426,7 @@ export function HomeScreen() {
           {/* Danh sách từ gần đây */}
           {newlyAdded.length === 0 && !pendingItems && vocabulary.length > 0 && (
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Gần đây</Text>
+              <Text style={styles.sectionTitle}>{t('home.recentTitle')}</Text>
               <View style={styles.recentList}>
                 {vocabulary.slice(0, 3).map((item) => (
                   <FlashCard key={item.id} item={item} compact />
@@ -435,7 +437,7 @@ export function HomeScreen() {
 
           {vocabulary.length === 0 && !isProcessing && !pendingItems && newlyAdded.length === 0 && (
             <Text style={styles.emptyText}>
-              Chưa có nội dung nào. Hãy nói hoặc dán câu để bắt đầu học nhé!
+              {t('home.emptyState')}
             </Text>
           )}
         </ScrollView>

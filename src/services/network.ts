@@ -1,4 +1,5 @@
 import { Alert } from 'react-native';
+import { t } from '../i18n';
 import * as Network from 'expo-network';
 import { create } from 'zustand';
 
@@ -94,10 +95,10 @@ export async function ensureOnline(featureName?: string): Promise<boolean> {
   const { isConnected, isInternetReachable } = await checkNetworkStatus();
   if (!isConnected) {
     Alert.alert(
-      'Không có kết nối Internet',
+      t('services.networkOfflineTitle'),
       featureName
-        ? `Tính năng "${featureName}" cần kết nối mạng để hoạt động. Vui lòng kiểm tra Wi-Fi hoặc 4G/5G của bạn nhé.`
-        : 'Vui lòng kiểm tra lại kết nối Wi-Fi hoặc dữ liệu di động (4G/5G) để sử dụng tính năng này.'
+        ? t('services.networkOfflineFeature', { feature: featureName })
+        : t('services.networkOfflineGeneric')
     );
     return false;
   }

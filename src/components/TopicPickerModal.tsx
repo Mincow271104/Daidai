@@ -14,8 +14,9 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { Topic, getTopic } from '../constants/topics';
+import { Topic, getTopic, getTopicLabel } from '../constants/topics';
 import { getUserTopics, createUserTopic, deleteUserTopic } from '../database/repository';
+import { useTranslation } from '../i18n';
 
 interface TopicPickerModalProps {
   visible: boolean;
@@ -33,9 +34,11 @@ export function TopicPickerModal({
   onSelectTopic,
   onClose,
   aiSuggestedTopicKey,
-  title = 'Chọn chủ đề lưu kho',
+  title,
   scope,
 }: TopicPickerModalProps) {
+  const { appLanguage, t } = useTranslation();
+  const resolvedTitle = title || t('components.topicPickerTitleDefault');
   const [topics, setTopics] = useState<Topic[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [newLabel, setNewLabel] = useState('');
@@ -69,7 +72,7 @@ export function TopicPickerModal({
   const handleCreateNewTopic = async () => {
     const trimmed = newLabel.trim();
     if (!trimmed) {
-      Alert.alert('Thông báo', 'Vui lòng nhập tên chủ đề');
+      Alert.alert(t('common.notice'), t('components.topicPickerEmptyName'));
       return;
     }
     setIsSubmitting(true);
@@ -82,7 +85,7 @@ export function TopicPickerModal({
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       onClose();
     } catch (err: any) {
-      Alert.alert('Lỗi', err?.message || 'Không thể tạo chủ đề');
+      Alert.alert(t('common.error'), err?.message || t('components.topicPickerCreateFail'));
     } finally {
       setIsSubmitting(false);
     }
@@ -90,12 +93,12 @@ export function TopicPickerModal({
 
   const handleDeleteCustomTopic = (topic: Topic) => {
     Alert.alert(
-      'Xóa chủ đề',
-      `Bạn có chắc muốn xóa chủ đề "${topic.label}"? Các từ vựng thuộc chủ đề này sẽ được tự động chuyển về chủ đề "Khác".`,
+      t('components.topicPickerDeleteTitle'),
+      t('components.topicPickerDeleteMsg', { name: getTopicLabel(topic, appLanguage) }),
       [
-        { text: 'Hủy', style: 'cancel' },
+        { text: t('common.cancel'), style: 'cancel' },
         {
-          text: 'Xóa',
+          text: t('common.delete'),
           style: 'destructive',
           onPress: async () => {
             try {
@@ -106,7 +109,7 @@ export function TopicPickerModal({
               }
               await loadTopicsList();
             } catch (err: any) {
-              Alert.alert('Lỗi', err?.message || 'Không thể xóa chủ đề');
+              Alert.alert(t('common.error'), err?.message || t('components.topicPickerDeleteFail'));
             }
           },
         },
@@ -116,9 +119,9 @@ export function TopicPickerModal({
 
   if (!visible) return null;
 
-  const userCustomTopics = topics.filter((t) => !t.is_default);
-  const defaultTopics = topics.filter((t) => t.is_default);
-  const aiTopicInfo = aiSuggestedTopicKey ? getTopic(aiSuggestedTopicKey) : null;
+  const userCustomTopics = topics.filter((tItem) => !tItem.is_default);
+  const defaultTopics = topics.filter((tItem) => tItem.is_default);
+  const aiTopicInfo = aiSuggestedTopicKey ? getTopic(aiSuggestedTopicKey, appLanguage) : null;
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -133,7 +136,7 @@ export function TopicPickerModal({
           <View style={styles.header}>
             <View style={styles.headerLeft}>
               <Feather name="folder" size={18} color="#6366F1" />
-              <Text style={styles.headerTitle}>{title}</Text>
+              <Text style={styles.headerTitle}>{resolvedTitle}</Text>
             </View>
             <Pressable onPress={onClose} hitSlop={12} style={styles.closeBtn}>
               <Feather name="x" size={20} color="#94A3B8" />
@@ -151,13 +154,13 @@ export function TopicPickerModal({
             >
               <View style={styles.aiBannerLeft}>
                 <Feather name="zap" size={14} color="#6366F1" />
-                <Text style={styles.aiBannerLabel}>AI tự động gợi ý:</Text>
+                <Text style={styles.aiBannerLabel}>{t('components.topicPickerAiSuggested')}</Text>
                 <Text style={styles.aiBannerValue}>{aiTopicInfo.label}</Text>
               </View>
               {selectedTopicKey === aiTopicInfo.key ? (
                 <Feather name="check" size={16} color="#6366F1" />
               ) : (
-                <Text style={styles.aiBannerPickHint}>Chọn</Text>
+                <Text style={styles.aiBannerPickHint}>{t('components.topicPickerPick')}</Text>
               )}
             </Pressable>
           )}
@@ -168,7 +171,7 @@ export function TopicPickerModal({
               style={styles.createInput}
               value={newLabel}
               onChangeText={setNewLabel}
-              placeholder="Tạo chủ đề mới (vd: Ký túc xá, Gia công...)"
+              placeholder={t('components.topicPickerNewPlaceholder')}
               placeholderTextColor="#94A3B8"
               maxLength={30}
             />
@@ -185,7 +188,7 @@ export function TopicPickerModal({
               ) : (
                 <>
                   <Feather name="plus" size={14} color="#FFFFFF" />
-                  <Text style={styles.createBtnText}>Thêm</Text>
+                  <Text style={styles.createBtnText}>{t('components.topicPickerAddBtn')}</Text>
                 </>
               )}
             </Pressable>
@@ -195,7 +198,7 @@ export function TopicPickerModal({
           {isLoading ? (
             <View style={styles.loadingBox}>
               <ActivityIndicator color="#6366F1" size="small" />
-              <Text style={styles.loadingText}>Đang tải danh sách chủ đề...</Text>
+              <Text style={styles.loadingText}>{t('components.topicPickerLoading')}</Text>
             </View>
           ) : (
             <ScrollView
@@ -207,7 +210,7 @@ export function TopicPickerModal({
               {/* Mục Chủ đề người dùng tự tạo */}
               {userCustomTopics.length > 0 && (
                 <View style={styles.section}>
-                  <Text style={styles.sectionHeader}>Chủ đề tự tạo của bạn</Text>
+                  <Text style={styles.sectionHeader}>{t('components.topicPickerCustomSection')}</Text>
                   {userCustomTopics.map((topic) => {
                     const isSelected = selectedTopicKey === topic.key;
                     const isAiSuggested = aiSuggestedTopicKey === topic.key;
@@ -236,12 +239,12 @@ export function TopicPickerModal({
                             {topic.label}
                           </Text>
                           <View style={styles.customBadge}>
-                            <Text style={styles.customBadgeText}>Tự tạo</Text>
+                            <Text style={styles.customBadgeText}>{t('components.topicPickerCustomBadge')}</Text>
                           </View>
                           {isAiSuggested && (
                             <View style={styles.aiTagBadge}>
                               <Feather name="zap" size={10} color="#6366F1" />
-                              <Text style={styles.aiTagBadgeText}>AI gợi ý</Text>
+                              <Text style={styles.aiTagBadgeText}>{t('components.topicPickerAiBadge')}</Text>
                             </View>
                           )}
                         </View>
@@ -262,7 +265,7 @@ export function TopicPickerModal({
               {/* Mục Chủ đề mặc định */}
               {defaultTopics.length > 0 && (
                 <View style={styles.section}>
-                  <Text style={styles.sectionHeader}>Chủ đề cơ bản</Text>
+                  <Text style={styles.sectionHeader}>{t('components.topicPickerDefaultSection')}</Text>
                   {defaultTopics.map((topic) => {
                     const isSelected = selectedTopicKey === topic.key;
                     const isAiSuggested = aiSuggestedTopicKey === topic.key;
@@ -288,17 +291,17 @@ export function TopicPickerModal({
                             ]}
                             numberOfLines={1}
                           >
-                            {topic.label}
+                            {getTopicLabel(topic, appLanguage)}
                           </Text>
                           {topic.key === 'other' && (
                             <View style={styles.defaultBadge}>
-                              <Text style={styles.defaultBadgeText}>Mặc định</Text>
+                              <Text style={styles.defaultBadgeText}>{t('components.topicPickerDefaultBadge')}</Text>
                             </View>
                           )}
                           {isAiSuggested && (
                             <View style={styles.aiTagBadge}>
                               <Feather name="zap" size={10} color="#475569" />
-                              <Text style={styles.aiTagBadgeText}>AI gợi ý</Text>
+                              <Text style={styles.aiTagBadgeText}>{t('components.topicPickerAiBadge')}</Text>
                             </View>
                           )}
                         </View>

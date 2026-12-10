@@ -6,6 +6,20 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "locales": {
+      "vi": {
+        "ios": {
+          "NSMicrophoneUsageDescription": "DaiDai cần mic để nghe sư phụ nói thuật ngữ tiếng Anh rồi dạy lại tiếng Đài Loan!",
+          "NSCameraUsageDescription": "DaiDai không cần camera."
+        }
+      },
+      "en": {
+        "ios": {
+          "NSMicrophoneUsageDescription": "DaiDai needs microphone access to hear you speak and help you practice Taiwanese Mandarin.",
+          "NSCameraUsageDescription": "DaiDai does not require camera access."
+        }
+      }
+    },
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.daidai.app",

@@ -16,7 +16,7 @@ import {
   getUserTopics,
   deleteUserTopic,
 } from '../database/repository';
-import { Topic, TOPICS } from '../constants/topics';
+import { Topic, TOPICS, getTopicLabel } from '../constants/topics';
 import { TopicPickerModal } from '../components/TopicPickerModal';
 import { MoveTopicModal } from '../components/MoveTopicModal';
 import { ApiKeySettingsModal } from '../components/ApiKeySettingsModal';
@@ -24,8 +24,10 @@ import { VocabularyItem } from '../types';
 import { useScrollLockStore } from '../store/scrollLockStore';
 import { useVocabularyStore } from '../store/vocabularyStore';
 import { COLORS } from '../theme/tokens';
+import { useTranslation } from '../i18n';
 
 export function VocabScreen() {
+  const { appLanguage, t, tPlural } = useTranslation();
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
   const [movingItem, setMovingItem] = useState<VocabularyItem | null>(null);
   const isScrollLocked = useScrollLockStore((s) => s.isScrollLocked);
@@ -128,7 +130,7 @@ export function VocabScreen() {
                 ]}
               />
               <Text style={styles.statusText}>
-                {item.status !== 'review' ? 'Chưa đến hạn' : 'Cần ôn tập'}
+                {item.status !== 'review' ? t('vocab.notDueBadge') : t('vocab.dueBadge')}
               </Text>
             </View>
 
@@ -167,18 +169,18 @@ export function VocabScreen() {
         }
       />
     </View>
-  ), [handleToggleFavorite, handleDelete, loadData]);
+  ), [handleToggleFavorite, handleDelete, loadData, t]);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
       {/* Header màn hình chuẩn hóa */}
       <View style={styles.screenHeader}>
         <View style={styles.screenHeaderLeft}>
-          <Text style={styles.screenTitle}>Kho từ vựng</Text>
+          <Text style={styles.screenTitle}>{t('vocab.title')}</Text>
         </View>
         <View style={styles.headerRightActions}>
           <View style={styles.totalBadge}>
-            <Text style={styles.totalBadgeText}>{stats.total} từ</Text>
+            <Text style={styles.totalBadgeText}>{tPlural('common.wordCount', stats.total)}</Text>
           </View>
           <Pressable
             style={styles.settingsBtn}
@@ -205,7 +207,7 @@ export function VocabScreen() {
             color={activeTab === 'communication' ? '#6366F1' : '#64748B'}
           />
           <Text style={[styles.topTabText, activeTab === 'communication' && styles.topTabTextActive]}>
-            Giao tiếp
+            {t('vocab.tabComm')}
           </Text>
         </Pressable>
 
@@ -219,7 +221,7 @@ export function VocabScreen() {
             color={activeTab === 'domain' ? '#6366F1' : '#64748B'}
           />
           <Text style={[styles.topTabText, activeTab === 'domain' && styles.topTabTextActive]}>
-            Chuyên ngành
+            {t('vocab.tabDomain')}
           </Text>
         </Pressable>
       </View>
@@ -231,21 +233,21 @@ export function VocabScreen() {
           onPress={() => setFilter('all')}
         >
           <Text style={styles.statNumber}>{stats.total}</Text>
-          <Text style={styles.statLabel}>Tất cả</Text>
+          <Text style={styles.statLabel}>{t('vocab.statAll')}</Text>
         </Pressable>
         <Pressable
           style={[styles.statBox, filter === 'mastered' && styles.statBoxActive]}
           onPress={() => setFilter('mastered')}
         >
           <Text style={[styles.statNumber, { color: '#059669' }]}>{stats.mastered}</Text>
-          <Text style={styles.statLabel}>Chưa đến hạn</Text>
+          <Text style={styles.statLabel}>{t('vocab.statNotDue')}</Text>
         </Pressable>
         <Pressable
           style={[styles.statBox, filter === 'due' && styles.statBoxActive]}
           onPress={() => setFilter('due')}
         >
           <Text style={[styles.statNumber, { color: '#D97706' }]}>{stats.due}</Text>
-          <Text style={styles.statLabel}>Cần ôn</Text>
+          <Text style={styles.statLabel}>{t('vocab.statDue')}</Text>
         </Pressable>
       </View>
 
@@ -265,7 +267,7 @@ export function VocabScreen() {
             }}
           >
             <Feather name="plus" size={13} color="#4F46E5" />
-            <Text style={styles.createTopicChipText}>Tạo chủ đề</Text>
+            <Text style={styles.createTopicChipText}>{t('vocab.createTopicChip')}</Text>
           </Pressable>
 
           {/* Chip Tất cả chủ đề */}
@@ -277,7 +279,7 @@ export function VocabScreen() {
             }}
           >
             <Text style={[styles.topicChipText, selectedTopic === 'all' && styles.topicChipTextActive]}>
-              Tất cả ({items.length})
+              {t('vocab.allTopicsChip', { count: items.length })}
             </Text>
           </Pressable>
 
@@ -285,6 +287,7 @@ export function VocabScreen() {
           {topics.map((top) => {
             const isActive = selectedTopic === top.key;
             const count = items.filter((it) => (it.topic || 'other') === top.key).length;
+            const topicLabel = getTopicLabel(top, appLanguage);
             return (
               <Pressable
                 key={top.key}
@@ -301,12 +304,12 @@ export function VocabScreen() {
                   if (!top.is_default) {
                     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
                     Alert.alert(
-                      'Xóa chủ đề',
-                      `Bạn có muốn xóa chủ đề "${top.label}" không? Các từ thuộc chủ đề này sẽ được chuyển về "Khác".`,
+                      t('vocab.deleteTopicTitle'),
+                      t('vocab.deleteTopicMsg', { name: topicLabel }),
                       [
-                        { text: 'Hủy', style: 'cancel' },
+                        { text: t('common.cancel'), style: 'cancel' },
                         {
-                          text: 'Xóa',
+                          text: t('common.delete'),
                           style: 'destructive',
                           onPress: async () => {
                             await deleteUserTopic(top.key);
@@ -323,7 +326,7 @@ export function VocabScreen() {
                   <View style={[styles.customDot, isActive && styles.customDotActive]} />
                 )}
                 <Text style={[styles.topicChipText, isActive && styles.topicChipTextActive]}>
-                  {top.label} {count > 0 ? `(${count})` : ''}
+                  {topicLabel} {count > 0 ? `(${count})` : ''}
                 </Text>
               </Pressable>
             );
@@ -338,7 +341,11 @@ export function VocabScreen() {
           style={styles.searchInput}
           value={search}
           onChangeText={setSearch}
-          placeholder={activeTab === 'communication' ? 'Tìm kiếm câu giao tiếp...' : 'Tìm kiếm thuật ngữ...'}
+          placeholder={
+            activeTab === 'communication'
+              ? t('vocab.searchCommPlaceholder')
+              : t('vocab.searchDomainPlaceholder')
+          }
           placeholderTextColor="#94A3B8"
         />
         {search.length > 0 && (
@@ -357,10 +364,10 @@ export function VocabScreen() {
         <View style={styles.center}>
           <Text style={styles.emptyText}>
             {search
-              ? 'Không tìm thấy kết quả phù hợp'
+              ? t('vocab.emptySearch')
               : activeTab === 'communication'
-              ? 'Chưa có câu giao tiếp nào trong mục này'
-              : 'Chưa có thuật ngữ chuyên ngành nào trong mục này'}
+              ? t('vocab.emptyComm')
+              : t('vocab.emptyDomain')}
           </Text>
         </View>
       ) : (
@@ -387,7 +394,9 @@ export function VocabScreen() {
           setShowTopicManageModal(false);
           loadData();
         }}
-        title={`Quản lý & Tạo chủ đề (${activeTab === 'domain' ? 'Chuyên ngành' : 'Giao tiếp'})`}
+        title={t('vocab.manageTopicsTitle', {
+          scope: activeTab === 'domain' ? t('vocab.tabDomain') : t('vocab.tabComm'),
+        })}
       />
 
       {/* Modal Di chuyển từ vựng giữa các chủ đề & tab */}

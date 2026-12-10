@@ -50,3 +50,9 @@ execFileSync(process.execPath, ['--test', 'tests/bilingual_b1_foundation_test.mj
   cwd: root,
   stdio: 'inherit',
 });
+
+console.log('=== Running Bilingual B2 UI Localization Suite ===');
+execFileSync(process.execPath, ['--test', 'tests/bilingual_b2_ui_test.mjs'], {
+  cwd: root,
+  stdio: 'inherit',
+});

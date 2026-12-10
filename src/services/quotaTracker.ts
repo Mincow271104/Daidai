@@ -1,5 +1,6 @@
 import { getDatabase, initDatabase } from '../database/schema';
 import { sendQuotaWarningNotification } from './notifications';
+import { t } from '../i18n';
 import { getKeyFingerprint, isKeyFingerprint } from '../utils/keyFingerprint';
 
 // ─── Advisory Local Quota Estimates (actual limits vary by model & Google AI Studio tier) ──
@@ -489,8 +490,8 @@ export function checkAndNotifyLastKeyQuota(allKeys: string[], activeKey: string)
   if (quota.status === 'exhausted_rpm') {
     lastWarningNotificationTime = now;
     sendQuotaWarningNotification(
-      'Hạn mức API Key tạm ngưng',
-      `Khóa API cuối cùng của bạn đã chạm giới hạn phút (sẽ hồi phục sau ${quota.rpmResetSeconds}s). Vui lòng thêm API Key dự phòng trong Cài đặt để không bị gián đoạn.`
+      t('notifications.quotaRpmTitle'),
+      t('notifications.quotaRpmBody', { seconds: quota.rpmResetSeconds })
     ).catch(() => {});
     return;
   }
@@ -499,8 +500,8 @@ export function checkAndNotifyLastKeyQuota(allKeys: string[], activeKey: string)
   if (quota.status === 'exhausted_daily') {
     lastWarningNotificationTime = now;
     sendQuotaWarningNotification(
-      'Hạn mức API Key đã hết',
-      `Khóa API cuối cùng đã dùng hết 1.500 lượt hôm nay (hồi phục lúc ${quota.dailyResetTime}). Vui lòng thêm API Key mới trong Cài đặt.`
+      t('notifications.quotaDailyTitle'),
+      t('notifications.quotaDailyBody', { resetTime: quota.dailyResetTime })
     ).catch(() => {});
     return;
   }
@@ -509,8 +510,11 @@ export function checkAndNotifyLastKeyQuota(allKeys: string[], activeKey: string)
   if (quota.rpmRemaining <= 2 || quota.rpdRemaining <= 50) {
     lastWarningNotificationTime = now;
     sendQuotaWarningNotification(
-      'Hạn mức API Key sắp hết',
-      `Khóa API cuối cùng chỉ còn ${quota.rpmRemaining}/15 lượt trong phút này (${quota.rpdRemaining}/1.500 lượt ngày). Bạn hãy thêm API Key mới để đảm bảo dịch thuật liên tục.`
+      t('notifications.quotaLowTitle'),
+      t('notifications.quotaLowBody', {
+        rpm: quota.rpmRemaining,
+        rpd: quota.rpdRemaining,
+      })
     ).catch(() => {});
   }
 }

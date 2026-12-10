@@ -46,27 +46,10 @@ import { speakChinese } from '../utils/speak';
 import { cleanChineseText } from '../utils/similarity';
 import { cleanupTransientAudioFile } from '../utils/recorderLifecycle';
 import { SpeechRegister } from '../services/conversationContext';
-
-function formatSessionTime(timestamp: number): string {
-  const date = new Date(timestamp);
-  const now = new Date();
-  const isToday =
-    date.getDate() === now.getDate() &&
-    date.getMonth() === now.getMonth() &&
-    date.getFullYear() === now.getFullYear();
-
-  const hours = date.getHours().toString().padStart(2, '0');
-  const minutes = date.getMinutes().toString().padStart(2, '0');
-
-  if (isToday) {
-    return `Hôm nay ${hours}:${minutes}`;
-  }
-  const day = date.getDate().toString().padStart(2, '0');
-  const month = (date.getMonth() + 1).toString().padStart(2, '0');
-  return `${day}/${month} ${hours}:${minutes}`;
-}
+import { formatRelativeSessionTime, useTranslation } from '../i18n';
 
 export function ConversationScreen() {
+  const { appLanguage, t, tPlural } = useTranslation();
   const isScrollLocked = useScrollLockStore((s) => s.isScrollLocked);
   const field = useFieldStore((s) => s.field);
   const recordingSenderRef = useRef<'me' | 'partner' | null>(null);
@@ -277,7 +260,7 @@ export function ConversationScreen() {
     durationMs: number,
     sender: 'me' | 'partner'
   ) => {
-    const online = await ensureOnline('Dịch hội thoại');
+    const online = await ensureOnline(t('conversation.translateFeature'));
     if (!online) return;
     setIsProcessing(true);
     try {
@@ -297,7 +280,7 @@ export function ConversationScreen() {
       }
 
       if (!spokenText) {
-        throw new Error('Không nhận diện được giọng nói. Hãy nói to và thử lại nhé!');
+        throw new Error(t('conversation.noSpeechError'));
       }
 
       // 2. PASS 1: Dịch Siêu Tốc (~0.5s - 0.7s) với ngữ cảnh tối đa 2 lượt trong 5 phút + register
@@ -462,7 +445,7 @@ export function ConversationScreen() {
         {/* Hàng 1: Tiêu đề & Quản lý phiên + Nút Cài đặt ở góc phải ngoài cùng */}
         <View style={styles.headerTopRow}>
           <View style={styles.screenHeaderLeft}>
-            <Text style={styles.screenTitle} numberOfLines={1}>Hội thoại</Text>
+            <Text style={styles.screenTitle} numberOfLines={1}>{t('conversation.title')}</Text>
             {sourceBadge ? (
               <View style={styles.sourceBadge}>
                 <Feather
@@ -485,7 +468,7 @@ export function ConversationScreen() {
               hitSlop={8}
             >
               <Feather name="plus" size={14} color="#6366F1" />
-              <Text style={styles.newChatText}>Mới</Text>
+              <Text style={styles.newChatText}>{t('conversation.newBtn')}</Text>
             </Pressable>
 
             {/* Nút Lịch sử phiên */}
@@ -531,7 +514,7 @@ export function ConversationScreen() {
           >
             <Feather name="briefcase" size={13} color="#6366F1" />
             <Text style={styles.fieldSelectorText} numberOfLines={1} ellipsizeMode="tail">
-              {getField(field).label}
+              {getField(field, undefined, appLanguage).label}
             </Text>
             <Feather name="chevron-down" size={12} color="#6366F1" />
           </Pressable>
@@ -548,7 +531,7 @@ export function ConversationScreen() {
                 }}
               >
                 <Text style={[styles.registerBtnText, speechRegister === 'polite' && styles.registerBtnTextActive]}>
-                  Lịch sự
+                  {t('conversation.registerPolite')}
                 </Text>
               </Pressable>
               <Pressable
@@ -560,7 +543,7 @@ export function ConversationScreen() {
                 }}
               >
                 <Text style={[styles.registerBtnText, speechRegister === 'casual' && styles.registerBtnTextActive]}>
-                  Thân mật
+                  {t('conversation.registerCasual')}
                 </Text>
               </Pressable>
             </View>
@@ -580,7 +563,7 @@ export function ConversationScreen() {
                 color={isSplitScreen ? '#FFFFFF' : '#6366F1'}
               />
               <Text style={[styles.splitModeBadgeText, isSplitScreen && styles.splitModeBadgeTextActive]}>
-                {isSplitScreen ? 'Chat dọc' : 'Trực diện'}
+                {isSplitScreen ? t('conversation.modeList') : t('conversation.modeSplit')}
               </Text>
             </Pressable>
           </View>
@@ -595,7 +578,7 @@ export function ConversationScreen() {
             <View style={styles.splitInvertedWrapper}>
               <View style={styles.splitHeaderBar}>
                 <View style={styles.splitRoleBadge}>
-                  <Text style={styles.splitRoleBadgeText}>Đối tác</Text>
+                  <Text style={styles.splitRoleBadgeText}>{t('conversation.splitPartnerRole')}</Text>
                 </View>
                 {latestTw ? (
                   <Pressable
@@ -662,7 +645,7 @@ export function ConversationScreen() {
               hitSlop={6}
             >
               <Feather name="minimize-2" size={12} color="#475569" />
-              <Text style={styles.splitExitText}>Thoát trực diện</Text>
+              <Text style={styles.splitExitText}>{t('conversation.splitExitBtn')}</Text>
             </Pressable>
             <View style={styles.splitDividerLine} />
           </View>
@@ -671,7 +654,7 @@ export function ConversationScreen() {
           <View style={styles.splitMeHalf}>
             <View style={styles.splitHeaderBar}>
               <View style={styles.splitRoleBadge}>
-                <Text style={styles.splitRoleBadgeText}>Tôi</Text>
+                <Text style={styles.splitRoleBadgeText}>{t('conversation.splitMeRole')}</Text>
               </View>
               {latestTw ? (
                 <Pressable
@@ -693,13 +676,13 @@ export function ConversationScreen() {
                   {latestTw ? (
                     <Text style={styles.splitTwPreviewText}>
                       {latestMsg?.sender === 'partner'
-                        ? `🗣️ Đối tác nói: ${latestTw}`
-                        : `👉 Dịch tiếng Đài: ${latestTw}`}
+                        ? t('conversation.splitPartnerSaid', { tw: latestTw })
+                        : t('conversation.splitTranslatedTw', { tw: latestTw })}
                     </Text>
                   ) : null}
                 </>
               ) : (
-                <Text style={styles.splitPlaceholderText}>Chạm mic để nói...</Text>
+                <Text style={styles.splitPlaceholderText}>{t('conversation.splitMePlaceholder')}</Text>
               )}
             </ScrollView>
 
@@ -727,8 +710,8 @@ export function ConversationScreen() {
                 />
                 <Text style={styles.splitMicBtnLabel}>
                   {recorder.isRecording && recordingSender === 'me'
-                    ? `Dừng (${recorder.duration}s)`
-                    : 'Tôi nói'}
+                    ? t('conversation.splitStopBtn', { seconds: recorder.duration })
+                    : t('conversation.splitMeBtn')}
                 </Text>
               </Pressable>
             </View>
@@ -750,10 +733,9 @@ export function ConversationScreen() {
             <View style={styles.emptyIconWrap}>
               <Feather name="message-circle" size={36} color="#6366F1" />
             </View>
-            <Text style={styles.emptyTitle}>Bắt đầu cuộc trò chuyện!</Text>
+            <Text style={styles.emptyTitle}>{t('conversation.emptyTitle')}</Text>
             <Text style={styles.emptyText}>
-              Bấm nút tím để nói tiếng Việt/Anh, hoặc bấm nút xanh để người Đài Loan nói tiếng Trung.
-              Mọi câu đối thoại sẽ được lưu để bạn học lại sau này!
+              {t('conversation.emptySubtitle')}
             </Text>
           </View>
         )}
@@ -774,7 +756,7 @@ export function ConversationScreen() {
                 {/* Sender Tag */}
                 <View style={styles.bubbleTagRow}>
                   <Text style={[styles.senderTagText, isMe ? styles.tagMe : styles.tagPartner]}>
-                    {isMe ? 'Tôi nói' : 'Họ nói'}
+                    {isMe ? t('conversation.senderMe') : t('conversation.senderPartner')}
                   </Text>
                 </View>
 
@@ -810,25 +792,25 @@ export function ConversationScreen() {
                     <View style={styles.bubbleTermsHeader}>
                       <Feather name="briefcase" size={12} color="#6366F1" />
                       <Text style={styles.bubbleTermsTitle}>
-                        Thuật ngữ ({getField(msg.field || 'it').label}):
+                        {t('conversation.termsPrefix', { field: getField(msg.field || 'it', undefined, appLanguage).label })}
                       </Text>
                     </View>
-                    {msg.terms.map((t, idx) => {
-                      const isSaved = savedTermKeys.has(t.original_term.toLowerCase());
+                    {msg.terms.map((term, idx) => {
+                      const isSaved = savedTermKeys.has(term.original_term.toLowerCase());
                       return (
                         <View key={idx} style={styles.termItemRow}>
                           <View style={styles.termItemInfo}>
                             <View style={styles.termItemTwRow}>
-                              <Text style={styles.termItemTw}>{t.tw_traditional}</Text>
-                              <Text style={styles.termItemPinyin}>({t.pinyin})</Text>
+                              <Text style={styles.termItemTw}>{term.tw_traditional}</Text>
+                              <Text style={styles.termItemPinyin}>({term.pinyin})</Text>
                             </View>
                             <Text style={styles.termItemEn} numberOfLines={2}>
-                              {t.original_term}{t.vi ? ` • ${t.vi}` : ''}
+                              {term.original_term}{term.vi ? ` • ${term.vi}` : ''}
                             </Text>
                           </View>
                           <Pressable
                             style={[styles.termSaveBtn, isSaved && styles.termSaveBtnActive]}
-                            onPress={() => handleSaveTerm(t, msg.field)}
+                            onPress={() => handleSaveTerm(term, msg.field)}
                             hitSlop={6}
                           >
                             <Feather
@@ -842,7 +824,7 @@ export function ConversationScreen() {
                                 isSaved && styles.termSaveBtnTextActive,
                               ]}
                             >
-                              {isSaved ? 'Đã lưu' : 'Lưu từ'}
+                              {isSaved ? t('conversation.termSaved') : t('conversation.termSave')}
                             </Text>
                           </Pressable>
                         </View>
@@ -860,7 +842,7 @@ export function ConversationScreen() {
                     hitSlop={8}
                   >
                     <Feather name="volume-2" size={15} color="#6366F1" />
-                    <Text style={styles.actionBtnLabel}>Phát âm</Text>
+                    <Text style={styles.actionBtnLabel}>{t('conversation.speakBtn')}</Text>
                   </Pressable>
 
                   {/* Nút lưu câu để học */}
@@ -880,7 +862,7 @@ export function ConversationScreen() {
                         msg.is_saved === 1 && { color: '#047857', fontWeight: '700' },
                       ]}
                     >
-                      {msg.is_saved === 1 ? 'Đã lưu' : 'Lưu học'}
+                      {msg.is_saved === 1 ? t('conversation.termSaved') : t('conversation.saveStudyBtn')}
                     </Text>
                   </Pressable>
 
@@ -892,7 +874,7 @@ export function ConversationScreen() {
                   >
                     <Feather name="flag" size={14} color="#EF4444" />
                     <Text style={[styles.actionBtnLabel, { color: '#DC2626' }]}>
-                      Góp ý bản xứ
+                      {t('conversation.nativeFeedbackBtn')}
                     </Text>
                   </Pressable>
                 </View>
@@ -904,7 +886,7 @@ export function ConversationScreen() {
         {isProcessing && (
           <View style={styles.processingBubble}>
             <ActivityIndicator size="small" color="#6366F1" />
-            <Text style={styles.processingText}>Đang nhận diện & dịch câu...</Text>
+            <Text style={styles.processingText}>{t('conversation.translatingText')}</Text>
           </View>
         )}
       </ScrollView>
@@ -915,7 +897,10 @@ export function ConversationScreen() {
           <View style={styles.activeRecordingStatusRow}>
             <View style={styles.pulseDot} />
             <Text style={styles.activeRecordingSenderLabel}>
-              Đang nghe: {recordingSender === 'me' ? 'Tôi nói' : 'Họ nói'} • {recorder.duration}s
+              {t('conversation.listeningHeader', {
+                sender: recordingSender === 'me' ? t('conversation.senderMe') : t('conversation.senderPartner'),
+                seconds: recorder.duration,
+              })}
             </Text>
           </View>
 
@@ -927,7 +912,7 @@ export function ConversationScreen() {
               hitSlop={8}
             >
               <Feather name="x-circle" size={18} color="#EF4444" />
-              <Text style={styles.cancelRecordBtnText}>✕ Hủy / Nói lại</Text>
+              <Text style={styles.cancelRecordBtnText}>{t('conversation.cancelRecordBtn')}</Text>
             </Pressable>
 
             {/* Nút Dừng & Dịch ngay */}
@@ -940,7 +925,7 @@ export function ConversationScreen() {
               hitSlop={8}
             >
               <Feather name="check" size={18} color="#FFFFFF" />
-              <Text style={styles.finishRecordBtnText}>Dừng & Dịch ngay</Text>
+              <Text style={styles.finishRecordBtnText}>{t('conversation.finishRecordBtn')}</Text>
             </Pressable>
           </View>
         </View>
@@ -954,8 +939,8 @@ export function ConversationScreen() {
           >
             <Feather name="mic" size={22} color="#FFFFFF" />
             <View style={styles.micLabelWrap}>
-              <Text style={styles.micMainLabel}>Tôi nói</Text>
-              <Text style={styles.micSubLabel}>Việt / Anh</Text>
+              <Text style={styles.micMainLabel}>{t('conversation.micMeLabel')}</Text>
+              <Text style={styles.micSubLabel}>{t('conversation.micMeSub')}</Text>
             </View>
           </Pressable>
 
@@ -967,8 +952,8 @@ export function ConversationScreen() {
           >
             <Feather name="user" size={22} color="#FFFFFF" />
             <View style={styles.micLabelWrap}>
-              <Text style={styles.micMainLabel}>Họ nói</Text>
-              <Text style={styles.micSubLabel}>中文 (Đài Loan)</Text>
+              <Text style={styles.micMainLabel}>{t('conversation.micPartnerLabel')}</Text>
+              <Text style={styles.micSubLabel}>{t('conversation.micPartnerSub')}</Text>
             </View>
           </Pressable>
         </View>
@@ -1000,7 +985,7 @@ export function ConversationScreen() {
             <View style={styles.historyHeader}>
               <View style={styles.historyHeaderLeft}>
                 <Feather name="clock" size={18} color="#475569" />
-                <Text style={styles.historyTitle}>Lịch sử đối thoại</Text>
+                <Text style={styles.historyTitle}>{t('conversation.historyTitle')}</Text>
                 <View style={styles.historyBadge}>
                   <Text style={styles.historyBadgeText}>{sessions.length}/5</Text>
                 </View>
@@ -1014,13 +999,13 @@ export function ConversationScreen() {
             </View>
 
             <Text style={styles.historySubtitle}>
-              Tối đa 5 phiên đối thoại gần nhất được lưu tự động:
+              {t('conversation.historySubtitle')}
             </Text>
 
             <ScrollView style={styles.historyListScroll} showsVerticalScrollIndicator={false}>
               {sessions.length === 0 ? (
                 <View style={styles.historyEmpty}>
-                  <Text style={styles.historyEmptyText}>Chưa có phiên hội thoại nào.</Text>
+                  <Text style={styles.historyEmptyText}>{t('conversation.historyEmpty')}</Text>
                 </View>
               ) : (
                 sessions.map((s) => {
@@ -1044,16 +1029,19 @@ export function ConversationScreen() {
                             style={[styles.sessionTitle, isActive && styles.sessionTitleActive]}
                             numberOfLines={1}
                           >
-                            {s.title || 'Cuộc đối thoại'}
+                            {s.title || t('conversation.sessionDefaultTitle')}
                           </Text>
                           {isActive && (
                             <View style={styles.activeTag}>
-                              <Text style={styles.activeTagText}>Hiện tại</Text>
+                              <Text style={styles.activeTagText}>{t('conversation.sessionCurrentBadge')}</Text>
                             </View>
                           )}
                         </View>
                         <Text style={styles.sessionMeta}>
-                          {s.turn_count} lượt nói • {formatSessionTime(s.updated_at)}
+                          {t('conversation.sessionMeta', {
+                            turns: tPlural('common.turnCount', s.turn_count),
+                            time: formatRelativeSessionTime(s.updated_at, appLanguage),
+                          })}
                         </Text>
                       </View>
                       <Pressable
@@ -1074,7 +1062,7 @@ export function ConversationScreen() {
               onPress={handleStartNewSession}
             >
               <Feather name="plus" size={18} color="#FFFFFF" />
-              <Text style={styles.startNewSessionBtnText}>Bắt đầu hội thoại mới</Text>
+              <Text style={styles.startNewSessionBtnText}>{t('conversation.startNewSessionBtn')}</Text>
             </Pressable>
           </View>
         </View>

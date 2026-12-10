@@ -1,3 +1,7 @@
+import { translate, TranslationKey } from '../i18n';
+import { AppLanguage } from '../i18n/types';
+import { getRuntimeAppLanguage } from '../i18n/runtime';
+
 export interface Field {
   key: string;
   label: string;
@@ -19,6 +23,8 @@ export const FIELDS: Field[] = [
   { key: 'education', label: 'Giáo dục', prompt: 'education and teaching' },
 ];
 
+export const BUILTIN_FIELD_KEYS = new Set(FIELDS.map((f) => f.key));
+
 export const DEFAULT_FIELD = 'daily';
 
 let customFieldsCache: Field[] = [];
@@ -27,9 +33,33 @@ export function setCustomFieldsCache(fields: Field[]): void {
   customFieldsCache = fields;
 }
 
-export function getField(key: string, customFields?: Field[]): Field {
+export function getFieldLabel(
+  key: string,
+  lang: AppLanguage = getRuntimeAppLanguage(),
+  customFields?: Field[]
+): string {
+  if (BUILTIN_FIELD_KEYS.has(key)) {
+    return translate(lang, `catalogs.fields.${key}.label` as TranslationKey);
+  }
   const list = customFields || customFieldsCache;
-  const found = FIELDS.find((f) => f.key === key) || list.find((f) => f.key === key);
+  const custom = list.find((f) => f.key === key);
+  return custom ? custom.label : key;
+}
+
+export function getField(
+  key: string,
+  customFields?: Field[],
+  lang: AppLanguage = getRuntimeAppLanguage()
+): Field {
+  const list = customFields || customFieldsCache;
+  const builtin = FIELDS.find((f) => f.key === key);
+  if (builtin) {
+    return {
+      ...builtin,
+      label: getFieldLabel(key, lang, list),
+    };
+  }
+  const found = list.find((f) => f.key === key);
   if (found) return found;
   return { key, label: key, prompt: key };
 }

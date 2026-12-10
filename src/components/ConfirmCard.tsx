@@ -12,6 +12,7 @@ import { WordContextModal } from './WordContextModal';
 import { TopicPickerModal } from './TopicPickerModal';
 import { useVocabularyStore } from '../store/vocabularyStore';
 import { useScrollLockStore } from '../store/scrollLockStore';
+import { useTranslation } from '../i18n';
 
 interface ConfirmCardProps {
   items: AISentenceItem[];
@@ -25,6 +26,7 @@ interface ConfirmCardProps {
 }
 
 export function ConfirmCard({ items, onConfirm, onCancel, fieldKey }: ConfirmCardProps) {
+  const { appLanguage, t } = useTranslation();
   const isScrollLocked = useScrollLockStore((s) => s.isScrollLocked);
   const { loadVocabulary, loadStats } = useVocabularyStore();
   const [activeTopicPickerIndex, setActiveTopicPickerIndex] = useState<number | null>(null);
@@ -97,7 +99,7 @@ export function ConfirmCard({ items, onConfirm, onCancel, fieldKey }: ConfirmCar
       <View style={styles.header}>
         <View style={styles.headerLeft}>
           <Feather name="check-circle" size={18} color="#6366F1" />
-          <Text style={styles.headerTitle}>Xác nhận nội dung trước khi lưu</Text>
+          <Text style={styles.headerTitle}>{t('components.confirmCardTitle')}</Text>
         </View>
         <Pressable onPress={onCancel} hitSlop={10}>
           <Feather name="x" size={18} color="#94A3B8" />
@@ -105,7 +107,7 @@ export function ConfirmCard({ items, onConfirm, onCancel, fieldKey }: ConfirmCar
       </View>
 
       <Text style={styles.headerSubtitle}>
-        Kiểm tra câu và chọn thuật ngữ chuyên ngành bạn muốn lưu vào kho:
+        {t('components.confirmCardSubtitle')}
       </Text>
 
       <ScrollView
@@ -116,7 +118,7 @@ export function ConfirmCard({ items, onConfirm, onCancel, fieldKey }: ConfirmCar
         showsVerticalScrollIndicator={false}
       >
         {editedItems.map((item, idx) => {
-          const topic = getTopic(item.topic);
+          const topic = getTopic(item.topic, appLanguage);
           return (
             <View key={idx} style={styles.itemBox}>
               {/* Header câu: Chủ đề + Loa */}
@@ -139,7 +141,7 @@ export function ConfirmCard({ items, onConfirm, onCancel, fieldKey }: ConfirmCar
                   hitSlop={6}
                 >
                   <Feather name="volume-2" size={13} color="#6366F1" />
-                  <Text style={styles.speakerBtnText}>Phát âm</Text>
+                  <Text style={styles.speakerBtnText}>{t('components.confirmCardSpeak')}</Text>
                 </Pressable>
               </View>
 
@@ -161,7 +163,7 @@ export function ConfirmCard({ items, onConfirm, onCancel, fieldKey }: ConfirmCar
                   <View style={styles.naturalConfirmTagRow}>
                     <View style={styles.naturalConfirmTagLeft}>
                       <Feather name="zap" size={13} color="#B45309" />
-                      <Text style={styles.naturalConfirmTagText}>Khẩu ngữ tự nhiên bản xứ</Text>
+                      <Text style={styles.naturalConfirmTagText}>{t('components.confirmCardNaturalTag')}</Text>
                     </View>
                     <Pressable
                       style={styles.naturalSpeakerBtn}
@@ -169,7 +171,7 @@ export function ConfirmCard({ items, onConfirm, onCancel, fieldKey }: ConfirmCar
                       hitSlop={6}
                     >
                       <Feather name="volume-2" size={12} color="#B45309" />
-                      <Text style={styles.naturalSpeakerBtnText}>Phát âm</Text>
+                      <Text style={styles.naturalSpeakerBtnText}>{t('components.confirmCardSpeak')}</Text>
                     </Pressable>
                   </View>
                   <ClickableSentence
@@ -189,7 +191,7 @@ export function ConfirmCard({ items, onConfirm, onCancel, fieldKey }: ConfirmCar
 
               {/* Ô chỉnh sửa câu tiếng Anh */}
               <View style={styles.enInputWrap}>
-                <Text style={styles.inputLabel}>Tiếng Anh:</Text>
+                <Text style={styles.inputLabel}>{t('components.confirmCardEnLabel')}</Text>
                 <TextInput
                   style={styles.enInput}
                   value={item.sentence_en}
@@ -199,7 +201,7 @@ export function ConfirmCard({ items, onConfirm, onCancel, fieldKey }: ConfirmCar
               </View>
 
               {/* Nghĩa tiếng Việt */}
-              <Text style={styles.viText}>Tiếng Việt: {item.vi}</Text>
+              <Text style={styles.viText}>{t('components.confirmCardViLabel', { vi: item.vi })}</Text>
 
               {/* Tùy chọn lưu cả câu (chỉ hiển thị khi câu có thuật ngữ cần bóc tách) */}
               {item.terms.length > 0 && (
@@ -222,11 +224,11 @@ export function ConfirmCard({ items, onConfirm, onCancel, fieldKey }: ConfirmCar
                         saveSentenceIndices.has(idx) && styles.saveSentenceTextChecked,
                       ]}
                     >
-                      Đồng thời lưu cả câu vào kho giao tiếp
+                      {t('components.confirmCardSaveSentence')}
                     </Text>
                     {!saveSentenceIndices.has(idx) && (
                       <Text style={styles.saveSentenceSubText}>
-                        (Chỉ trích xuất các thuật ngữ bên dưới vào kho chuyên ngành)
+                        {t('components.confirmCardSaveTermsOnly')}
                       </Text>
                     )}
                   </View>
@@ -236,7 +238,7 @@ export function ConfirmCard({ items, onConfirm, onCancel, fieldKey }: ConfirmCar
               {/* Danh sách thuật ngữ chuyên ngành phát hiện được */}
               {item.terms.length > 0 && (
                 <View style={styles.termsSection}>
-                  <Text style={styles.termsLabel}>Thuật ngữ chuyên ngành phát hiện:</Text>
+                  <Text style={styles.termsLabel}>{t('components.confirmCardTermsLabel')}</Text>
                   {item.terms.map((t, tIdx) => {
                     const isChecked = selectedTerms.has(t.original_term.toLowerCase());
                     return (
@@ -280,11 +282,11 @@ export function ConfirmCard({ items, onConfirm, onCancel, fieldKey }: ConfirmCar
       {/* Nút bấm hành động */}
       <View style={styles.actionsRow}>
         <Pressable style={styles.cancelBtn} onPress={onCancel}>
-          <Text style={styles.cancelBtnText}>Bỏ qua</Text>
+          <Text style={styles.cancelBtnText}>{t('components.confirmCardSkipBtn')}</Text>
         </Pressable>
         <Pressable style={styles.confirmBtn} onPress={handleSave}>
           <Feather name="check" size={16} color="#FFFFFF" />
-          <Text style={styles.confirmBtnText}>Lưu vào kho</Text>
+          <Text style={styles.confirmBtnText}>{t('components.confirmCardSaveBtn')}</Text>
         </Pressable>
       </View>
 

@@ -30,7 +30,10 @@ import {
 import { buildOfflineReviewSessionQuests } from '../services/offlineQuiz';
 import { cancelStreakSaverAlert, syncAllSmartNotifications } from '../services/notifications';
 import { getRandomPhrase } from '../constants/phrases';
+import { getFieldLabel } from '../constants/fields';
+import { getTopicLabel } from '../constants/topics';
 import { VocabularyItem, AIQuest } from '../types';
+import { useTranslation } from '../i18n';
 
 interface QuestSession {
   vocab: VocabularyItem;
@@ -40,6 +43,7 @@ interface QuestSession {
 type SessionStatus = 'loading' | 'ready' | 'empty' | 'complete';
 
 export function QuestScreen() {
+  const { appLanguage, t, tPlural } = useTranslation();
   const isFocused = useIsFocused();
   const { state: mascotState, message, setState: setMascotState } = useMascotStore();
   const { loadStats, loadVocabulary } = useVocabularyStore();
@@ -79,13 +83,13 @@ export function QuestScreen() {
       setMascotState(
         'idle',
         totalDueCount > 0
-          ? `Hôm nay bạn có ${totalDueCount} câu cần củng cố phản xạ!`
-          : 'Hôm nay bạn đã ôn tập rất tốt!'
+          ? t('quests.dueGreetingMascot', { count: totalDueCount })
+          : t('quests.doneGreetingMascot')
       );
     } catch (err: any) {
       setError(err.message);
     }
-  }, [activeTab, setMascotState]);
+  }, [activeTab, setMascotState, t]);
 
   // Khi vào màn hình bài tập và chưa bắt đầu làm bài, chỉ làm mới số liệu tổng quan
   useEffect(() => {
@@ -98,7 +102,7 @@ export function QuestScreen() {
     async (forceOld: boolean = false) => {
       setStatus('loading');
       setError(null);
-      setMascotState('processing', getRandomPhrase('processing'));
+      setMascotState('processing', getRandomPhrase('processing', appLanguage));
       try {
         const allWords = await getAllVocabulary(activeTab);
         setHasOldWords(allWords.length > 0);
@@ -119,8 +123,8 @@ export function QuestScreen() {
           setMascotState(
             'sleeping',
             allWords.length > 0
-              ? 'Tất cả bài tập hôm nay đã xong! Bạn có thể làm lại các từ cũ nhé.'
-              : getRandomPhrase('sleeping')
+              ? t('quests.allDoneTodayMascot')
+              : getRandomPhrase('sleeping', appLanguage)
           );
           return;
         }
@@ -144,17 +148,17 @@ export function QuestScreen() {
         setMascotState(
           'teaching',
           isOldMode
-            ? 'Đang ôn lại những từ cũ để nhớ sâu hơn! Cố lên nhé!'
-            : getRandomPhrase('teaching')
+            ? t('quests.reviewOldMascot')
+            : getRandomPhrase('teaching', appLanguage)
         );
       } catch (err: any) {
         setError(err.message);
         setStatus('empty');
         setIsReviewingOld(false);
-        setMascotState('confused', getRandomPhrase('confused'));
+        setMascotState('confused', getRandomPhrase('confused', appLanguage));
       }
     },
-    [activeTab, field, setMascotState]
+    [activeTab, appLanguage, field, setMascotState, t]
   );
 
   const startQuiz = useCallback(
@@ -181,7 +185,7 @@ export function QuestScreen() {
         if (vocabs.length === 0) {
           setStatus('empty');
           setIsReviewingOld(false);
-          setMascotState('sleeping', getRandomPhrase('sleeping'));
+          setMascotState('sleeping', getRandomPhrase('sleeping', appLanguage));
           return;
         }
         setIsReviewingOld(isOldReviewFallback);
@@ -198,20 +202,21 @@ export function QuestScreen() {
         setCorrectCount(0);
         setStreak(await getQuestStreak());
         setStatus('ready');
+        const topicLabel = getTopicLabel(topic, appLanguage);
         setMascotState(
           'teaching',
           isOldReviewFallback
-            ? `Đang ôn lại chủ đề "${topic}" (chế độ ôn từ cũ).`
-            : `Đang luyện chủ đề "${topic}". Cố lên nhé!`
+            ? t('quests.topicPracticeOldMascot', { topic: topicLabel })
+            : t('quests.topicPracticeMascot', { topic: topicLabel })
         );
       } catch (err: any) {
-        setError(err?.message || 'Không thể tải bài luyện theo chủ đề');
+        setError(err?.message || t('quests.topicLoadFail'));
         setStatus('empty');
         setIsReviewingOld(false);
-        setMascotState('confused', getRandomPhrase('confused'));
+        setMascotState('confused', getRandomPhrase('confused', appLanguage));
       }
     },
-    [activeTab, field, setMascotState]
+    [activeTab, appLanguage, field, setMascotState, t]
   );
 
   const handleTabChange = (tab: 'communication' | 'domain') => {
@@ -248,9 +253,9 @@ export function QuestScreen() {
       if (isCorrect) {
         correctRef.current += 1;
         setCorrectCount(correctRef.current);
-        setMascotState('eureka', getRandomPhrase('eureka'));
+        setMascotState('eureka', getRandomPhrase('eureka', appLanguage));
       } else {
-        setMascotState('confused', getRandomPhrase('confused'));
+        setMascotState('confused', getRandomPhrase('confused', appLanguage));
       }
 
       if (currentIndex + 1 >= sessions.length) {
@@ -262,13 +267,16 @@ export function QuestScreen() {
           await cancelStreakSaverAlert();
         }
         setStatus('complete');
-        setMascotState('eureka', `Đúng ${correctRef.current}/${sessions.length} câu.`);
+        setMascotState(
+          'eureka',
+          t('quests.scoreMascot', { correct: correctRef.current, total: sessions.length })
+        );
       } else {
         setCurrentIndex((i) => i + 1);
-        setMascotState('teaching', getRandomPhrase('teaching'));
+        setMascotState('teaching', getRandomPhrase('teaching', appLanguage));
       }
     },
-    [sessions, currentIndex, setMascotState, loadStats, loadVocabulary]
+    [appLanguage, sessions, currentIndex, setMascotState, loadStats, loadVocabulary, t]
   );
 
   const current = sessions[currentIndex];
@@ -291,18 +299,18 @@ export function QuestScreen() {
             }}
           >
             <Feather name="arrow-left" size={18} color="#4F46E5" />
-            <Text style={styles.exitQuizBtnText}>Dừng bài tập</Text>
+            <Text style={styles.exitQuizBtnText}>{t('quests.exitQuizBtn')}</Text>
           </Pressable>
         ) : (
           <View style={styles.screenHeaderLeft}>
-            <Text style={styles.screenTitle}>Bài tập</Text>
+            <Text style={styles.screenTitle}>{t('quests.title')}</Text>
           </View>
         )}
 
         <View style={styles.headerRightActions}>
           {streak > 0 && (
             <View style={styles.streakBadge}>
-              <Text style={styles.streakBadgeText}>🔥 {streak} ngày</Text>
+              <Text style={styles.streakBadgeText}>🔥 {tPlural('common.dayCount', streak)}</Text>
             </View>
           )}
 
@@ -352,7 +360,7 @@ export function QuestScreen() {
                   activeTab === 'communication' && styles.topTabTextActive,
                 ]}
               >
-                Giao tiếp
+                {t('vocab.tabComm')}
               </Text>
             </Pressable>
 
@@ -371,7 +379,7 @@ export function QuestScreen() {
                   activeTab === 'domain' && styles.topTabTextActive,
                 ]}
               >
-                Chuyên ngành
+                {t('vocab.tabDomain')}
               </Text>
             </Pressable>
           </View>
@@ -390,13 +398,13 @@ export function QuestScreen() {
               <View style={styles.greetingTextCol}>
                 <Text style={styles.greetingTitle}>
                   {dueCount > 0
-                    ? `Hôm nay có ${dueCount} câu cần củng cố`
-                    : 'Bạn đã hoàn thành tốt các câu cần ôn!'}
+                    ? t('quests.dueGreetingTitle', { count: dueCount })
+                    : t('quests.doneGreetingTitle')}
                 </Text>
                 <Text style={styles.greetingSubtitle}>
                   {dueCount > 0
-                    ? 'Hãy hoàn thành bài tập để ghi nhớ lâu nhé'
-                    : 'Sẵn sàng luyện phản xạ giao tiếp bất cứ lúc nào'}
+                    ? t('quests.dueGreetingSubtitle')
+                    : t('quests.doneGreetingSubtitle')}
                 </Text>
               </View>
             </View>
@@ -405,15 +413,15 @@ export function QuestScreen() {
             <View style={styles.statsRow}>
               <View style={[styles.statBox, { borderColor: '#FDE68A', backgroundColor: '#FFFBEB' }]}>
                 <Text style={[styles.statNumber, { color: '#D97706' }]}>{dueCount}</Text>
-                <Text style={styles.statLabel}>Cần ôn hôm nay</Text>
+                <Text style={styles.statLabel}>{t('quests.statDueToday')}</Text>
               </View>
               <View style={[styles.statBox, { borderColor: '#A7F3D0', backgroundColor: '#ECFDF5' }]}>
                 <Text style={[styles.statNumber, { color: '#059669' }]}>{vocabStats.mastered}</Text>
-                <Text style={styles.statLabel}>Chưa đến hạn</Text>
+                <Text style={styles.statLabel}>{t('quests.statNotDue')}</Text>
               </View>
               <View style={[styles.statBox, { borderColor: '#C7D2FE', backgroundColor: '#EEF2FF' }]}>
                 <Text style={[styles.statNumber, { color: '#4F46E5' }]}>{vocabStats.total}</Text>
-                <Text style={styles.statLabel}>Tổng trong kho</Text>
+                <Text style={styles.statLabel}>{t('quests.statTotal')}</Text>
               </View>
             </View>
 
@@ -424,11 +432,11 @@ export function QuestScreen() {
                   <Feather name="award" size={18} color="#10B981" />
                 </View>
                 <View style={styles.hubCardTitleCol}>
-                  <Text style={styles.hubCardTitle}>Trắc nghiệm ôn tập</Text>
+                  <Text style={styles.hubCardTitle}>{t('quests.quizCardTitle')}</Text>
                   <Text style={styles.hubCardSubtitle}>
                     {activeTab === 'communication'
-                      ? 'Kho câu & cụm từ giao tiếp'
-                      : `Thuật ngữ chuyên ngành (${field})`}
+                      ? t('quests.quizCommSubtitle')
+                      : t('quests.quizDomainSubtitle', { field: getFieldLabel(field, appLanguage) })}
                   </Text>
                 </View>
               </View>
@@ -436,9 +444,13 @@ export function QuestScreen() {
               {/* Thanh tiến độ thành thạo */}
               <View style={styles.progressBarSection}>
                 <View style={styles.progressLabelRow}>
-                  <Text style={styles.progressLabel}>Tiến độ ôn tập</Text>
+                  <Text style={styles.progressLabel}>{t('quests.progressLabel')}</Text>
                   <Text style={styles.progressPercent}>
-                    {masteredPercent}% ({vocabStats.mastered}/{vocabStats.total} câu)
+                    {t('quests.progressDetail', {
+                      percent: masteredPercent,
+                      mastered: vocabStats.mastered,
+                      total: vocabStats.total,
+                    })}
                   </Text>
                 </View>
                 <View style={styles.progressBarTrack}>
@@ -457,7 +469,7 @@ export function QuestScreen() {
                   >
                     <Feather name="play" size={15} color="#FFFFFF" />
                     <Text style={styles.quizStartBtnText}>
-                      Bắt đầu làm bài ({dueCount} câu)
+                      {t('quests.startQuizBtn', { count: dueCount })}
                     </Text>
                   </Pressable>
                   {hasOldWords && (
@@ -469,7 +481,7 @@ export function QuestScreen() {
                       }}
                     >
                       <Feather name="refresh-cw" size={13} color="#475569" />
-                      <Text style={styles.quizSecondaryBtnText}>Làm lại những từ cũ</Text>
+                      <Text style={styles.quizSecondaryBtnText}>{t('quests.reviewOldBtn')}</Text>
                     </Pressable>
                   )}
                 </View>
@@ -478,7 +490,7 @@ export function QuestScreen() {
                   <View style={styles.quizStatusRow}>
                     <Feather name="check-circle" size={15} color="#10B981" />
                     <Text style={styles.quizStatusDoneText}>
-                      Đã hoàn thành các câu cần ôn hôm nay
+                      {t('quests.doneTodayStatus')}
                     </Text>
                   </View>
                   <Pressable
@@ -489,13 +501,13 @@ export function QuestScreen() {
                     }}
                   >
                     <Feather name="refresh-cw" size={14} color="#FFFFFF" />
-                    <Text style={styles.quizStartBtnText}>Làm lại những từ cũ</Text>
+                    <Text style={styles.quizStartBtnText}>{t('quests.reviewOldBtn')}</Text>
                   </Pressable>
                 </View>
               ) : (
                 <View style={styles.quizEmptyBox}>
                   <Feather name="inbox" size={22} color="#94A3B8" />
-                  <Text style={styles.quizEmptyText}>Chưa có từ hoặc câu nào trong kho</Text>
+                  <Text style={styles.quizEmptyText}>{t('quests.emptyVocab')}</Text>
                 </View>
               )}
             </View>
@@ -507,9 +519,9 @@ export function QuestScreen() {
                   <Feather name="message-square" size={18} color="#6366F1" />
                 </View>
                 <View style={styles.hubCardTitleCol}>
-                  <Text style={styles.hubCardTitle}>Hội thoại nhập vai</Text>
+                  <Text style={styles.hubCardTitle}>{t('quests.dialogueCardTitle')}</Text>
                   <Text style={styles.hubCardSubtitle}>
-                    Luyện phản xạ theo ngữ cảnh thực tế
+                    {t('quests.dialogueCardSubtitle')}
                   </Text>
                 </View>
               </View>
@@ -524,7 +536,7 @@ export function QuestScreen() {
                   }}
                 >
                   <Feather name="coffee" size={12} color="#4F46E5" />
-                  <Text style={styles.scenarioChipText}>Gọi đồ uống</Text>
+                  <Text style={styles.scenarioChipText}>{t('quests.chipOrderDrink')}</Text>
                 </Pressable>
 
                 <Pressable
@@ -535,7 +547,7 @@ export function QuestScreen() {
                   }}
                 >
                   <Feather name="map-pin" size={12} color="#4F46E5" />
-                  <Text style={styles.scenarioChipText}>Đi tàu & hỏi đường</Text>
+                  <Text style={styles.scenarioChipText}>{t('quests.chipDirections')}</Text>
                 </Pressable>
 
                 <Pressable
@@ -546,7 +558,7 @@ export function QuestScreen() {
                   }}
                 >
                   <Feather name="shopping-bag" size={12} color="#4F46E5" />
-                  <Text style={styles.scenarioChipText}>Cửa hàng tiện lợi</Text>
+                  <Text style={styles.scenarioChipText}>{t('quests.chipConvenience')}</Text>
                 </Pressable>
 
                 <Pressable
@@ -557,7 +569,7 @@ export function QuestScreen() {
                   }}
                 >
                   <Feather name="plus-circle" size={12} color="#059669" />
-                  <Text style={[styles.scenarioChipText, { color: '#059669' }]}>Tự tạo tình huống</Text>
+                  <Text style={[styles.scenarioChipText, { color: '#059669' }]}>{t('quests.chipCustomScenario')}</Text>
                 </Pressable>
               </View>
 
@@ -569,7 +581,7 @@ export function QuestScreen() {
                 }}
               >
                 <Feather name="message-circle" size={15} color="#FFFFFF" />
-                <Text style={styles.dialogueActionBtnText}>Vào hội thoại nhập vai</Text>
+                <Text style={styles.dialogueActionBtnText}>{t('quests.openDialogueBtn')}</Text>
                 <Feather name="chevron-right" size={15} color="#FFFFFF" />
               </Pressable>
             </View>
@@ -587,7 +599,7 @@ export function QuestScreen() {
               <View style={styles.modeBadgeWrap}>
                 <View style={styles.modeBadge}>
                   <Feather name="refresh-cw" size={11} color="#6366F1" />
-                  <Text style={styles.modeBadgeText}>Đang ôn lại những từ cũ</Text>
+                  <Text style={styles.modeBadgeText}>{t('quests.reviewingOldBadge')}</Text>
                 </View>
               </View>
             )}
@@ -595,7 +607,7 @@ export function QuestScreen() {
             {status === 'loading' && (
               <View style={styles.center}>
                 <ActivityIndicator size="large" color="#6366F1" />
-                <Text style={styles.muted}>Đang chuẩn bị câu hỏi...</Text>
+                <Text style={styles.muted}>{t('quests.loadingQuestions')}</Text>
               </View>
             )}
 
@@ -606,7 +618,7 @@ export function QuestScreen() {
                   style={[styles.retryBtn, { marginTop: 12 }]}
                   onPress={() => loadQuestSession(isReviewingOld)}
                 >
-                  <Text style={styles.retryBtnText}>Thử lại</Text>
+                  <Text style={styles.retryBtnText}>{t('common.retry')}</Text>
                 </Pressable>
               </View>
             )}
@@ -614,7 +626,7 @@ export function QuestScreen() {
             {status === 'empty' && (
               <View style={styles.center}>
                 <Feather name="inbox" size={34} color="#94A3B8" />
-                <Text style={styles.emptyTitle}>Không có câu hỏi để ôn tập</Text>
+                <Text style={styles.emptyTitle}>{t('quests.emptyQuestionsTitle')}</Text>
                 <Pressable
                   style={styles.secondaryBtn}
                   onPress={() => {
@@ -622,7 +634,7 @@ export function QuestScreen() {
                     refreshCounts();
                   }}
                 >
-                  <Text style={styles.secondaryBtnText}>Trở về trang ôn tập</Text>
+                  <Text style={styles.secondaryBtnText}>{t('quests.backToHubBtn')}</Text>
                 </Pressable>
               </View>
             )}
@@ -657,9 +669,9 @@ export function QuestScreen() {
                 <View style={styles.completeIconCircle}>
                   <Feather name="award" size={36} color="#6366F1" />
                 </View>
-                <Text style={styles.emptyTitle}>Hoàn thành xuất sắc!</Text>
+                <Text style={styles.emptyTitle}>{t('quests.completeTitle')}</Text>
                 <Text style={styles.score}>
-                  {correctCount}/{sessions.length} câu đúng
+                  {t('quests.completeScore', { correct: correctCount, total: sessions.length })}
                 </Text>
                 <View style={styles.completeBtnCol}>
                   <Pressable
@@ -670,7 +682,7 @@ export function QuestScreen() {
                     }}
                   >
                     <Feather name="check" size={16} color="#FFFFFF" />
-                    <Text style={styles.reviewOldMainBtnText}>Hoàn thành & Trở về</Text>
+                    <Text style={styles.reviewOldMainBtnText}>{t('quests.completeBackBtn')}</Text>
                   </Pressable>
 
                   {hasOldWords && (
@@ -678,7 +690,7 @@ export function QuestScreen() {
                       style={styles.secondaryBtn}
                       onPress={() => loadQuestSession(true)}
                     >
-                      <Text style={styles.secondaryBtnText}>Làm lại những từ cũ</Text>
+                      <Text style={styles.secondaryBtnText}>{t('quests.reviewOldBtn')}</Text>
                     </Pressable>
                   )}
                 </View>

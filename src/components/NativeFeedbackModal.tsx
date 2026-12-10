@@ -19,6 +19,7 @@ import { cleanupTransientAudioFile } from '../utils/recorderLifecycle';
 import { transcribeSpeech } from '../services/api';
 import { insertPhraseCorrection } from '../database/repository';
 import { speakChinese } from '../utils/speak';
+import { useTranslation } from '../i18n';
 
 interface NativeFeedbackModalProps {
   visible: boolean;
@@ -28,13 +29,6 @@ interface NativeFeedbackModalProps {
   onSaved?: () => void;
 }
 
-const REASONS = [
-  'Người Đài không nói như vậy',
-  'Giống sách vở / quá máy móc',
-  'Dùng từ Đại Lục, không chuẩn Phồn thể',
-  'Khẩu ngữ thực tế người bản xứ chuộng hơn',
-];
-
 export function NativeFeedbackModal({
   visible,
   onClose,
@@ -42,8 +36,15 @@ export function NativeFeedbackModal({
   fieldKey,
   onSaved,
 }: NativeFeedbackModalProps) {
+  const { t } = useTranslation();
+  const reasons = [
+    t('components.nativeFeedbackReason1'),
+    t('components.nativeFeedbackReason2'),
+    t('components.nativeFeedbackReason3'),
+    t('components.nativeFeedbackReason4'),
+  ];
   const [nativeSample, setNativeSample] = useState('');
-  const [selectedReason, setSelectedReason] = useState(REASONS[0]);
+  const [selectedReason, setSelectedReason] = useState(reasons[0]);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordedAudioUri, setRecordedAudioUri] = useState<string | null>(null);
 
@@ -52,7 +53,7 @@ export function NativeFeedbackModal({
   useEffect(() => {
     if (visible) {
       setNativeSample('');
-      setSelectedReason(REASONS[0]);
+      setSelectedReason(reasons[0]);
       setIsTranscribing(false);
       setRecordedAudioUri(null);
     }
@@ -115,7 +116,7 @@ export function NativeFeedbackModal({
   const handleSaveCorrection = async () => {
     const trimmedSample = nativeSample.trim();
     if (!trimmedSample) {
-      Alert.alert('Thông báo', 'Vui lòng nhập hoặc ghi âm câu mẫu của người Đài Loan.');
+      Alert.alert(t('common.notice'), t('components.nativeFeedbackEmptySample'));
       return;
     }
 
@@ -130,13 +131,13 @@ export function NativeFeedbackModal({
 
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       Alert.alert(
-        'Đã lưu thành công! 🎉',
-        'AI đã ghi nhớ luật này! Các lần dịch và hội thoại tiếp theo sẽ tuyệt đối tránh câu cũ và ưu tiên dùng câu mẫu của người Đài.'
+        t('components.nativeFeedbackSavedTitle'),
+        t('components.nativeFeedbackSavedMsg')
       );
       onSaved?.();
       onClose();
     } catch (err: any) {
-      Alert.alert('Lỗi', err.message || 'Không thể lưu phản hồi');
+      Alert.alert(t('common.error'), err.message || t('components.nativeFeedbackSaveFail'));
     }
   };
 
@@ -148,7 +149,7 @@ export function NativeFeedbackModal({
           <View style={styles.header}>
             <View style={styles.headerTitleRow}>
               <Feather name="flag" size={18} color="#EF4444" />
-              <Text style={styles.headerTitle}>Góp ý từ người Đài Loan</Text>
+              <Text style={styles.headerTitle}>{t('components.nativeFeedbackTitle')}</Text>
             </View>
             <Pressable onPress={onClose} hitSlop={10}>
               <Feather name="x" size={20} color="#64748B" />
@@ -158,7 +159,7 @@ export function NativeFeedbackModal({
           <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
             {/* Câu bị chê */}
             <View style={styles.section}>
-              <Text style={styles.sectionLabel}>CÂU HIỆN TẠI (BỊ NHẬN XÉT CHƯA TỰ NHIÊN):</Text>
+              <Text style={styles.sectionLabel}>{t('components.nativeFeedbackCurrentSection')}</Text>
               <View style={styles.originalBox}>
                 <Text style={styles.originalText}>{originalPhrase}</Text>
                 <Pressable
@@ -173,9 +174,9 @@ export function NativeFeedbackModal({
 
             {/* Lý do nhận xét */}
             <View style={styles.section}>
-              <Text style={styles.sectionLabel}>LÝ DO NGƯỜI ĐÀI GÓP Ý:</Text>
+              <Text style={styles.sectionLabel}>{t('components.nativeFeedbackReasonSection')}</Text>
               <View style={styles.reasonsList}>
-                {REASONS.map((r, i) => {
+                {reasons.map((r, i) => {
                   const isSel = selectedReason === r;
                   return (
                     <Pressable
@@ -194,12 +195,12 @@ export function NativeFeedbackModal({
 
             {/* Đoạn mẫu của người Đài */}
             <View style={styles.section}>
-              <Text style={styles.sectionLabel}>CÁCH NGƯỜI ĐÀI THỰC TẾ SẼ NÓI (CÂU MẪU):</Text>
+              <Text style={styles.sectionLabel}>{t('components.nativeFeedbackSampleSection')}</Text>
               <TextInput
                 style={styles.sampleInput}
                 value={nativeSample}
                 onChangeText={setNativeSample}
-                placeholder="Ví dụ: 不好意思，可以幫我結帳嗎？"
+                placeholder={t('components.nativeFeedbackSamplePlaceholder')}
                 placeholderTextColor="#94A3B8"
                 multiline
                 numberOfLines={3}
@@ -208,7 +209,7 @@ export function NativeFeedbackModal({
 
             {/* Ghi âm giọng mẫu */}
             <View style={styles.voiceSection}>
-              <Text style={styles.voiceSectionLabel}>HOẶC THU ÂM TRỰC TIẾP GIỌNG NGƯỜI ĐÀI:</Text>
+              <Text style={styles.voiceSectionLabel}>{t('components.nativeFeedbackVoiceSection')}</Text>
               <View style={styles.voiceActionRow}>
                 <Pressable
                   style={[styles.recordBtn, recorder.isRecording && styles.recordBtnActive]}
@@ -220,7 +221,9 @@ export function NativeFeedbackModal({
                     color="#FFFFFF"
                   />
                   <Text style={styles.recordBtnText}>
-                    {recorder.isRecording ? `Dừng (${recorder.duration}s)` : 'Bấm để ghi âm'}
+                    {recorder.isRecording
+                      ? t('components.nativeFeedbackStopRec', { seconds: recorder.duration })
+                      : t('components.nativeFeedbackStartRec')}
                   </Text>
                 </Pressable>
 
@@ -234,7 +237,7 @@ export function NativeFeedbackModal({
                       size={15}
                       color="#6366F1"
                     />
-                    <Text style={styles.playBtnText}>Nghe lại</Text>
+                    <Text style={styles.playBtnText}>{t('components.nativeFeedbackPlayBack')}</Text>
                   </Pressable>
                 )}
               </View>
@@ -242,7 +245,7 @@ export function NativeFeedbackModal({
               {isTranscribing && (
                 <View style={styles.transcribingRow}>
                   <ActivityIndicator size="small" color="#6366F1" />
-                  <Text style={styles.transcribingText}>Đang nhận diện giọng nói...</Text>
+                  <Text style={styles.transcribingText}>{t('components.nativeFeedbackTranscribing')}</Text>
                 </View>
               )}
             </View>
@@ -250,7 +253,7 @@ export function NativeFeedbackModal({
             {/* Nút lưu */}
             <Pressable style={styles.saveSubmitBtn} onPress={handleSaveCorrection}>
               <Feather name="check" size={16} color="#FFFFFF" />
-              <Text style={styles.saveSubmitBtnText}>Lưu để AI học & không lặp lại câu cũ</Text>
+              <Text style={styles.saveSubmitBtnText}>{t('components.nativeFeedbackSubmitBtn')}</Text>
             </Pressable>
 
             <View style={{ height: 30 }} />

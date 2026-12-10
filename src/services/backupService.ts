@@ -4,6 +4,7 @@ import { findVocabularyByIdentityWithDb } from '../database/dueQueries';
 import { sha256Hex } from '../utils/keyFingerprint';
 import { normalizeVocabularyKey } from '../utils/vocabNormalize';
 import { APP_LANGUAGE_SETTING_KEY, isSupportedAppLanguage } from '../i18n/locale';
+import { t } from '../i18n';
 
 export const BACKUP_FORMAT_VERSION = 1;
 export const SUPPORTED_BACKUP_SCHEMA_VERSIONS = [3];
@@ -216,38 +217,38 @@ export function validateBackupPayload(raw: unknown): {
   payload?: DaiDaiBackupPayload;
 } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { valid: false, error: 'Tệp sao lưu không đúng định dạng JSON đối tượng.' };
+    return { valid: false, error: t('backup.invalidJson') };
   }
   const p = raw as Record<string, unknown>;
   if (p.backup_format_version !== BACKUP_FORMAT_VERSION) {
-    return { valid: false, error: `Phiên bản định dạng sao lưu không được hỗ trợ (${String(p.backup_format_version)}).` };
+    return { valid: false, error: t('backup.invalidFormat', { version: String(p.backup_format_version) }) };
   }
   if (typeof p.schema_version !== 'number' || !SUPPORTED_BACKUP_SCHEMA_VERSIONS.includes(p.schema_version)) {
-    return { valid: false, error: `Phiên bản cơ sở dữ liệu nguồn không được hỗ trợ (${String(p.schema_version)}).` };
+    return { valid: false, error: t('backup.unsupportedSchema', { version: String(p.schema_version) }) };
   }
   if (typeof p.exported_at !== 'number' || !Number.isFinite(p.exported_at)) {
-    return { valid: false, error: 'Thiếu dấu thời gian exported_at hợp lệ.' };
+    return { valid: false, error: t('backup.missingExportedAt') };
   }
   if (typeof p.checksum_sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(p.checksum_sha256)) {
-    return { valid: false, error: 'Thiếu hoặc sai định dạng mã kiểm tra SHA-256.' };
+    return { valid: false, error: t('backup.invalidChecksumField') };
   }
   if (!p.data || typeof p.data !== 'object' || Array.isArray(p.data)) {
-    return { valid: false, error: 'Thiếu trường data trong tệp sao lưu.' };
+    return { valid: false, error: t('backup.missingDataField') };
   }
 
   const dataObj = p.data as Record<string, unknown>;
   const allowSet = new Set<string>(BACKUP_ALLOWLISTED_TABLES);
   for (const key of Object.keys(dataObj)) {
     if (!allowSet.has(key)) {
-      return { valid: false, error: `Tệp sao lưu chứa bảng không hợp lệ: ${key}` };
+      return { valid: false, error: t('backup.invalidTableName', { table: key }) };
     }
     if (!Array.isArray(dataObj[key])) {
-      return { valid: false, error: `Dữ liệu bảng ${key} phải là mảng.` };
+      return { valid: false, error: t('backup.invalidTableArray', { table: key }) };
     }
   }
   for (const reqTable of BACKUP_ALLOWLISTED_TABLES) {
     if (!Array.isArray(dataObj[reqTable])) {
-      return { valid: false, error: `Thiếu bảng bắt buộc trong bản sao lưu: ${reqTable}` };
+      return { valid: false, error: t('backup.missingRequiredTable', { table: reqTable }) };
     }
   }
 
@@ -261,7 +262,7 @@ export function validateBackupPayload(raw: unknown): {
 
   const expectedHash = computeBackupChecksum(payloadWithoutChecksum);
   if (expectedHash !== p.checksum_sha256.toLowerCase()) {
-    return { valid: false, error: 'Mã kiểm tra SHA-256 không khớp — tệp sao lưu có thể đã bị hỏng hoặc chỉnh sửa.' };
+    return { valid: false, error: t('backup.checksumMismatch') };
   }
 
   return { valid: true, payload: p as unknown as DaiDaiBackupPayload };
@@ -274,7 +275,7 @@ export async function restoreBackupPayloadWithDb(
 ): Promise<RestoreSummary> {
   const check = validateBackupPayload(rawPayload);
   if (!check.valid || !check.payload) {
-    throw new Error(check.error || 'Bản sao lưu không hợp lệ.');
+    throw new Error(check.error || t('backup.invalidBackupGeneric'));
   }
 
   const { data } = check.payload;
@@ -700,7 +701,7 @@ export async function exportAndShareBackupFile(): Promise<{
     `${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}`;
   const baseDir = FileSystem.documentDirectory || FileSystem.cacheDirectory;
   if (!baseDir) {
-    throw new Error('Không truy cập được thư mục lưu trữ nội bộ.');
+    throw new Error(t('backup.storageUnavailable'));
   }
   const fileUri = `${baseDir}daidai-backup-${stamp}.json`;
   await FileSystem.writeAsStringAsync(fileUri, JSON.stringify(payload, null, 2));
@@ -710,19 +711,19 @@ export async function exportAndShareBackupFile(): Promise<{
     return {
       shared: false,
       fileUri,
-      message: 'Đã lưu bản sao lưu cục bộ, nhưng thiết bị không hỗ trợ hộp thoại chia sẻ.',
+      message: t('backup.savedLocalNoShare'),
     };
   }
 
   await Sharing.shareAsync(fileUri, {
     mimeType: 'application/json',
-    dialogTitle: 'Xuất bản sao lưu DaiDai',
+    dialogTitle: t('backup.exportDialogTitle'),
     UTI: 'public.json',
   });
   return {
     shared: true,
     fileUri,
-    message: 'Đã xuất bản sao lưu JSON (SHA-256 kiểm toàn vẹn, không bao gồm API key/token/audio).',
+    message: t('backup.exportSuccessMessage'),
   };
 }
 
@@ -746,19 +747,19 @@ export async function pickAndRestoreBackupFile(): Promise<{
 
   const asset = result.assets[0];
   if (typeof asset.size === 'number' && asset.size > MAX_BACKUP_BYTES) {
-    throw new Error('Tệp sao lưu vượt quá giới hạn kích thước cho phép (10 MB).');
+    throw new Error(t('backup.fileTooLarge'));
   }
 
   const content = await FileSystem.readAsStringAsync(asset.uri);
   if (content.length > MAX_BACKUP_BYTES) {
-    throw new Error('Nội dung tệp sao lưu vượt quá giới hạn 10 MB.');
+    throw new Error(t('backup.contentTooLarge'));
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(content);
   } catch {
-    throw new Error('Không thể phân tích cú pháp JSON từ tệp đã chọn.');
+    throw new Error(t('backup.jsonParseError'));
   }
 
   await initDatabase();

@@ -1,35 +1,47 @@
 import { DialogueOption, DialogueTurn } from '../types';
+import { t, translate } from '../i18n';
+import { AppLanguage } from '../i18n/types';
+import { getRuntimeAppLanguage } from '../i18n/runtime';
+import { getScenarioRoleLabel } from '../constants/scenarios';
 
 export interface ResolvedTurnRoles {
   userRole: string;
   partnerRole: string;
 }
 
-export function resolveTurnRoles(turn?: Partial<DialogueTurn> | null): ResolvedTurnRoles {
-  const userRole = turn?.user_role_name && turn.user_role_name.trim()
-    ? turn.user_role_name.trim()
-    : 'Bạn';
-  const partnerRole = turn?.character_name && turn.character_name.trim()
-    ? turn.character_name.trim()
-    : 'Đối tác Đài Loan';
+export function resolveTurnRoles(
+  turn?: Partial<DialogueTurn> | null,
+  lang: AppLanguage = getRuntimeAppLanguage()
+): ResolvedTurnRoles {
+  const userRole = getScenarioRoleLabel(
+    turn?.user_role_name,
+    translate(lang, 'dialogueSummary.defaultUserRole'),
+    lang
+  );
+  const partnerRole = getScenarioRoleLabel(
+    turn?.character_name,
+    translate(lang, 'dialogueSummary.defaultPartnerRole'),
+    lang
+  );
   return { userRole, partnerRole };
 }
 
 export function getOptionExplanation(
   option: DialogueOption | undefined,
   isCorrect: boolean,
-  betterOption?: DialogueOption
+  betterOption?: DialogueOption,
+  lang: AppLanguage = getRuntimeAppLanguage()
 ): string {
-  if (option?.explanation && option.explanation.trim()) {
+  if (lang === 'vi' && option?.explanation && option.explanation.trim()) {
     return option.explanation.trim();
   }
   if (isCorrect) {
-    return 'Cách diễn đạt tự nhiên, lịch sự và phù hợp với ngữ cảnh giao tiếp tại Đài Loan.';
+    return translate(lang, 'dialogueSummary.naturalExplanation');
   }
   if (betterOption?.tw) {
-    return `Cách nói này chưa thật tự nhiên hoặc chưa đúng ngữ cảnh. Gợi ý phù hợp hơn: "${betterOption.tw}".`;
+    return translate(lang, 'dialogueSummary.betterSuggestion', { tw: betterOption.tw });
   }
-  return 'Cách nói này chưa thật tự nhiên hoặc chưa phù hợp với ngữ cảnh hiện tại.';
+  return translate(lang, 'dialogueSummary.unnaturalFallback');
 }
 
 export interface RecapSentenceEntry {
@@ -82,7 +94,7 @@ export function buildDialogueSummary(params: {
   ).slice(0, 4);
 
   return {
-    scenarioTitle: params.scenarioTitle || 'Hội thoại nhập vai',
+    scenarioTitle: params.scenarioTitle || t('dialogueSummary.defaultScenarioTitle'),
     userRole,
     partnerRole,
     completedTurns,

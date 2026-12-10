@@ -1,3 +1,5 @@
+import { t } from '../i18n';
+
 /**
  * Tính toán độ tương đồng ký tự (Levenshtein Distance)
  * và phân tích khác biệt từng ký tự cho tính năng Luyện nói
@@ -46,7 +48,8 @@ export interface DiffChar {
 export interface SimilarityResult {
   score: number; // 0.0 -> 1.0
   percentage: number; // 0 -> 100
-  label: 'Chuẩn' | 'Gần đúng' | 'Thử lại';
+  tier: 'exact' | 'close' | 'retry';
+  label: string;
   diffChars: DiffChar[];
   cleanedTarget: string;
   cleanedActual: string;
@@ -60,7 +63,8 @@ export function calculateSimilarity(target: string, actual: string): SimilarityR
     return {
       score: 1.0,
       percentage: 100,
-      label: 'Chuẩn',
+      tier: 'exact',
+      label: t('similarity.exact'),
       diffChars: [],
       cleanedTarget: '',
       cleanedActual: '',
@@ -71,7 +75,8 @@ export function calculateSimilarity(target: string, actual: string): SimilarityR
     return {
       score: 0.0,
       percentage: 0,
-      label: 'Thử lại',
+      tier: 'retry',
+      label: t('similarity.retry'),
       diffChars: cleanedTarget.split('').map((char) => ({ char, match: false })),
       cleanedTarget,
       cleanedActual,
@@ -83,13 +88,17 @@ export function calculateSimilarity(target: string, actual: string): SimilarityR
   const score = Math.max(0, Math.min(1, 1 - distance / maxLen));
   const percentage = Math.round(score * 100);
 
-  let label: 'Chuẩn' | 'Gần đúng' | 'Thử lại';
+  let tier: 'exact' | 'close' | 'retry';
+  let label: string;
   if (score >= 0.85) {
-    label = 'Chuẩn';
+    tier = 'exact';
+    label = t('similarity.exact');
   } else if (score >= 0.6) {
-    label = 'Gần đúng';
+    tier = 'close';
+    label = t('similarity.close');
   } else {
-    label = 'Thử lại';
+    tier = 'retry';
+    label = t('similarity.retry');
   }
 
   // Phân tích khớp ký tự của câu mục tiêu để tô màu
@@ -120,6 +129,7 @@ export function calculateSimilarity(target: string, actual: string): SimilarityR
   return {
     score,
     percentage,
+    tier,
     label,
     diffChars,
     cleanedTarget,
@@ -165,7 +175,7 @@ export interface RadarChar {
 export interface PronunciationRadarResult {
   score: number; // 0.0 -> 1.0
   percentage: number;
-  label: 'Hoàn hảo' | 'Khá tốt' | 'Cần luyện thêm';
+  label: string;
   chars: RadarChar[];
 }
 

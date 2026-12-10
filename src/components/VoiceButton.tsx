@@ -4,6 +4,7 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useRecorder } from '../hooks/useRecorder';
+import { useTranslation } from '../i18n';
 
 interface VoiceButtonProps {
   onRecordingComplete: (uri: string, durationMs: number) => void;
@@ -18,6 +19,7 @@ export function VoiceButton({
   onRecordingCancel,
   disabled,
 }: VoiceButtonProps) {
+  const { t } = useTranslation();
   const scaleAnim = useRef(new Animated.Value(1)).current;
   const pulseAnim = useRef(new Animated.Value(0)).current;
   const pulseLoopRef = useRef<Animated.CompositeAnimation | null>(null);
@@ -145,11 +147,11 @@ export function VoiceButton({
           <Text style={styles.durationText}>{duration}s</Text>
           <Pressable style={styles.cancelBtn} onPress={handleCancel} hitSlop={10}>
             <Feather name="x-circle" size={15} color="#EF4444" />
-            <Text style={styles.cancelBtnText}>✕ Hủy / Nói lại</Text>
+            <Text style={styles.cancelBtnText}>{t('components.voiceCancel')}</Text>
           </Pressable>
         </View>
       ) : (
-        <Text style={styles.idleHint}>Chạm để nói</Text>
+        <Text style={styles.idleHint}>{t('components.voiceTapToSpeak')}</Text>
       )}
     </View>
   );

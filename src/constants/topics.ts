@@ -1,3 +1,7 @@
+import { translate, TranslationKey } from '../i18n';
+import { AppLanguage } from '../i18n/types';
+import { getRuntimeAppLanguage } from '../i18n/runtime';
+
 export interface Topic {
   id?: string;
   key: string;
@@ -21,6 +25,8 @@ export const DEFAULT_TOPICS: Topic[] = [
   { key: 'health', label: 'Sức khỏe', is_default: true, scope: 'communication' },
 ];
 
+export const BUILTIN_TOPIC_KEYS = new Set(DEFAULT_TOPICS.map((t) => t.key.toLowerCase()));
+
 export const TOPICS: Topic[] = DEFAULT_TOPICS;
 
 export const DEFAULT_TOPIC = 'other';
@@ -37,9 +43,48 @@ export function registerTopics(topics: Topic[]): void {
   }
 }
 
-export function getTopic(key?: string): Topic {
-  if (!key) return { key: 'other', label: 'Khác', is_default: true };
-  const found = topicCache.get(key.toLowerCase());
-  if (found) return found;
+export function isBuiltInTopicKey(key?: string): boolean {
+  return Boolean(key && BUILTIN_TOPIC_KEYS.has(key.toLowerCase()));
+}
+
+export function getTopicLabel(
+  keyOrTopic?: string | Partial<Topic>,
+  lang: AppLanguage = getRuntimeAppLanguage()
+): string {
+  const key = typeof keyOrTopic === 'string' ? keyOrTopic : keyOrTopic?.key;
+  if (!key) {
+    return translate(lang, 'catalogs.topics.other');
+  }
+  const normalized = key.toLowerCase();
+  if (BUILTIN_TOPIC_KEYS.has(normalized)) {
+    return translate(lang, `catalogs.topics.${normalized}` as TranslationKey);
+  }
+  if (typeof keyOrTopic === 'object' && keyOrTopic?.label) {
+    return keyOrTopic.label;
+  }
+  const cached = topicCache.get(normalized);
+  return cached?.label || key;
+}
+
+export function getTopic(
+  key?: string,
+  lang: AppLanguage = getRuntimeAppLanguage()
+): Topic {
+  if (!key) {
+    return {
+      key: 'other',
+      label: translate(lang, 'catalogs.topics.other'),
+      is_default: true,
+    };
+  }
+  const normalized = key.toLowerCase();
+  const cached = topicCache.get(normalized);
+  if (BUILTIN_TOPIC_KEYS.has(normalized)) {
+    return {
+      ...(cached || { key, is_default: true }),
+      label: translate(lang, `catalogs.topics.${normalized}` as TranslationKey),
+    };
+  }
+  if (cached) return cached;
   return { key, label: key, is_default: false };
 }

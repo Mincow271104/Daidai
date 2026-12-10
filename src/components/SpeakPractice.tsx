@@ -18,6 +18,7 @@ import {
   getPronunciationAttempts,
   PronunciationAttemptRecord,
 } from '../database/pronunciationRepo';
+import { formatDateTime, useTranslation } from '../i18n';
 
 interface SpeakPracticeProps {
   vocabId?: string;
@@ -28,6 +29,7 @@ interface SpeakPracticeProps {
 }
 
 export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, onClose }: SpeakPracticeProps) {
+  const { appLanguage, t } = useTranslation();
   const [isProcessing, setIsProcessing] = useState(false);
   const [result, setResult] = useState<SimilarityResult | null>(null);
   const [radarResult, setRadarResult] = useState<PronunciationRadarResult | null>(null);
@@ -87,12 +89,13 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
     // Nếu mic không ghi nhận âm thanh nào đạt ngưỡng nói (im lặng) -> Báo lỗi 0% ngay lập tức
     if (hasSpokenHint === false) {
       setIsProcessing(false);
-      setErrorMessage('Không nhận diện được giọng nói. Bạn chưa phát âm hoặc đọc quá nhỏ, hãy thử lại nhé!');
+      setErrorMessage(t('components.speakNoSpeech'));
       setSpokenText('');
       setResult({
         score: 0,
         percentage: 0,
-        label: 'Thử lại',
+        tier: 'retry',
+        label: t('similarity.retry'),
         diffChars: targetSentence.split('').map((char) => ({ char, match: false })),
         cleanedTarget: targetSentence,
         cleanedActual: '',
@@ -100,7 +103,7 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
       const noSpeechRadar: PronunciationRadarResult = {
         score: 0,
         percentage: 0,
-        label: 'Cần luyện thêm',
+        label: t('components.speakNeedMorePractice'),
         chars: previewChars.map((item) => ({
           char: item.char,
           pinyin: item.pinyin,
@@ -123,12 +126,13 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
       const res = await transcribeSpeech(uri, 'zh', undefined, isShort ? 1000 : 3000);
 
       if (!res || !res.text || !res.text.trim()) {
-        setErrorMessage('Không nhận diện được giọng nói. Hãy đọc to, rõ hơn và thử lại nhé!');
+        setErrorMessage(t('components.speakEmptySpeech'));
         setSpokenText('');
         setResult({
           score: 0,
           percentage: 0,
-          label: 'Thử lại',
+          tier: 'retry',
+          label: t('similarity.retry'),
           diffChars: targetSentence.split('').map((char) => ({ char, match: false })),
           cleanedTarget: targetSentence,
           cleanedActual: '',
@@ -136,7 +140,7 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
         const emptyRadar: PronunciationRadarResult = {
           score: 0,
           percentage: 0,
-          label: 'Cần luyện thêm',
+          label: t('components.speakNeedMorePractice'),
           chars: previewChars.map((item) => ({
             char: item.char,
             pinyin: item.pinyin,
@@ -156,7 +160,13 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
         // Đồng bộ điểm số và nhãn hiển thị khớp 100% với radar
         sim.score = radar.score;
         sim.percentage = radar.percentage;
-        sim.label = radar.percentage >= 85 ? 'Chuẩn' : radar.percentage >= 60 ? 'Gần đúng' : 'Thử lại';
+        sim.tier = radar.percentage >= 85 ? 'exact' : radar.percentage >= 60 ? 'close' : 'retry';
+        sim.label =
+          sim.tier === 'exact'
+            ? t('similarity.exact')
+            : sim.tier === 'close'
+              ? t('similarity.close')
+              : t('similarity.retry');
 
         setResult(sim);
         setRadarResult(radar);
@@ -171,7 +181,7 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
         }
       }
     } catch (e: any) {
-      setErrorMessage(e?.message || 'Không thể xử lý âm thanh. Vui lòng thử lại.');
+      setErrorMessage(e?.message || t('components.speakAudioProcessError'));
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
     } finally {
       setIsProcessing(false);
@@ -220,7 +230,7 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
       <View style={styles.headerRow}>
         <View style={styles.headerLeft}>
           <Feather name="mic" size={15} color="#6366F1" />
-          <Text style={styles.headerTitle}>{title || 'Luyện phát âm câu'}</Text>
+          <Text style={styles.headerTitle}>{title || t('components.speakDefaultTitle')}</Text>
         </View>
         {onClose ? (
           <Pressable onPress={onClose} hitSlop={10}>
@@ -232,10 +242,10 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
       {/* Hộp mẫu phát âm & Kết quả radar */}
       <View style={styles.targetBox}>
         <View style={styles.targetHeaderRow}>
-          <Text style={styles.targetLabel}>Mẫu phát âm:</Text>
+          <Text style={styles.targetLabel}>{t('components.speakTargetLabel')}</Text>
           <Pressable style={styles.speakerBtn} onPress={handlePlayTarget} hitSlop={8}>
             <Feather name="volume-2" size={14} color="#6366F1" />
-            <Text style={styles.speakerBtnText}>Nghe mẫu</Text>
+            <Text style={styles.speakerBtnText}>{t('components.speakListenModel')}</Text>
           </Pressable>
         </View>
 
@@ -244,7 +254,7 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
           <View style={styles.recordingLiveIndicator}>
             <View style={styles.recordingPulseDot} />
             <Text style={styles.recordingLiveText}>
-              Đang nghe bạn đọc... ({duration}s)
+              {t('components.speakListeningLive', { seconds: duration })}
             </Text>
           </View>
         ) : null}
@@ -324,22 +334,22 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
           <View style={styles.radarLegendRow}>
             <View style={styles.legendItem}>
               <View style={[styles.legendDot, { backgroundColor: '#10B981' }]} />
-              <Text style={styles.legendText}>Chuẩn</Text>
+              <Text style={styles.legendText}>{t('components.speakLegendExact')}</Text>
             </View>
             <View style={styles.legendItem}>
               <View style={[styles.legendDot, { backgroundColor: '#F59E0B' }]} />
-              <Text style={styles.legendText}>Lệch thanh</Text>
+              <Text style={styles.legendText}>{t('components.speakLegendTone')}</Text>
             </View>
             <View style={styles.legendItem}>
               <View style={[styles.legendDot, { backgroundColor: '#EF4444' }]} />
-              <Text style={styles.legendText}>Sai âm</Text>
+              <Text style={styles.legendText}>{t('components.speakLegendWrong')}</Text>
             </View>
-            <Text style={styles.legendHint}>(Bấm chữ để nghe)</Text>
+            <Text style={styles.legendHint}>{t('components.speakLegendHint')}</Text>
           </View>
         ) : previewChars.length > 0 ? (
           <View style={styles.previewLegendRow}>
             <Feather name="headphones" size={12} color="#6366F1" />
-            <Text style={styles.previewLegendText}>Bấm vào từng chữ để nghe phát âm mẫu</Text>
+            <Text style={styles.previewLegendText}>{t('components.speakPreviewHint')}</Text>
           </View>
         ) : null}
       </View>
@@ -385,14 +395,14 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
                     { color: transcribeSource === 'local' ? '#10B981' : '#6366F1' },
                   ]}
                 >
-                  {transcribeSource === 'local' ? 'GPU' : 'Cloud'}
+                  {transcribeSource === 'local' ? t('components.speakSourceGpu') : t('components.speakSourceCloud')}
                 </Text>
               </View>
             ) : null}
           </View>
 
           <Text style={styles.spokenLabel}>
-            Máy nghe được: <Text style={styles.spokenText}>"{spokenText || '(Không phát hiện)'}"</Text>
+            {t('components.speakHeardLabel')}<Text style={styles.spokenText}>"{spokenText || t('components.speakNotDetected')}"</Text>
           </Text>
         </View>
       ) : null}
@@ -409,27 +419,31 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
       {vocabId && (
         <View style={styles.historyBox}>
           <Text style={styles.historyTitle}>
-            Lịch sử luyện nói (ước lượng so khớp ASR / Pinyin)
+            {t('components.speakHistoryTitle')}
           </Text>
           <Text style={styles.historyDisclaimer}>
-            Ước lượng dựa trên văn bản ASR và đối chiếu Pinyin — không phải đo thanh điệu âm học.
+            {t('components.speakHistoryDisclaimer')}
           </Text>
           {attempts.length === 0 ? (
-            <Text style={styles.historyEmpty}>Chưa có lần luyện nói nào được lưu cho mục này.</Text>
+            <Text style={styles.historyEmpty}>{t('components.speakHistoryEmpty')}</Text>
           ) : (
             <>
               {attempts.length >= 2 && (
                 <Text style={styles.historyTrend}>
-                  {`Xu hướng gần nhất: ${attempts[attempts.length - 1].score}% → ${attempts[0].score}% (${attempts.length} lần)`}
+                  {t('components.speakHistoryTrend', {
+                    first: attempts[attempts.length - 1].score,
+                    latest: attempts[0].score,
+                    count: attempts.length,
+                  })}
                 </Text>
               )}
               {attempts.slice(0, 5).map((a) => (
                 <View key={a.id} style={styles.historyRow}>
                   <Text style={styles.historyRowMain}>
-                    {`${Math.round(a.score)}% · "${a.transcribed_tw || '(Trống)'}"`}
+                    {`${Math.round(a.score)}% · "${a.transcribed_tw || t('components.speakHistoryEmptyTx')}"`}
                   </Text>
                   <Text style={styles.historyRowMeta}>
-                    {`${a.stt_source} · ${new Date(a.created_at).toLocaleString()}`}
+                    {`${a.stt_source} · ${formatDateTime(a.created_at, appLanguage)}`}
                   </Text>
                 </View>
               ))}
@@ -448,7 +462,7 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
               hitSlop={8}
             >
               <Feather name="x" size={14} color="#EF4444" />
-              <Text style={styles.cancelBtnText}>Hủy</Text>
+              <Text style={styles.cancelBtnText}>{t('common.cancel')}</Text>
             </Pressable>
 
             <Pressable
@@ -458,7 +472,7 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
             >
               <Feather name="square" size={13} color="#FFFFFF" />
               <Text style={styles.recordBtnText}>
-                Xong ({duration}s)
+                {t('components.speakDoneBtn', { seconds: duration })}
               </Text>
             </Pressable>
           </View>
@@ -477,7 +491,7 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
               <Feather name="mic" size={15} color="#FFFFFF" />
             )}
             <Text style={styles.recordBtnText}>
-              {isProcessing ? 'Đang so khớp...' : 'Nhấn để đọc'}
+              {isProcessing ? t('components.speakMatching') : t('components.speakTapToRead')}
             </Text>
           </Pressable>
         )}

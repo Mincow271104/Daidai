@@ -374,7 +374,7 @@ test('B1.3b: Post-restore locale hydration is awaited before restore success (P2
       effectiveAppLanguage: 'en',
     });
     assert.equal(presentedAlert?.isLocaleWarning, false);
-    assert.equal(presentedAlert?.title, 'Khôi phục thành công');
+    assert.equal(presentedAlert?.title, 'Restore successful');
     assert.ok(timeline.indexOf('forceHydrate:end') < timeline.indexOf('onSuccess'));
   }
 

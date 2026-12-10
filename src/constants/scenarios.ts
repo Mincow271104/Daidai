@@ -1,4 +1,7 @@
 import { DialogueTurn } from '../types';
+import { translate, TranslationKey } from '../i18n';
+import { AppLanguage } from '../i18n/types';
+import { getRuntimeAppLanguage } from '../i18n/runtime';
 
 export interface Scenario {
   id: string;
@@ -6,6 +9,56 @@ export interface Scenario {
   prompt: string;
   topic: string;
   prebaked_turns?: DialogueTurn[];
+}
+
+const BUILTIN_SCENARIO_IDS = new Set([
+  'cafe',
+  'directions',
+  'colleague',
+  'shopping',
+  'convenience_store',
+  'rental_housing',
+  'office_sync',
+  'restaurant',
+  'meeting',
+  'pricing',
+  'weekend',
+]);
+
+const BUILTIN_ROLE_KEYS = new Set([
+  'Nhân viên quán trà sữa',
+  'Người dân địa phương',
+  'Nhân viên 7-Eleven',
+  'Chủ nhà Đài Loan',
+  'Đồng nghiệp Đài Loan',
+  'Khách hàng',
+  'Người hỏi đường',
+  'Khách mua đồ',
+  'Người thuê nhà',
+  'Thành viên dự án',
+]);
+
+export function getScenarioTitle(
+  scenario: { id?: string; title: string },
+  lang: AppLanguage = getRuntimeAppLanguage()
+): string {
+  if (scenario.id && BUILTIN_SCENARIO_IDS.has(scenario.id)) {
+    return translate(lang, `catalogs.scenarios.${scenario.id}` as TranslationKey);
+  }
+  return scenario.title;
+}
+
+export function getScenarioRoleLabel(
+  rawRole: string | undefined,
+  fallback: string,
+  lang: AppLanguage = getRuntimeAppLanguage()
+): string {
+  const trimmed = rawRole?.trim();
+  if (!trimmed) return fallback;
+  if (BUILTIN_ROLE_KEYS.has(trimmed)) {
+    return translate(lang, `catalogs.scenarioRoles.${trimmed}` as TranslationKey);
+  }
+  return trimmed;
 }
 
 export const SCENARIOS: Scenario[] = [

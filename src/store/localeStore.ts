@@ -8,6 +8,7 @@ import {
   LocaleSetResult,
   resolveAppLanguage,
 } from '../i18n/locale';
+import { registerLocaleRuntime } from '../i18n/runtime';
 
 interface LocaleStoreState {
   appLanguage: AppLanguage;
@@ -164,3 +165,8 @@ export const useLocaleStore = create<LocaleStoreState>((set, get) => ({
 export function getAppLanguage(): AppLanguage {
   return useLocaleStore.getState().appLanguage;
 }
+
+registerLocaleRuntime(
+  () => useLocaleStore.getState().appLanguage,
+  () => useLocaleStore((s) => s.appLanguage)
+);

@@ -21,6 +21,8 @@ import {
   PostRestoreLocaleResult,
   runBackupRestoreWithSync,
 } from '../utils/backupRestoreFlow';
+import { getTopicLabel } from '../constants/topics';
+import { useTranslation } from '../i18n';
 
 interface AnalyticsBackupModalProps {
   visible: boolean;
@@ -40,6 +42,7 @@ export function AnalyticsBackupModal({
   onPracticeTopic,
   onBackupRestored,
 }: AnalyticsBackupModalProps) {
+  const { appLanguage, t, tPlural } = useTranslation();
   const [data, setData] = useState<AnalyticsDashboardData | null>(null);
   const [loading, setLoading] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
@@ -50,7 +53,7 @@ export function AnalyticsBackupModal({
       const res = await getAnalyticsDashboard(scope);
       setData(res);
     } catch (e: any) {
-      Alert.alert('Lỗi', e?.message || 'Không thể tải dữ liệu thống kê.');
+      Alert.alert(t('common.error'), e?.message || t('components.analyticsLoadError'));
     } finally {
       setLoading(false);
     }
@@ -66,9 +69,9 @@ export function AnalyticsBackupModal({
     setBackupBusy(true);
     try {
       const res = await exportAndShareBackupFile();
-      Alert.alert('Sao lưu dữ liệu', res.message);
+      Alert.alert(t('components.analyticsExportTitle'), res.message);
     } catch (e: any) {
-      Alert.alert('Lỗi xuất sao lưu', e?.message || 'Không thể tạo tệp sao lưu.');
+      Alert.alert(t('components.analyticsExportErrTitle'), e?.message || t('components.analyticsExportErrTitle'));
     } finally {
       setBackupBusy(false);
     }
@@ -87,7 +90,7 @@ export function AnalyticsBackupModal({
         },
       });
     } catch (e: any) {
-      Alert.alert('Từ chối tệp sao lưu', e?.message || 'Bản sao lưu không hợp lệ hoặc bị hỏng.');
+      Alert.alert(t('components.analyticsRestoreErrTitle'), e?.message || t('backup.restoreRejectFallback'));
     } finally {
       setBackupBusy(false);
     }
@@ -101,7 +104,12 @@ export function AnalyticsBackupModal({
             <View style={styles.headerLeft}>
               <Feather name="bar-chart-2" size={18} color="#6366F1" />
               <Text style={styles.title}>
-                {`Thống kê & Sao lưu (${scope === 'communication' ? 'Giao tiếp' : 'Chuyên ngành'})`}
+                {t('components.analyticsTitle', {
+                  scope:
+                    scope === 'communication'
+                      ? t('components.moveTopicScopeComm')
+                      : t('components.moveTopicScopeDomain'),
+                })}
               </Text>
             </View>
             <Pressable onPress={onClose} hitSlop={10}>
@@ -121,32 +129,38 @@ export function AnalyticsBackupModal({
                   <View style={styles.statsRow}>
                     <View style={styles.statCard}>
                       <Text style={styles.statValue}>{data.totals.total}</Text>
-                      <Text style={styles.statLabel}>Tổng mục</Text>
+                      <Text style={styles.statLabel}>{t('components.analyticsTotalLabel')}</Text>
                     </View>
                     <View style={styles.statCard}>
                       <Text style={[styles.statValue, { color: '#EF4444' }]}>{data.totals.due}</Text>
-                      <Text style={styles.statLabel}>Đến hạn ôn</Text>
+                      <Text style={styles.statLabel}>{t('components.analyticsDueLabel')}</Text>
                     </View>
                     <View style={styles.statCard}>
                       <Text style={[styles.statValue, { color: '#10B981' }]}>{data.totals.notDue}</Text>
-                      <Text style={styles.statLabel}>Chưa đến hạn</Text>
+                      <Text style={styles.statLabel}>{t('components.analyticsNotDueLabel')}</Text>
                     </View>
                   </View>
 
                   {/* 2. 7-day & 30-day activity (separate attemptCount & activeDays) */}
                   <View style={styles.sectionCard}>
-                    <Text style={styles.sectionTitle}>Hoạt động luyện tập</Text>
+                    <Text style={styles.sectionTitle}>{t('components.analyticsActivityTitle')}</Text>
                     <Text style={styles.sectionText}>
-                      {`7 ngày qua: ${data.activity7d.attemptCount} lượt làm · ${data.activity7d.activeDays} ngày có học`}
+                      {t('components.analytics7d', {
+                        attempts: data.activity7d.attemptCount,
+                        days: data.activity7d.activeDays,
+                      })}
                     </Text>
                     <Text style={styles.sectionText}>
-                      {`30 ngày qua: ${data.activity30d.attemptCount} lượt làm · ${data.activity30d.activeDays} ngày có học`}
+                      {t('components.analytics30d', {
+                        attempts: data.activity30d.attemptCount,
+                        days: data.activity30d.activeDays,
+                      })}
                     </Text>
                   </View>
 
                   {/* 3. Rule-based Recommendation + One-Tap Practice CTA */}
                   <View style={styles.recommendCard}>
-                    <Text style={styles.sectionTitle}>Đề xuất luyện tập</Text>
+                    <Text style={styles.sectionTitle}>{t('components.analyticsRecommendTitle')}</Text>
                     <Text style={styles.recommendText}>{data.recommendation.reason}</Text>
                     {data.recommendation.topic && (
                       <Pressable
@@ -159,29 +173,40 @@ export function AnalyticsBackupModal({
                         <Feather name="play" size={14} color="#FFFFFF" />
                         <Text style={styles.practiceBtnText}>
                           {data.recommendation.kind === 'weakest_topic'
-                            ? `Luyện chủ đề yếu nhất (${data.recommendation.topic})`
-                            : `Luyện chủ đề (${data.recommendation.topic})`}
+                            ? t('components.analyticsPracticeWeakest', {
+                                topic: getTopicLabel(data.recommendation.topic, appLanguage),
+                              })
+                            : t('components.analyticsPracticeTopic', {
+                                topic: getTopicLabel(data.recommendation.topic, appLanguage),
+                              })}
                         </Text>
                       </Pressable>
                     )}
                     <Text style={styles.hintText}>
-                      {`Ngưỡng xác định chủ đề yếu: ≥ ${MIN_TOPIC_ATTEMPTS_FOR_RECOMMENDATION} lượt làm có lỗi sai.`}
+                      {t('components.analyticsWeakThresholdHint', {
+                        minAttempts: MIN_TOPIC_ATTEMPTS_FOR_RECOMMENDATION,
+                      })}
                     </Text>
                   </View>
 
                   {/* 4. Topic Progress */}
                   <View style={styles.sectionCard}>
-                    <Text style={styles.sectionTitle}>Tiến độ theo chủ đề</Text>
+                    <Text style={styles.sectionTitle}>{t('components.analyticsTopicProgressTitle')}</Text>
                     {data.topicProgress.length === 0 ? (
-                      <Text style={styles.emptyText}>Chưa có dữ liệu chủ đề.</Text>
+                      <Text style={styles.emptyText}>{t('components.analyticsNoTopicData')}</Text>
                     ) : (
                       data.topicProgress.map((tp) => (
                         <View key={tp.topic} style={styles.rowItem}>
-                          <Text style={styles.rowPrimary}>{tp.topic}</Text>
+                          <Text style={styles.rowPrimary}>{getTopicLabel(tp.topic, appLanguage)}</Text>
                           <Text style={styles.rowSecondary}>
-                            {`${tp.vocabCount} từ · ${tp.dueCount} đến hạn · ${
-                              tp.accuracyPct !== null ? `${tp.accuracyPct}% (${tp.attempts} lượt)` : 'Chưa có lượt làm'
-                            }`}
+                            {t('components.analyticsTopicRow', {
+                              words: tPlural('common.wordCount', tp.vocabCount),
+                              due: tp.dueCount,
+                              accuracy:
+                                tp.accuracyPct !== null
+                                  ? `${tp.accuracyPct}% (${tp.attempts})`
+                                  : t('components.analyticsNoAttempts'),
+                            })}
                           </Text>
                         </View>
                       ))
@@ -190,15 +215,19 @@ export function AnalyticsBackupModal({
 
                   {/* 5. Frequently Missed Words */}
                   <View style={styles.sectionCard}>
-                    <Text style={styles.sectionTitle}>Từ hay sai gần đây</Text>
+                    <Text style={styles.sectionTitle}>{t('components.analyticsMissedTitle')}</Text>
                     {data.frequentlyMissed.length === 0 ? (
-                      <Text style={styles.emptyText}>Chưa ghi nhận lỗi sai nào.</Text>
+                      <Text style={styles.emptyText}>{t('components.analyticsNoMissed')}</Text>
                     ) : (
                       data.frequentlyMissed.map((mw) => (
                         <View key={mw.vocabId} style={styles.rowItem}>
                           <Text style={styles.rowPrimary}>{`${mw.twTraditional} (${mw.pinyin})`}</Text>
                           <Text style={styles.rowSecondary}>
-                            {`Sai ${mw.missedCount} lần · FSRS lapses: ${mw.fsrsLapses} · ${mw.topic}`}
+                            {t('components.analyticsMissedRow', {
+                              count: mw.missedCount,
+                              lapses: mw.fsrsLapses,
+                              topic: getTopicLabel(mw.topic, appLanguage),
+                            })}
                           </Text>
                         </View>
                       ))
@@ -209,9 +238,9 @@ export function AnalyticsBackupModal({
 
               {/* 6. Secure JSON Backup & Restore */}
               <View style={styles.sectionCard}>
-                <Text style={styles.sectionTitle}>Sao lưu & Khôi phục JSON</Text>
+                <Text style={styles.sectionTitle}>{t('components.analyticsBackupTitle')}</Text>
                 <Text style={styles.hintText}>
-                  Tệp sao lưu dùng mã SHA-256 kiểm toàn vẹn (không phải mã hóa), không bao gồm API key, Bearer token, cache hay tệp ghi âm cục bộ.
+                  {t('components.analyticsBackupHint')}
                 </Text>
                 <View style={styles.backupActions}>
                   <Pressable
@@ -220,7 +249,7 @@ export function AnalyticsBackupModal({
                     disabled={backupBusy}
                   >
                     <Feather name="download" size={14} color="#FFFFFF" />
-                    <Text style={styles.backupBtnText}>Xuất sao lưu</Text>
+                    <Text style={styles.backupBtnText}>{t('components.analyticsExportBtn')}</Text>
                   </Pressable>
                   <Pressable
                     style={[styles.restoreBtn, backupBusy && styles.btnDisabled]}
@@ -228,7 +257,7 @@ export function AnalyticsBackupModal({
                     disabled={backupBusy}
                   >
                     <Feather name="upload" size={14} color="#4338CA" />
-                    <Text style={styles.restoreBtnText}>Khôi phục JSON</Text>
+                    <Text style={styles.restoreBtnText}>{t('components.analyticsRestoreBtn')}</Text>
                   </Pressable>
                 </View>
               </View>

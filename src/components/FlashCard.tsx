@@ -5,10 +5,11 @@ import * as Haptics from 'expo-haptics';
 import { VocabularyItem } from '../types';
 import { speakChinese } from '../utils/speak';
 import { getTopic } from '../constants/topics';
-import { FIELDS } from '../constants/fields';
+import { FIELDS, getFieldLabel } from '../constants/fields';
 import { SpeakPractice } from './SpeakPractice';
 import { ClickableSentence } from './ClickableSentence';
 import { WordContextModal } from './WordContextModal';
+import { useTranslation } from '../i18n';
 
 interface FlashCardProps {
   item: VocabularyItem;
@@ -17,18 +18,19 @@ interface FlashCardProps {
   onItemUpdated?: () => void;
 }
 
-function getCategoryLabel(category?: string): string {
-  if (!category || category === 'general') return '';
-  if (category === 'context_lookup' || category === 'tra_cuu') return 'Từ tra cứu';
-  if (category === 'conversation') return 'Hội thoại';
-  const field = FIELDS.find((f) => f.key === category);
-  if (field) return field.label;
-  return category;
-}
-
 export function FlashCard({ item, compact = false, footer, onItemUpdated }: FlashCardProps) {
+  const { appLanguage, t } = useTranslation();
   const [showSpeakPractice, setShowSpeakPractice] = useState(false);
   const [selectedWord, setSelectedWord] = useState<string | null>(null);
+
+  const getLocalizedCategoryLabel = (category?: string): string => {
+    if (!category || category === 'general') return '';
+    if (category === 'context_lookup' || category === 'tra_cuu') return t('components.flashCardLookupCat');
+    if (category === 'conversation') return t('components.flashCardConvCat');
+    const field = FIELDS.find((f) => f.key === category);
+    if (field) return getFieldLabel(field.key, appLanguage);
+    return category;
+  };
 
   const handleSpeak = () => {
     speakChinese(item.tw_traditional);
@@ -40,8 +42,8 @@ export function FlashCard({ item, compact = false, footer, onItemUpdated }: Flas
   };
 
   const isSentence = item.kind === 'sentence';
-  const topicInfo = item.topic ? getTopic(item.topic) : null;
-  const categoryLabel = getCategoryLabel(item.category);
+  const topicInfo = item.topic ? getTopic(item.topic, appLanguage) : null;
+  const categoryLabel = getLocalizedCategoryLabel(item.category);
 
   return (
     <View style={[styles.card, compact && styles.cardCompact]}>
@@ -80,7 +82,7 @@ export function FlashCard({ item, compact = false, footer, onItemUpdated }: Flas
         <Pressable style={styles.speakerBtn} onPress={handleSpeak} hitSlop={12}>
           <Feather name="volume-2" size={17} color="#6366F1" />
           {isSentence && !compact ? (
-            <Text style={styles.speakerBtnLabel}>Phát âm</Text>
+            <Text style={styles.speakerBtnLabel}>{t('components.flashCardSpeakBtn')}</Text>
           ) : null}
         </Pressable>
       </View>
@@ -116,7 +118,7 @@ export function FlashCard({ item, compact = false, footer, onItemUpdated }: Flas
               color={showSpeakPractice ? '#6366F1' : '#64748B'}
             />
             <Text style={[styles.toolBtnText, showSpeakPractice && styles.toolBtnTextActive]}>
-              {showSpeakPractice ? 'Đóng mic' : 'Luyện nói'}
+              {showSpeakPractice ? t('components.flashCardCloseMic') : t('components.flashCardPracticeSpeak')}
             </Text>
           </Pressable>
         </View>
@@ -129,7 +131,7 @@ export function FlashCard({ item, compact = false, footer, onItemUpdated }: Flas
             vocabId={item.id}
             targetSentence={item.tw_traditional}
             targetPinyin={item.pinyin}
-            title={isSentence ? 'Luyện phát âm câu' : 'Luyện phát âm từ'}
+            title={isSentence ? t('components.flashCardPracticeSentence') : t('components.flashCardPracticeWord')}
             onClose={() => setShowSpeakPractice(false)}
           />
         </View>
