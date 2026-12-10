@@ -3,6 +3,7 @@ import { getDatabase, initDatabase } from '../database/schema';
 import { findVocabularyByIdentityWithDb } from '../database/dueQueries';
 import { sha256Hex } from '../utils/keyFingerprint';
 import { normalizeVocabularyKey } from '../utils/vocabNormalize';
+import { APP_LANGUAGE_SETTING_KEY, isSupportedAppLanguage } from '../i18n/locale';
 
 export const BACKUP_FORMAT_VERSION = 1;
 export const SUPPORTED_BACKUP_SCHEMA_VERSIONS = [3];
@@ -22,6 +23,7 @@ export const APP_SETTINGS_ALLOWLIST = new Set<string>([
   'model_tier',
   'onboarding_done',
   'ai_chat_mode',
+  APP_LANGUAGE_SETTING_KEY,
 ]);
 
 function isValidCalendarDate(value: string): boolean {
@@ -36,10 +38,13 @@ function isValidCalendarDate(value: string): boolean {
   return day >= 1 && day <= daysInMonth[month - 1];
 }
 
-function isValidRestorableSetting(key: string, value: string): boolean {
+export function isValidRestorableSetting(key: string, value: string): boolean {
   if (!APP_SETTINGS_ALLOWLIST.has(key)) return false;
   if (key === 'ai_chat_mode') {
     return value === 'flash' || value === 'reasoning';
+  }
+  if (key === APP_LANGUAGE_SETTING_KEY) {
+    return isSupportedAppLanguage(value);
   }
   if (key === 'user_custom_fields' || key === 'pinned_fields') {
     if (!value) return false;

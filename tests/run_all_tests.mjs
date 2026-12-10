@@ -44,3 +44,9 @@ execFileSync(process.execPath, ['--test', 'tests/gemini_model_fallback_test.mjs'
   cwd: root,
   stdio: 'inherit',
 });
+
+console.log('=== Running Bilingual B1 Foundation Suite ===');
+execFileSync(process.execPath, ['--test', 'tests/bilingual_b1_foundation_test.mjs'], {
+  cwd: root,
+  stdio: 'inherit',
+});

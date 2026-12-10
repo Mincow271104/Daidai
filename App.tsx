@@ -10,6 +10,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { initDatabase } from './src/database/schema';
 import { ensureGeminiKeysInitialized } from './src/services/api';
 import { useFieldStore } from './src/store/fieldStore';
+import { useLocaleStore } from './src/store/localeStore';
 import { requestNotificationPermission, syncAllSmartNotifications } from './src/services/notifications';
 import { initNetworkListener } from './src/services/network';
 import { OfflineNotice } from './src/components/OfflineNotice';
@@ -63,7 +64,10 @@ export default function App() {
       try {
         await initDatabase();
         await ensureGeminiKeysInitialized();
-        await useFieldStore.getState().load();
+        await Promise.all([
+          useFieldStore.getState().load(),
+          useLocaleStore.getState().hydrate(),
+        ]);
         await requestNotificationPermission();
         await syncAllSmartNotifications();
         const lastResponse = await Notifications.getLastNotificationResponseAsync();

@@ -13,6 +13,7 @@ import { getTopicVocabularyForPractice } from '../database/analyticsRepo';
 import { useMascotStore } from '../store/mascotStore';
 import { useVocabularyStore } from '../store/vocabularyStore';
 import { useFieldStore } from '../store/fieldStore';
+import { useLocaleStore } from '../store/localeStore';
 import { recordAnswer, UserFsrsRating } from '../services/fsrs';
 import {
   insertQuestHistory,
@@ -715,6 +716,7 @@ export function QuestScreen() {
           loadStats();
           refreshCounts();
           useFieldStore.getState().load();
+          useLocaleStore.getState().hydrate({ force: true }).catch(() => {});
           syncAllSmartNotifications().catch(() => {});
         }}
       />
