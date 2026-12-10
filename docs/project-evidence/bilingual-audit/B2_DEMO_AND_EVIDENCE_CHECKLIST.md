@@ -1,6 +1,7 @@
 # DaiDai 2.0 — Package B2 Demo & Evidence Checklist
 
 - **Code Branch & Commit:** `feature/bilingual-b2-ui-localization` @ [`776a16781daa5bd7b4438cab441d243e0fffcde1`](https://github.com/Mincow271104/Daidai/commit/776a16781daa5bd7b4438cab441d243e0fffcde1)
+- **Final Hardening Branch & Commit:** `fix/bilingual-b2-final-hardening` @ [`3969932ba18c9badd497e24bd10942c8ce3bcc3e`](https://github.com/Mincow271104/Daidai/commit/3969932ba18c9badd497e24bd10942c8ce3bcc3e)
 
 ---
 
@@ -10,7 +11,9 @@
 |---|---|---|
 | B2 implementation commit & diff | **CAPTURED** | `feature/bilingual-b2-ui-localization` @ `776a167` |
 | Focused B2 suite (`BL-01`–`BL-09`, `9/9` PASS) | **CAPTURED** | `tests/bilingual_b2_ui_test.mjs` (`T-B2-01` in `B2_TEST_REPORT.md`) |
-| Full regression suite (`npm test`), Python GPU suites, `tsc`, `expo-doctor` (`21/21`) | **CAPTURED** | `T-B2-02`–`T-B2-12` in `B2_TEST_REPORT.md` |
+| B2 final hardening commit & diff (`H1`–`H3`) | **CAPTURED** | `fix/bilingual-b2-final-hardening` @ `3969932` ([B2_FINAL_HARDENING_REPORT.md](./B2_FINAL_HARDENING_REPORT.md)) |
+| Focused B2 final hardening suite (`H1.1`–`H3`, `5/5` PASS) | **CAPTURED** | `tests/bilingual_b2_final_hardening_test.mjs` (`T-B2H-01` in `B2_FINAL_HARDENING_TEST_REPORT.md`) |
+| Full regression suite (`npm test`), Python GPU suites, `tsc`, `expo-doctor` (`21/21`) | **CAPTURED** | `T-B2-02`–`T-B2-12` in `B2_TEST_REPORT.md` & `T-B2H-01`–`T-B2H-13` in `B2_FINAL_HARDENING_TEST_REPORT.md` |
 
 ---
 

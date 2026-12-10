@@ -1,6 +1,6 @@
 # DaiDai 2.0 — Bilingual Implementation Roadmap *(Planned — Awaiting B1 Authorization)*
 
-> **Status:** **Stages B1 & B2 IMPLEMENTED & AUTOMATED-VERIFIED** (`feature/bilingual-b2-ui-localization` @ `776a167`); **B3–B4 remain PLANNED / DEFERRED** awaiting PO authorization.
+> **Status:** **Stages B1, B2 & B2 Final Hardening IMPLEMENTED & AUTOMATED-VERIFIED** (`fix/bilingual-b2-final-hardening` @ `3969932` over `776a167`); **B3–B4 remain PLANNED / DEFERRED** awaiting PO authorization.
 
 1. **Stage B1 — Localization Foundation, Persistence, Settings & iOS Locales *(Foundation Implemented; Settings UI & iOS `app.json` Locales Delivered in B2)*:**
    - Implemented `src/i18n/{types,locale}.ts`, `src/store/localeStore.ts`, isolated Option D startup hydration (`src/utils/appBootstrap.ts` + `App.tsx`), `backupService.ts` `app_language` allowlist + concurrent awaited post-restore sync & user-visible fallback status (`src/utils/backupRestoreFlow.ts`, `AnalyticsBackupModal.tsx`, `QuestScreen.tsx`), and `tests/bilingual_b1_foundation_test.mjs` (`7/7` PASS).

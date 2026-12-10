@@ -43,7 +43,7 @@ Verification plan designed for future implementation stages (B1–B4). **No test
 
 ---
 
-## B2 Automated Execution Status (`776a167`)
+## B2 Automated Execution Status (`776a167` + Final Hardening `3969932`)
 
-- **Executed & Passed (`9/9`):** `tests/bilingual_b2_ui_test.mjs` (`BL-01` through `BL-09`), plus `tests/bilingual_b1_foundation_test.mjs` (`7/7`), `npm test` (all suites), Python GPU suites (`7/7`, `4/4`), `tsc`, `expo-doctor` (`21/21`), and `expo config --type public`.
+- **Executed & Passed:** `tests/bilingual_b2_ui_test.mjs` (`9/9` PASS), `tests/bilingual_b2_final_hardening_test.mjs` (`5/5` PASS covering `H1.1`–`H1.3` real `syncAllSmartNotificationsDetailed` partial/total failure + non-stale alert language, `H2` `CFBundleAllowMixedLocalizations: true`, and `H3` timestamp `0` contract), plus `tests/bilingual_b1_foundation_test.mjs` (`7/7`), `npm test` (all suites), Python GPU suites (`7/7`, `4/4`), `tsc`, `expo-doctor` (`21/21`), and `expo config --type public`.
 - **Planned / Deferred:** B3 AI prompt/cache tests (`BL-05`–`BL-07` AI mock workflows) and B4 physical-device QA remain unexecuted.

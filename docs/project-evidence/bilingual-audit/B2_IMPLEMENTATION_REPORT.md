@@ -1,6 +1,7 @@
 # DaiDai 2.0 — Package B2 Implementation Report
 
 - **Code Branch & Commit SHA:** `feature/bilingual-b2-ui-localization` @ [`776a16781daa5bd7b4438cab441d243e0fffcde1`](https://github.com/Mincow271104/Daidai/commit/776a16781daa5bd7b4438cab441d243e0fffcde1)
+- **Final Hardening Commit SHA:** `fix/bilingual-b2-final-hardening` @ [`3969932ba18c9badd497e24bd10942c8ce3bcc3e`](https://github.com/Mincow271104/Daidai/commit/3969932ba18c9badd497e24bd10942c8ce3bcc3e) *(see [B2_FINAL_HARDENING_REPORT.md](./B2_FINAL_HARDENING_REPORT.md))*
 - **Base B1 Commit SHA:** `feature/bilingual-b1-foundation` @ [`44bc782e4cbc5b445f7a73194e3c194d2bae5b9c`](https://github.com/Mincow271104/Daidai/commit/44bc782e4cbc5b445f7a73194e3c194d2bae5b9c)
 - **Status:** **IMPLEMENTED & AUTOMATED-VERIFIED** *(B3 AI prompt/cache localization and B4 native IPA/APK builds & physical-device QA remain deferred).*
 

@@ -1,6 +1,7 @@
 # DaiDai 2.0 — Package B2 Test & Verification Report
 
 - **Code Branch & Commit SHA:** `feature/bilingual-b2-ui-localization` @ [`776a16781daa5bd7b4438cab441d243e0fffcde1`](https://github.com/Mincow271104/Daidai/commit/776a16781daa5bd7b4438cab441d243e0fffcde1)
+- **Final Hardening Commit SHA:** `fix/bilingual-b2-final-hardening` @ [`3969932ba18c9badd497e24bd10942c8ce3bcc3e`](https://github.com/Mincow271104/Daidai/commit/3969932ba18c9badd497e24bd10942c8ce3bcc3e) *(see [B2_FINAL_HARDENING_TEST_REPORT.md](./B2_FINAL_HARDENING_TEST_REPORT.md) for H1–H3 & updated `BL-06` checks)*
 - **Verification Scope:** Automated unit, integration, TypeScript, Expo SDK 57 manifest/dependency, Python GPU server, and diff/secret hygiene checks on Windows verification host. No live Gemini API calls, native builds, or physical-device/simulator QA were executed.
 
 ---
