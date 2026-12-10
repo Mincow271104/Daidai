@@ -38,3 +38,9 @@ execFileSync(process.execPath, ['--test', 'tests/ux_p1_foundation_test.mjs'], {
   cwd: root,
   stdio: 'inherit',
 });
+
+console.log('=== Running Gemini Free-Tier Model Fallback & Error Policy Suite ===');
+execFileSync(process.execPath, ['--test', 'tests/gemini_model_fallback_test.mjs'], {
+  cwd: root,
+  stdio: 'inherit',
+});

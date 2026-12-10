@@ -251,37 +251,116 @@ export function getLocalGpuCandidates(): string[] {
   });
 }
 
-// Thứ tự thử model:
-// 1. gemini-3.5-flash-lite: Model thế hệ mới chuẩn GA của Google, phản hồi siêu tốc (<900ms), 0 token suy nghĩ ngầm (tiết kiệm quota tối đa)
-// 2. gemini-flash-lite-latest: Bản fallback thế hệ mới (<900ms), 0 token suy nghĩ ngầm
-// 3. gemini-3.1-flash-lite: Bản flash-lite dự phòng
-// 4. gemini-3.5-flash: Model flash tiêu chuẩn cao cấp
-// 5. gemini-3.6-flash: Model flash dự phòng
-// 6. gemini-3.8-flash: Model flash mở rộng
-// 7. gemini-flash-latest: Bản latest
-const MODEL_POOL: string[] = Array.from(
-  new Set(
-    [
-      process.env.EXPO_PUBLIC_GEMINI_MODEL,
-      'gemini-3.5-flash-lite',
-      'gemini-flash-lite-latest',
-      'gemini-3.1-flash-lite',
-      'gemini-3.5-flash',
-      'gemini-3.6-flash',
-      'gemini-3.8-flash',
-      'gemini-flash-latest',
-    ].filter(Boolean) as string[]
-  )
-);
+export interface GeminiModelCatalogEntry {
+  id: string;
+  lifecycle: 'ga' | 'alias' | 'preview' | 'deprecated';
+  officialFreeTier: boolean;
+  apiSurface: 'generateContent' | 'other';
+  retiredOrRestricted?: boolean;
+  verifiedAt: string;
+}
 
-// 3 Model Flash-Lite được chỉ định ưu tiên cho AI Chatbot (ổn định, không tốn quota ngầm, xoay tua khi lỗi)
-export const AI_CHAT_MODELS: string[] = [
-  'gemini-3.5-flash-lite',
-  'gemini-flash-lite-latest',
-  'gemini-3.1-flash-lite',
+/**
+ * Authoritative Free-Tier model metadata verified 2026-12-10 against official
+ * Google Gemini API docs & live smoke tests (kept separate from runtime models.list).
+ */
+export const GEMINI_FREE_TIER_MODEL_CATALOG: readonly GeminiModelCatalogEntry[] = [
+  { id: 'gemini-3.5-flash-lite', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
+  { id: 'gemini-flash-lite-latest', lifecycle: 'alias', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
+  { id: 'gemini-3.6-flash', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
+  { id: 'gemini-4-hydrogen', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
+  { id: 'gemini-3.5-flash', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
+  { id: 'gemini-3.1-flash-lite', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
+  { id: 'gemini-3.8-flash', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
+  { id: 'gemini-3.7-flash', lifecycle: 'ga', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
+  { id: 'gemini-flash-latest', lifecycle: 'alias', officialFreeTier: true, apiSurface: 'generateContent', verifiedAt: '2026-12-10' },
+  { id: 'gemini-2.5-flash-lite', lifecycle: 'deprecated', officialFreeTier: true, apiSurface: 'generateContent', retiredOrRestricted: true, verifiedAt: '2026-12-10' },
+  { id: 'gemini-2.5-flash', lifecycle: 'deprecated', officialFreeTier: false, apiSurface: 'generateContent', retiredOrRestricted: true, verifiedAt: '2026-12-10' },
 ];
 
-const RETRYABLE = new Set([400, 404, 429, 500, 502, 503, 504]);
+const CATALOG_BY_ID = new Map(GEMINI_FREE_TIER_MODEL_CATALOG.map((e) => [e.id, e]));
+
+export function isEligibleDefaultGeminiModel(modelId: string): boolean {
+  const entry = CATALOG_BY_ID.get(modelId);
+  if (!entry) return false;
+  return (
+    entry.officialFreeTier &&
+    entry.apiSurface === 'generateContent' &&
+    !entry.retiredOrRestricted &&
+    (entry.lifecycle === 'ga' || entry.lifecycle === 'alias')
+  );
+}
+
+export function selectAuthoritativeModelPool(candidates: readonly string[]): string[] {
+  return Array.from(new Set(candidates.filter((id) => isEligibleDefaultGeminiModel(id))));
+}
+
+const AUTHORITATIVE_DEFAULT_MODELS: readonly string[] = [
+  'gemini-3.5-flash-lite',
+  'gemini-flash-lite-latest',
+  'gemini-3.6-flash',
+  'gemini-4-hydrogen',
+  'gemini-3.5-flash',
+  'gemini-3.1-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-3.7-flash',
+  'gemini-flash-latest',
+];
+
+const MODEL_POOL: string[] = selectAuthoritativeModelPool([
+  ...(process.env.EXPO_PUBLIC_GEMINI_MODEL ? [process.env.EXPO_PUBLIC_GEMINI_MODEL] : []),
+  ...AUTHORITATIVE_DEFAULT_MODELS,
+]);
+
+// Authoritative AI Chat fallback pool: fast GA Flash-Lite primary + verified GA Flash/Hydrogen fallbacks
+export const AI_CHAT_MODELS: string[] = selectAuthoritativeModelPool([
+  'gemini-3.5-flash-lite',
+  'gemini-flash-lite-latest',
+  'gemini-3.6-flash',
+  'gemini-4-hydrogen',
+  'gemini-3.5-flash',
+  'gemini-3.1-flash-lite',
+  'gemini-3.8-flash',
+]);
+
+const FALLBACK_OVERLOAD_STATUSES = new Set([404, 500, 502, 503, 504]);
+const MODEL_COOLDOWN_MS = 60_000;
+const modelCooldownUntil = new Map<string, number>();
+
+export function clearModelCooldownsForTest(): void {
+  modelCooldownUntil.clear();
+}
+
+function markModelCooldown(model: string, durationMs = MODEL_COOLDOWN_MS): void {
+  modelCooldownUntil.set(model, Date.now() + Math.max(1000, durationMs));
+}
+
+function orderModelsByCooldown(models: readonly string[], nowMs = Date.now()): string[] {
+  const ready: string[] = [];
+  const cooling: string[] = [];
+  for (const m of models) {
+    const until = modelCooldownUntil.get(m) ?? 0;
+    if (until > nowMs) {
+      cooling.push(m);
+    } else {
+      if (until > 0) modelCooldownUntil.delete(m);
+      ready.push(m);
+    }
+  }
+  return [...ready, ...cooling];
+}
+
+export function isProjectWideQuota429(bodyText: string, retryAfterMs: number | null): boolean {
+  if (retryAfterMs !== null && retryAfterMs > 5000) return true;
+  const lower = bodyText.toLowerCase();
+  if (lower.includes('per_model') || lower.includes('model_requests')) return false;
+  return (
+    lower.includes('quota exceeded') ||
+    lower.includes('per_project') ||
+    lower.includes('generate_content_free_tier_requests') ||
+    lower.includes('resource_exhausted')
+  );
+}
 
 // ─── Schemas ───────────────────────────────────────────────────────────────
 
@@ -658,6 +737,7 @@ async function callGemini<T>(
 
   let lastError = '';
   let hadQuotaExceeded = false;
+  let lastRetryAfterSec: number | null = null;
   let logicalCallCount = 1;
   let httpAttemptCount = 0;
   let retryCount = 0;
@@ -691,7 +771,7 @@ async function callGemini<T>(
       }
       break;
     }
-    const activeModels = [...capResult.models];
+    const activeModels = orderModelsByCooldown(capResult.models);
     let keySucceeded = false;
     let quotaHitOnThisKey = false;
 
@@ -731,7 +811,7 @@ async function callGemini<T>(
 
         if (!res.ok) {
           const body = res.text;
-          lastError = `${model} (${res.status}): ${body.slice(0, 150)}`;
+          lastError = `${model} (HTTP ${res.status})`;
 
           // Nếu lỗi 400 do model dự phòng không hỗ trợ thinkingConfig/thinkingLevel, thử lại riêng không có thinking
           if (res.status === 400 && thinkingLevel && (body.includes('thinkingConfig') || body.includes('thinkingLevel') || body.includes('Unknown field'))) {
@@ -779,29 +859,103 @@ async function callGemini<T>(
                   cacheHit: false,
                   guardrailWarnings: warnings,
                 });
-                if (i > 0) {
-                  activeModels.splice(i, 1);
-                  activeModels.unshift(model);
-                }
                 keySucceeded = true;
                 return parsed;
               }
             }
           }
 
+          if (res.status === 401 || res.status === 403) {
+            appendDiagnostic({
+              timestamp: Date.now(),
+              logicalCallCount,
+              httpAttemptCount,
+              retryCount,
+              model,
+              status: res.status,
+              latencyMs: Date.now() - callStartedAt,
+              cacheHit: false,
+              errorCategory: `http_${res.status}`,
+            });
+            throw Object.assign(
+              new Error(
+                `API Key Gemini không hợp lệ hoặc không có quyền truy cập (${res.status}). Vui lòng kiểm tra lại Key trong Cài đặt.`
+              ),
+              { nonRetryableGeminiError: true }
+            );
+          }
+
+          if (res.status === 400) {
+            appendDiagnostic({
+              timestamp: Date.now(),
+              logicalCallCount,
+              httpAttemptCount,
+              retryCount,
+              model,
+              status: res.status,
+              latencyMs: Date.now() - callStartedAt,
+              cacheHit: false,
+              errorCategory: 'http_400',
+            });
+            throw Object.assign(
+              new Error(
+                'Yêu cầu gửi tới Gemini không hợp lệ (400). Vui lòng thử rút gọn nội dung hoặc thử lại sau.'
+              ),
+              { nonRetryableGeminiError: true }
+            );
+          }
+
           if (res.status === 429) {
             hadQuotaExceeded = true;
             quotaHitOnThisKey = true;
-            checkAndNotifyLastKeyQuota(keys, currentKey);
-            console.warn(`[Gemini] Key #${(currentKeyIndex % keys.length) + 1} hết quota (429) trên model ${model}. Đổi ngay key mới...`);
-            if (keys.length > 1) {
-              rotateGeminiKey();
-              break; // Thoát model loop của key này để thử ngay key mới
+            if (res.retryAfterMs !== null) {
+              lastRetryAfterSec = Math.max(1, Math.ceil(res.retryAfterMs / 1000));
             }
+            markModelCooldown(model, res.retryAfterMs ?? MODEL_COOLDOWN_MS);
+            checkAndNotifyLastKeyQuota(keys, currentKey);
+            const projectWide = isProjectWideQuota429(body, res.retryAfterMs);
+            appendDiagnostic({
+              timestamp: Date.now(),
+              logicalCallCount,
+              httpAttemptCount,
+              retryCount,
+              model,
+              status: res.status,
+              latencyMs: Date.now() - callStartedAt,
+              cacheHit: false,
+              errorCategory: projectWide ? 'http_429_project' : 'http_429_model',
+            });
+            if (keys.length > 1) {
+              console.warn(`[Gemini] Key #${(currentKeyIndex % keys.length) + 1} hết quota (429) trên model ${model}. Đổi ngay key mới...`);
+              rotateGeminiKey();
+              break;
+            }
+            if (projectWide) {
+              console.warn(`[Gemini] Hạn mức Project/Key (429) trên ${model}; dừng xoay vòng model để tránh spam.`);
+              break;
+            }
+            if (res.retryAfterMs !== null && res.retryAfterMs > 0 && res.retryAfterMs <= 2000) {
+              await new Promise((r) => setTimeout(r, res.retryAfterMs!));
+            }
+            continue;
           }
 
-          if (RETRYABLE.has(res.status)) {
-            console.warn(`[Gemini] Model ${model} gặp lỗi status ${res.status}, chuyển model kế tiếp...`);
+          if (FALLBACK_OVERLOAD_STATUSES.has(res.status)) {
+            if (res.status === 503) {
+              markModelCooldown(model, res.retryAfterMs ?? MODEL_COOLDOWN_MS);
+            }
+            appendDiagnostic({
+              timestamp: Date.now(),
+              logicalCallCount,
+              httpAttemptCount,
+              retryCount,
+              model,
+              status: res.status,
+              latencyMs: Date.now() - callStartedAt,
+              cacheHit: false,
+              errorCategory: `http_${res.status}`,
+            });
+            console.warn(`[Gemini] Model ${model} gặp lỗi HTTP ${res.status}, chuyển model kế tiếp...`);
             continue;
           }
           appendDiagnostic({
@@ -815,7 +969,10 @@ async function callGemini<T>(
             cacheHit: false,
             errorCategory: `http_${res.status}`,
           });
-          throw new Error(lastError);
+          throw Object.assign(
+            new Error(`Không thể kết nối tới dịch vụ Gemini (mã lỗi ${res.status}). Vui lòng thử lại sau.`),
+            { nonRetryableGeminiError: true }
+          );
         }
 
         const data: any = JSON.parse(res.text);
@@ -855,13 +1012,17 @@ async function callGemini<T>(
           keySucceeded = true;
           return parsed;
         } catch (parseErr: any) {
-          lastError = `${model} parse error: ${parseErr?.message}`;
+          lastError = `${model} parse error`;
           console.warn(`[Gemini] Model ${model} sinh JSON lỗi (${parseErr?.message}), chuyển model...`);
           continue;
         }
       } catch (e: any) {
-        lastError = e?.message ?? String(e);
-        if (lastError.includes('Network request failed') || lastError.includes('Failed to fetch')) {
+        if (e?.nonRetryableGeminiError) {
+          throw e;
+        }
+        const msg = e?.message ?? String(e);
+        lastError = `${model}: ${msg.slice(0, 80)}`;
+        if (msg.includes('Network request failed') || msg.includes('Failed to fetch')) {
           appendDiagnostic({
             timestamp: Date.now(),
             logicalCallCount,
@@ -875,7 +1036,7 @@ async function callGemini<T>(
           });
           throw new Error('Không có kết nối Internet. Vui lòng kiểm tra lại kết nối Wi-Fi hoặc 4G/5G.');
         }
-        console.warn(`[Gemini] Model ${model} gặp ngoại lệ (${lastError}), đang đổi model...`);
+        console.warn(`[Gemini] Model ${model} gặp ngoại lệ (${msg}), đang đổi model...`);
       }
     }
 
@@ -890,13 +1051,13 @@ async function callGemini<T>(
   }
 
   if (hadQuotaExceeded) {
+    const retryHint = lastRetryAfterSec ? ` Vui lòng thử lại sau khoảng ${lastRetryAfterSec} giây hoặc` : ' Vui lòng';
     throw new Error(
-      'Hết Quota Gemini (429): Tất cả các API Key hiện có đều đã chạm hạn mức. ' +
-      'Vui lòng vào Cài đặt API Key (⚙️) trong ứng dụng để thêm Key mới hoặc đợi Google reset quota nhé!'
+      `Hết Quota Gemini (429): Các model hoặc API Key hiện tại đã chạm hạn mức.${retryHint} kiểm tra Cài đặt API Key (⚙️) nhé!`
     );
   }
 
-  throw new Error(`Các model Gemini đang bận hoặc lỗi: ${lastError}`);
+  throw new Error('Các model Gemini hiện đang bận hoặc tạm thời không khả dụng. Vui lòng thử lại sau ít phút.');
 }
 
 // ─── Local GPU Transcription (Whisper trên Laptop GPU) ─────────────────────

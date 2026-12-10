@@ -58,44 +58,60 @@ export async function getAvailableModelsForKey(
 
   const fetchFn = options?.fetchImpl ?? fetch;
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const res = await fetchFn(
-      'https://generativelanguage.googleapis.com/v1beta/models?pageSize=50',
-      {
-        method: 'GET',
-        headers: { 'x-goog-api-key': trimmedKey },
-        signal: controller.signal,
+    const supportedNamesSet = new Set<string>();
+    let pageToken = '';
+    let pageCount = 0;
+
+    do {
+      pageCount += 1;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const url =
+        'https://generativelanguage.googleapis.com/v1beta/models?pageSize=100' +
+        (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');
+      let res: Response;
+      try {
+        res = await fetchFn(url, {
+          method: 'GET',
+          headers: { 'x-goog-api-key': trimmedKey },
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
       }
-    );
-    clearTimeout(timer);
 
-    if (!res.ok) {
-      return {
-        models: [...configuredPool],
-        compatible: true,
-        fromNetworkFallback: true,
-      };
-    }
+      if (!res.ok) {
+        if (pageCount === 1) {
+          return {
+            models: [...configuredPool],
+            compatible: true,
+            fromNetworkFallback: true,
+          };
+        }
+        break;
+      }
 
-    const data: any = await res.json();
-    const listed: any[] = Array.isArray(data?.models) ? data.models : [];
-    const supportedNames = listed
-      .filter(
-        (m) =>
+      const data: any = await res.json();
+      const listed: any[] = Array.isArray(data?.models) ? data.models : [];
+      for (const m of listed) {
+        if (
           typeof m?.name === 'string' &&
           Array.isArray(m?.supportedGenerationMethods) &&
           m.supportedGenerationMethods.includes('generateContent')
-      )
-      .map((m) => String(m.name).replace(/^models\//, ''));
+        ) {
+          supportedNamesSet.add(String(m.name).replace(/^models\//, ''));
+        }
+      }
+      pageToken = typeof data?.nextPageToken === 'string' ? data.nextPageToken : '';
+    } while (pageToken && pageCount < 10);
 
+    const supportedNames = Array.from(supportedNamesSet);
     capabilityCache.set(fp, {
       models: supportedNames,
       expiresAt: now + (options?.ttlMs ?? DEFAULT_TTL_MS),
     });
 
-    const allowedSet = new Set(supportedNames);
-    const filtered = configuredPool.filter((m) => allowedSet.has(m));
+    const filtered = configuredPool.filter((m) => supportedNamesSet.has(m));
     return {
       models: filtered,
       compatible: filtered.length > 0,

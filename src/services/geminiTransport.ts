@@ -43,6 +43,21 @@ export function resetGeminiHttpDiagnostics(): void {
   diagnostics.lastModel = null;
 }
 
+export function parseRetryAfterMs(headerValue: string | null | undefined, nowMs = Date.now()): number | null {
+  if (!headerValue) return null;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return null;
+  const sec = Number(trimmed);
+  if (Number.isFinite(sec) && sec >= 0) {
+    return Math.round(sec * 1000);
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    return Math.max(0, dateMs - nowMs);
+  }
+  return null;
+}
+
 export async function executeGeminiJsonPost(
   params: {
     model: string;
@@ -52,7 +67,7 @@ export async function executeGeminiJsonPost(
     isRetry?: boolean;
   },
   hooks: GeminiFetchHooks
-): Promise<{ ok: boolean; status: number; text: string }> {
+): Promise<{ ok: boolean; status: number; text: string; retryAfterMs: number | null }> {
   const fetchFn = hooks.fetchImpl ?? fetch;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 14000);
@@ -79,12 +94,13 @@ export async function executeGeminiJsonPost(
     diagnostics.lastModel = params.model;
 
     const text = await res.text();
+    const retryAfterMs = parseRetryAfterMs(res.headers?.get?.('retry-after'));
     if (res.status === 429) {
       diagnostics.rateLimitedCount += 1;
       hooks.recordRateLimit(params.apiKey, text);
     }
 
-    return { ok: res.ok, status: res.status, text };
+    return { ok: res.ok, status: res.status, text, retryAfterMs };
   } catch (err) {
     diagnostics.preConnectionFailures += 1;
     throw err;
