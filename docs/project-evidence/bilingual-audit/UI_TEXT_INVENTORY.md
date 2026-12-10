@@ -92,3 +92,14 @@ Grouped inventory of user-visible strings across DaiDai (`b8b2c6cba5d9619d24b351
 | `app.json` (`expo.ios.infoPlist`) | `NSMicrophoneUsageDescription` (`L13`), `NSCameraUsageDescription` (`L14`) | Vietnamese iOS system permission strings | **OS-controlled at build time** — localized via Expo `locales` (`infoPlist` per locale) in `app.json` if supported |
 | `server/gpu_server.py` | `L320` | `{"error": "Whisper model chưa được khởi động"}` | Client maps/ignores raw GPU error string; `L144`, `L151` are already English (`Unauthorized...`) |
 | `cloudflare-worker/src/index.ts` | `L99`+ | Dormant backend Vietnamese messages | Dormant prototype; out of primary BYOK runtime path |
+
+---
+
+## B2 Reconciliation Status (`feature/bilingual-b2-ui-localization` @ `776a167`)
+
+- **`LOCALIZED`:** `App.tsx` (6 tab labels), all 6 screens (`HomeScreen`, `VocabScreen`, `FieldScreen`, `QuestScreen`, `AiChatScreen`, `ConversationScreen`), all 16 reusable components (`ApiKeySettingsModal` incl. App Language selector, `AnalyticsBackupModal`, `DialogueModal`, `QuestCard`, `ConfirmCard`, `WordContextModal`, `FlashCard`, `SpeakPractice`, `NativeFeedbackModal`, `TopicPickerModal`, `MoveTopicModal`, `FieldPickerModal`, `OfflineNotice`, `VoiceButton`, `ClickableSentence`; `Mascot` renders parent-localized strings), static catalogs (`fields.ts`, `topics.ts`, `phrases.ts`, `offlinePhrases.ts`, `scenarios.ts`), app-facing services/hooks/repos (`notifications.ts`, `quotaTracker.ts`, `backupService.ts`, `backupRestoreFlow.ts`, `network.ts`, `useRecorder.ts`, `analyticsRepo.ts`, `similarity.ts`, `dialogueSummary.ts`), and `app.json` (`expo.locales` for `vi` and `en`).
+- **`PRESERVED_LEARNING_CONTENT`:** `vocabulary.tw_traditional`, Pinyin, target-language sentences/dialogues, split-screen partner-facing Traditional Chinese prompts (`點擊說話...`, `結束`), and persisted Vietnamese gloss columns (`vocabulary.vi`).
+- **`PRESERVED_USER_CONTENT`:** User-created custom fields, custom topics, custom scenarios, conversation turns, and AI chat messages.
+- **`DEFERRED_TO_B3`:** `src/services/api.ts` Gemini prompts/schemas/error-reason text, `src/services/offlineQuiz.ts` Vietnamese fallback quiz definitions, and `src/utils/aiChatUi.ts` (`resolvePhraseRole()`).
+- **`DEFERRED_TO_B4`:** Native `InfoPlist.strings` build verification and physical-device layout QA.
+- **`OBSOLETE`:** `server/gpu_server.py` `L320` internal error string (non-UI server log/response; client handles GPU availability generically) and `cloudflare-worker/src/index.ts` (dormant prototype).

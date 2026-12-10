@@ -40,3 +40,10 @@ Verification plan designed for future implementation stages (B1–B4). **No test
 | **Notched / Dynamic Island iPhone (Portrait + Landscape)** | 6 tab bar labels fit without ellipsis clipping (`Chat`, `AI Tutor`, `Learn`, `Vocab`, `Quests`, `Fields`); `OfflineNotice` wraps cleanly; Settings `App Language` toggle persists across force-quit; iOS mic permission prompt matches device/locale config if localized. |
 | **Narrow Android Phone (~360dp width)** | `VocabScreen` 3 filter chips (`All`, `Due`, `Not Due`), `QuestCard` FSRS rating bar (`Hard`, `Good`, `Easy`), `ConfirmCard` sentence + meaning + term pills, `DialogueModal` English roleplay options & explanations, and `ApiKeySettingsModal` layout show zero clipping/overlap. |
 | **Live Sanity (Optional PO Device Run)** | Send 1 AI Chat question & 1 Conversation turn in `en` mode while learning Traditional Chinese -> verify UI + explanations are natural English, Chinese remains 100% Traditional Taiwanese Mandarin + Pinyin, and previously saved `vi` vocabulary remains untouched. |
+
+---
+
+## B2 Automated Execution Status (`776a167`)
+
+- **Executed & Passed (`9/9`):** `tests/bilingual_b2_ui_test.mjs` (`BL-01` through `BL-09`), plus `tests/bilingual_b1_foundation_test.mjs` (`7/7`), `npm test` (all suites), Python GPU suites (`7/7`, `4/4`), `tsc`, `expo-doctor` (`21/21`), and `expo config --type public`.
+- **Planned / Deferred:** B3 AI prompt/cache tests (`BL-05`–`BL-07` AI mock workflows) and B4 physical-device QA remain unexecuted.
