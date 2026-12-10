@@ -1,0 +1,40 @@
+{
+  "version": "1.0",
+  "description": "Synthetic Taiwanese Mandarin context-aware conversation & register evaluation cases (no user data)",
+  "cases": [
+    {
+      "id": "ctx_followup_drink",
+      "session_id": "s_synth_1",
+      "context_turns": [
+        { "sender": "me", "spoken_text": "Cho tôi một ly trà sữa trân châu ít đường", "translation_tw": "我要一杯珍珠奶茶微糖", "offset_ms": -60000 },
+        { "sender": "partner", "spoken_text": "中杯還是大杯呢？", "translation_tw": "中杯還是大杯呢？", "offset_ms": -30000 }
+      ],
+      "utterance": "那大杯的呢？",
+      "sender": "partner",
+      "expected_context_dependent": true,
+      "expected_eligible_turns": 2
+    },
+    {
+      "id": "ctx_stale_ttl_excluded",
+      "session_id": "s_synth_1",
+      "context_turns": [
+        { "sender": "me", "spoken_text": "Cho tôi một ly cà phê", "translation_tw": "我要一杯咖啡", "offset_ms": -360000 }
+      ],
+      "utterance": "那大杯的呢？",
+      "sender": "partner",
+      "expected_context_dependent": true,
+      "expected_eligible_turns": 0
+    },
+    {
+      "id": "ctx_standalone_utterance",
+      "session_id": "s_synth_1",
+      "context_turns": [
+        { "sender": "me", "spoken_text": "Cho tôi một ly trà sữa", "translation_tw": "我要一杯奶茶", "offset_ms": -20000 }
+      ],
+      "utterance": "Hôm nay thời tiết ở Đài Bắc rất mát mẻ",
+      "sender": "me",
+      "expected_context_dependent": false,
+      "expected_eligible_turns": 0
+    }
+  ]
+}

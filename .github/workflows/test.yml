@@ -40,6 +40,9 @@ jobs:
       - name: Run Python GPU auth tests
         run: python tests/test_gpu_auth.py
 
+      - name: Run Python GPU server concurrency tests
+        run: python tests/test_gpu_server_concurrency.py
+
       - name: TypeScript typecheck
         run: npx tsc --noEmit
 

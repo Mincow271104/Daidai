@@ -53,6 +53,7 @@ for sp in site_packages:
                 except Exception:
                     pass
 
+import asyncio
 import json
 import secrets
 import tempfile
@@ -157,6 +158,21 @@ opencc_converter = None
 active_device = "cpu"
 active_compute_type = "int8"
 cuda_count = ctranslate2.get_cuda_device_count() if ctranslate2 is not None else 0
+_transcribe_lock = asyncio.Lock()
+
+
+def build_transcribe_initial_prompt(language_code: str, selected_field: str, is_short: bool) -> str:
+    """Build a safe Whisper initial_prompt without forcing language or hallucinating sentences."""
+    if language_code == "zh":
+        return "繁體中文，臺灣常用詞彙，單字片語，國語。" if is_short else "繁體中文，臺灣腔調。"
+    field_hint = FIELD_PROMPTS.get(selected_field, "")
+    if language_code == "vi":
+        return f"Tiếng Việt chuẩn xác. {field_hint}".strip() if field_hint else "Tiếng Việt chuẩn xác."
+    if language_code == "en":
+        return f"Conversational English. {field_hint}".strip() if field_hint else "Conversational English."
+    # Auto-detect multilingual mode: include concise neutral domain terms without forcing zh-only
+    base = "繁體中文，臺灣詞彙，Tiếng Việt, English。" if is_short else "繁體中文，臺灣，Tiếng Việt, English。"
+    return f"{base} {field_hint}".strip() if field_hint else base
 
 # ─── BƯỚC 1: BẢNG NGỮ CẢNH SONG NGỮ THEO NGÀNH (INITIAL PROMPT) ────────────
 # Chỉ dùng từ khóa thuần túy, tuyệt đối không dùng câu văn mô tả dài dòng để tránh Whisper bị hallucinate
@@ -332,19 +348,9 @@ async def transcribe(
             "log_prob_threshold": -1.0,            # Bỏ qua nếu logprob quá thấp
         }
 
-        if lang_code == "zh":
-            transcribe_args["language"] = "zh"
-            # Định hướng ký tự Phồn thể chuẩn Đài Loan mà không mớm bất kỳ từ vựng cụ thể nào
-            transcribe_args["initial_prompt"] = "繁體中文，臺灣常用詞彙，單字片語，國語。" if is_short else "繁體中文，臺灣腔調。"
-        elif lang_code == "vi":
-            transcribe_args["language"] = "vi"
-            transcribe_args["initial_prompt"] = "Tiếng Việt chuẩn xác。"
-        elif lang_code == "en":
-            transcribe_args["language"] = "en"
-            transcribe_args["initial_prompt"] = "Conversational English."
-        else:
-            # Chế độ tự động nhận diện ngôn ngữ trung lập, không định kiến từ vựng
-            transcribe_args["initial_prompt"] = "繁體中文，臺灣詞彙，Tiếng Việt, English。" if is_short else "繁體中文，臺灣，Tiếng Việt, English。"
+        if lang_code in ("zh", "vi", "en"):
+            transcribe_args["language"] = lang_code
+        transcribe_args["initial_prompt"] = build_transcribe_initial_prompt(lang_code, selected_field, is_short)
 
         def extract_clean_text(segs):
             valid_parts = []
@@ -363,21 +369,26 @@ async def transcribe(
             raw = clean_hallucinations(raw)
             return raw
 
-        try:
-            segments, info = whisper_model.transcribe(tmp_path, **transcribe_args)
-            raw_text = extract_clean_text(segments)
-        except RuntimeError as e:
-            # Nếu xảy ra lỗi runtime CUDA giữa chừng, tự động fallback sang CPU và thử lại ngay lập tức
-            if "cuda" in str(e).lower() or "cublas" in str(e).lower():
-                print(f"[DaiDai AI] ⚠️ Gặp lỗi CUDA ({e}), tự động chuyển sang CPU...")
-                from faster_whisper import WhisperModel
-                whisper_model = WhisperModel(WHISPER_MODEL_NAME, device="cpu", compute_type="int8")
-                active_device = "cpu"
-                active_compute_type = "int8"
+        def run_blocking_inference():
+            global whisper_model, active_device, active_compute_type
+            try:
                 segments, info = whisper_model.transcribe(tmp_path, **transcribe_args)
                 raw_text = extract_clean_text(segments)
-            else:
+                return raw_text, info
+            except RuntimeError as e:
+                if "cuda" in str(e).lower() or "cublas" in str(e).lower():
+                    print(f"[DaiDai AI] ⚠️ Gặp lỗi CUDA ({e}), tự động chuyển sang CPU...")
+                    from faster_whisper import WhisperModel
+                    whisper_model = WhisperModel(WHISPER_MODEL_NAME, device="cpu", compute_type="int8")
+                    active_device = "cpu"
+                    active_compute_type = "int8"
+                    segments, info = whisper_model.transcribe(tmp_path, **transcribe_args)
+                    raw_text = extract_clean_text(segments)
+                    return raw_text, info
                 raise
+
+        async with _transcribe_lock:
+            raw_text, info = await asyncio.to_thread(run_blocking_inference)
 
         converted = False
         text = raw_text

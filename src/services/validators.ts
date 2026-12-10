@@ -85,3 +85,30 @@ export function validateAiChatResponse(payload: unknown): ValidationOutcome {
   if (p.pinyin !== undefined && typeof p.pinyin !== 'string') errors.push('invalid_pinyin_type');
   return { valid: errors.length === 0, errors, data: errors.length === 0 ? p : undefined };
 }
+
+export function validateDialogueTurnResponse(turn: unknown): ValidationOutcome {
+  if (!turn || typeof turn !== 'object') {
+    return { valid: false, errors: ['dialogue_turn_must_be_object'] };
+  }
+  const t = turn as Record<string, unknown>;
+  const errors: string[] = [];
+  if (!isNonEmptyString(t.character_tw)) errors.push('missing_character_tw');
+  if (typeof t.character_pinyin !== 'string') errors.push('invalid_character_pinyin');
+  if (!Array.isArray(t.options) || t.options.length === 0) {
+    errors.push('options_must_be_non_empty_array');
+  } else {
+    for (let i = 0; i < t.options.length; i++) {
+      const opt = t.options[i] as Record<string, unknown> | null;
+      if (!opt || typeof opt !== 'object') {
+        errors.push(`option_${i}_not_object`);
+        continue;
+      }
+      if (!isNonEmptyString(opt.tw)) errors.push(`option_${i}_missing_tw`);
+      if (typeof opt.pinyin !== 'string') errors.push(`option_${i}_invalid_pinyin`);
+      if (opt.explanation !== undefined && typeof opt.explanation !== 'string') {
+        errors.push(`option_${i}_invalid_explanation`);
+      }
+    }
+  }
+  return { valid: errors.length === 0, errors, data: errors.length === 0 ? t : undefined };
+}

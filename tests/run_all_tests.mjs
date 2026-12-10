@@ -14,3 +14,9 @@ execFileSync(process.execPath, ['--test', 'tests/package3_learning_test.mjs'], {
   cwd: root,
   stdio: 'inherit',
 });
+
+console.log('=== Running Package 4 Speech Reliability & Context-Aware Conversation Suite ===');
+execFileSync(process.execPath, ['--test', 'tests/package4_speech_conversation_test.mjs'], {
+  cwd: root,
+  stdio: 'inherit',
+});

@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import { cleanupTransientAudioFile } from '../utils/recorderLifecycle';
 import {
   AiChatSession,
   AiChatMessage,
@@ -229,6 +230,7 @@ export function AiChatScreen() {
       console.warn('Transcribe error:', e);
     } finally {
       setIsTranscribing(false);
+      await cleanupTransientAudioFile(audioUri);
     }
   };
 

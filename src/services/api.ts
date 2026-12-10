@@ -52,9 +52,25 @@ import {
   validateAiChatResponse,
   validateAiQuest,
   validateVocabTerm,
+  validateDialogueTurnResponse,
 } from './validators';
+import {
+  SpeechRegister,
+  ContextTurnInput,
+  isContextDependentUtterance,
+  selectEligibleContextTurns,
+  buildContextFingerprint,
+  buildInstantCacheKey,
+  buildContextPromptSection,
+  buildRegisterPromptSection,
+} from './conversationContext';
 import { getAvailableModelsForKey, invalidateModelCapabilitiesCache } from './modelCapabilities';
 import { appendDiagnostic } from './diagnostics';
+import {
+  buildLocalGpuCandidates,
+  probeLocalGpuCandidates,
+  invalidateGpuDiscoveryCache,
+} from './gpuDiscovery';
 import { shuffleReorderChunks, buildSelfCheckQuest } from './offlineQuiz';
 import {
   initializeQuotaLedger,
@@ -97,6 +113,7 @@ export function setCustomUserKeys(keys: string[]): void {
 
 export function setLocalGpuUrlCache(url: string): void {
   cachedLocalGpuUrl = url.trim().replace(/\/$/, '');
+  invalidateGpuDiscoveryCache();
 }
 
 export function ensureGeminiKeysInitialized(): Promise<void> {
@@ -210,41 +227,27 @@ const LOCAL_AI_URL = (process.env.EXPO_PUBLIC_LOCAL_AI_URL ?? '').replace(/\/$/,
 
 let lastWorkingGpuUrl: string | null = null;
 
-// Lấy danh sách các địa chỉ IP của Laptop có thể kết nối
+// Lấy danh sách các địa chỉ GPU server có thể kết nối (không hardcode LAN IP riêng)
 export function getLocalGpuCandidates(): string[] {
-  const candidates: string[] = [];
-
-  // 1. Địa chỉ người dùng cấu hình trong app hoặc vừa kết nối thành công gần nhất
-  if (cachedLocalGpuUrl) {
-    candidates.push(cachedLocalGpuUrl);
-  }
-  if (lastWorkingGpuUrl) {
-    candidates.push(lastWorkingGpuUrl);
-  }
-
-  // 2. IP trực tiếp trên mạng nội bộ (LAN / Wi-Fi) - tốc độ nhanh nhất (<100ms)
+  let devHostIp: string | null = null;
   try {
     const scriptURL: string | undefined = NativeModules?.SourceCode?.scriptURL;
     if (scriptURL) {
       const match = scriptURL.match(/^https?:\/\/([^:/]+)/);
       if (match && match[1] && match[1] !== 'localhost' && match[1] !== '127.0.0.1') {
-        candidates.push(`http://${match[1]}:8000`);
+        devHostIp = match[1];
       }
     }
   } catch {
     // bỏ qua
   }
 
-  // Fallback IP hiện tại của máy chủ trên mạng nội bộ (LAN / Wi-Fi)
-  candidates.push('http://172.17.14.48:8000');
-  candidates.push('http://172.17.14.63:8000');
-
-  // 3. Cloudflare Tunnel URL (khi ở xa mạng gia đình)
-  if (LOCAL_AI_URL) {
-    candidates.push(LOCAL_AI_URL);
-  }
-
-  return Array.from(new Set(candidates));
+  return buildLocalGpuCandidates({
+    configuredUrl: cachedLocalGpuUrl,
+    lastWorkingUrl: lastWorkingGpuUrl,
+    devHostIp,
+    envUrl: LOCAL_AI_URL,
+  });
 }
 
 // Thứ tự thử model:
@@ -424,6 +427,7 @@ const DIALOGUE_SCHEMA = {
           pinyin: { type: 'STRING' },
           vi: { type: 'STRING' },
           en: { type: 'STRING' },
+          explanation: { type: 'STRING' },
         },
         required: ['tw', 'pinyin', 'vi', 'en'],
       },
@@ -457,6 +461,7 @@ const FULL_DIALOGUE_SCHEMA = {
                 pinyin: { type: 'STRING' },
                 vi: { type: 'STRING' },
                 en: { type: 'STRING' },
+                explanation: { type: 'STRING' },
               },
               required: ['tw', 'pinyin', 'vi', 'en'],
             },
@@ -950,13 +955,18 @@ export async function transcribeLocal(
   if (candidates.length === 0) return null;
   const gpuToken = await getLocalGpuToken();
 
-  for (const baseUrl of candidates) {
+  // Probe candidate local GPU servers concurrently (~600ms budget, 30s negative cache)
+  const probe = await probeLocalGpuCandidates(candidates, gpuToken);
+  if (!probe.reachableUrl) {
+    return null;
+  }
+
+  const orderedTargets = [probe.reachableUrl, ...candidates.filter((c) => c !== probe.reachableUrl)];
+  for (const baseUrl of orderedTargets) {
     try {
-      // 1. Kiểm tra nhanh server trong 1.2s để tránh bị treo khi tắt laptop
-      const alive = await pingServer(baseUrl, gpuToken);
-      if (!alive) {
-        console.log(`[Local GPU] Server ${baseUrl} không phản hồi (offline/timeout/unauthorized), bỏ qua.`);
-        continue;
+      if (baseUrl !== probe.reachableUrl) {
+        const alive = await pingServer(baseUrl, gpuToken);
+        if (!alive) continue;
       }
 
       console.log(`[Local GPU] Gửi âm thanh tới: ${baseUrl}/transcribe (field: ${field ?? 'it'})`);
@@ -2207,7 +2217,13 @@ export interface BackgroundAnalysisResult {
 export async function translateInstantFirstPass(
   spokenText: string,
   sender: 'me' | 'partner',
-  fieldKey: string = 'daily'
+  fieldKey: string = 'daily',
+  options?: {
+    register?: SpeechRegister;
+    contextTurns?: ContextTurnInput[];
+    sessionId?: string;
+    nowMs?: number;
+  }
 ): Promise<InstantTranslationResult> {
   const trimmed = spokenText.trim();
   if (!trimmed) {
@@ -2215,54 +2231,68 @@ export async function translateInstantFirstPass(
   }
 
   const field = getField(fieldKey);
+  const register: SpeechRegister = options?.register === 'casual' ? 'casual' : 'polite';
+  const nowMs = options?.nowMs ?? Date.now();
+  const isCtxDependent = isContextDependentUtterance(trimmed, sender);
+  const eligibleContext = isCtxDependent
+    ? selectEligibleContextTurns(options?.contextTurns ?? [], options?.sessionId, trimmed, nowMs)
+    : [];
+  const usedContext = eligibleContext.length > 0;
+  const contextFingerprint = usedContext ? buildContextFingerprint(eligibleContext) : 'none';
 
-  // 1. Kiểm tra Offline Phrasebook hai chiều cho các câu chào hỏi / khẩu ngữ siêu ngắn chuẩn xác (0ms, 0 token)
-  if (sender === 'me') {
-    const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
-    // Chỉ kiểm tra offline khi câu cực ngắn (<= 3 từ) để tránh so khớp nhầm các câu hội thoại biến thể
-    if (wordCount <= 3) {
-      try {
-        const match = await findOfflinePhraseFuzzy(trimmed);
-        if (match) {
-          console.log('[FastTrack] ⚡ Khớp Offline Phrasebook chuẩn Đài (VI):', match.tw);
-          return {
-            spoken_text: trimmed,
-            translation_tw: match.tw,
-            pinyin: match.pinyin,
-            translation_vi: match.vi,
-            translation_en: match.en || trimmed,
-            source: 'offline',
-          };
+  // 1. Kiểm tra Offline Phrasebook hai chiều chỉ khi câu độc lập (không phụ thuộc ngữ cảnh)
+  if (!usedContext) {
+    if (sender === 'me') {
+      const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+      if (wordCount <= 3) {
+        try {
+          const match = await findOfflinePhraseFuzzy(trimmed);
+          if (match) {
+            console.log('[FastTrack] ⚡ Khớp Offline Phrasebook chuẩn Đài (VI):', match.tw);
+            return {
+              spoken_text: trimmed,
+              translation_tw: match.tw,
+              pinyin: match.pinyin,
+              translation_vi: match.vi,
+              translation_en: match.en || trimmed,
+              source: 'offline',
+            };
+          }
+        } catch {
+          // bỏ qua lỗi tra offline
         }
-      } catch {
-        // bỏ qua lỗi tra offline
       }
-    }
-  } else {
-    const cleanedTw = cleanChineseText(trimmed);
-    if (cleanedTw && cleanedTw.length <= 4) {
-      try {
-        const match = await findOfflinePhraseChinese(trimmed);
-        if (match) {
-          console.log('[FastTrack] ⚡ Khớp Offline Phrasebook chuẩn Đài (TW):', match.tw);
-          return {
-            spoken_text: trimmed,
-            translation_tw: match.tw,
-            pinyin: match.pinyin,
-            translation_vi: match.vi,
-            translation_en: match.en || '',
-            source: 'offline',
-          };
+    } else {
+      const cleanedTw = cleanChineseText(trimmed);
+      if (cleanedTw && cleanedTw.length <= 4) {
+        try {
+          const match = await findOfflinePhraseChinese(trimmed);
+          if (match) {
+            console.log('[FastTrack] ⚡ Khớp Offline Phrasebook chuẩn Đài (TW):', match.tw);
+            return {
+              spoken_text: trimmed,
+              translation_tw: match.tw,
+              pinyin: match.pinyin,
+              translation_vi: match.vi,
+              translation_en: match.en || '',
+              source: 'offline',
+            };
+          }
+        } catch {
+          // bỏ qua lỗi tra offline
         }
-      } catch {
-        // bỏ qua lỗi tra offline
       }
     }
   }
 
-  // 2. Kiểm tra Exact Cache chính xác 100% từng từ và dấu câu (0ms, 0 token)
-  // Tuyệt đối không dùng Fuzzy Cache bỏ dấu tiếng Việt để tránh bị ô nhiễm hoặc nhầm lẫn câu khác nghĩa
-  const exactKey = `conv_exact:${sender}:${fieldKey}:${trimmed.toLowerCase().replace(/\s+/g, ' ')}`;
+  // 2. Kiểm tra Exact Cache cách ly theo hướng nói, lĩnh vực, register và context fingerprint
+  const exactKey = buildInstantCacheKey({
+    sender,
+    fieldKey,
+    normalizedText: trimmed.toLowerCase().replace(/\s+/g, ' '),
+    register,
+    contextFingerprint,
+  });
   try {
     const cachedStr = await getCache(exactKey);
     if (cachedStr) {
@@ -2328,6 +2358,8 @@ export async function translateInstantFirstPass(
         `   - Nếu câu nói chêm tiếng Anh, hãy dung hòa tự nhiên vào câu tiếng Việt.\n` +
         `5. translation_en: Dịch sang tiếng Anh giao tiếp tự nhiên (Conversational English), ngắn gọn, chuẩn bản ngữ.\n` +
         `6. chunks: Tách translation_tw thành 2 đến 5 cụm từ có nghĩa (ví dụ: ["明天早上", "十點開會", "喔"]). Khi ghép các cụm lại phải khớp hoàn toàn translation_tw.`) +
+    buildContextPromptSection(eligibleContext) +
+    buildRegisterPromptSection(register) +
     nativeNotes;
 
   const res = await callGemini<{
@@ -2699,14 +2731,14 @@ export async function generateFullDialogueScenario(
     `   - TUYỆT ĐỐI KHÔNG ĐỂ NHÂN VẬT AI NÓI CÂU THOẠI CỦA NGƯỜI DÙNG!\n` +
     `     (Ví dụ: Nếu người dùng làm nhân viên phục vụ, nhân vật AI là Khách hàng, thì nhân vật AI KHÔNG ĐƯỢC chào mừng quý khách đến quán, mà Khách hàng phải là người bước vào hỏi bàn hoặc gọi món: "不好意思，請問現在有位子嗎？我們有四位。"!).\n\n` +
     `3. NHIỆM VỤ TẠO KỊCH BẢN (ĐÚNG 3 HOẶC 4 LƯỢT):\n` +
-    `   - Lượt 1: Nhân vật đối thoại AI (partner) mở lời trước với người dùng (ví dụ: Khách hàng hỏi bàn hoặc Nhân viên chào khách tùy theo vai của partner). Đưa 3 options cho NGƯỜI DÙNG phản hồi (option 0 chuẩn tự nhiên nhất theo ngữ cảnh, 2 option sau sai/vụng về/lạc đề).\n` +
-    `   - Lượt 2, 3 và lượt cuối: Diễn biến tiếp theo của tình huống theo đúng 2 vai trò đã phân định. Ở mỗi lượt, đưa 3 options cho NGƯỜI DÙNG phản hồi (option 0 luôn là câu chuẩn tự nhiên nhất, 2 option sau sai/vụng về/lạc đề).\n` +
+    `   - Lượt 1: Nhân vật đối thoại AI (partner) mở lời trước với người dùng (ví dụ: Khách hàng hỏi bàn hoặc Nhân viên chào khách tùy theo vai của partner). Đưa 3 options cho NGƯỜI DÙNG phản hồi (option 0 chuẩn tự nhiên nhất theo ngữ cảnh, 2 option sau sai/vụng về/lạc đề). MỖI option phải kèm trường explanation ngắn gọn bằng tiếng Việt giải thích vì sao tự nhiên hoặc chưa phù hợp tại Đài Loan.\n` +
+    `   - Lượt 2, 3 và lượt cuối: Diễn biến tiếp theo của tình huống theo đúng 2 vai trò đã phân định. Ở mỗi lượt, đưa 3 options cho NGƯỜI DÙNG phản hồi (option 0 luôn là câu chuẩn tự nhiên nhất, 2 option sau sai/vụng về/lạc đề) kèm explanation tiếng Việt.\n` +
     `   - QUY TẮC PINYIN: Mọi trường pinyin (character_pinyin, pinyin của options) PHẢI tách từng âm tiết bằng dấu cách cho từng chữ Hán tương ứng (ví dụ: "Nǐ hǎo, wǒ men yǒu sì wèi.").`;
 
   const res = await callGemini<{ user_role_name: string; partner_role_name: string; turns: any[] }>(
     [{ text: promptText }],
     FULL_DIALOGUE_SCHEMA,
-    1400
+    1600
   );
 
   const rawTurns = res?.turns || [];
@@ -2719,6 +2751,10 @@ export async function generateFullDialogueScenario(
 
   // Xử lý và trộn options ở từng turn (client-side, 0 token)
   return rawTurns.map((turn, tIdx) => {
+    const check = validateDialogueTurnResponse(turn);
+    if (!check.valid) {
+      throw new Error(`Invalid dialogue turn ${tIdx}: ${check.errors.join(', ')}`);
+    }
     const isLastTurn = tIdx === rawTurns.length - 1;
     const rawOpts: any[] = Array.isArray(turn.options) ? turn.options : [];
     const charName = turn.character_name || pRole;
@@ -2728,21 +2764,24 @@ export async function generateFullDialogueScenario(
       pinyin: 'hǎo de, méi wèn tí!',
       vi: 'Được rồi, không vấn đề gì!',
       en: 'Alright, no problem!',
+      explanation: 'Câu phản hồi lịch sự, tự nhiên trong giao tiếp Đài Loan.',
     };
     const cleaned = rawOpts.map((o) => ({
-      tw: cleanChineseText(o.tw || ''),
-      pinyin: o.pinyin || '',
-      vi: o.vi || '',
-      en: o.en || '',
+      tw: normalizeSafeTraditionalCjk(cleanChineseText(o.tw || '')),
+      pinyin: String(o.pinyin || '').trim(),
+      vi: String(o.vi || '').trim(),
+      en: String(o.en || '').trim(),
+      explanation: typeof o.explanation === 'string' && o.explanation.trim() ? o.explanation.trim() : undefined,
     }));
     const shuffled = shuffle(cleaned);
-    const correctIdx = shuffled.findIndex((o) => o.tw === cleanChineseText(bestOpt.tw));
+    const bestNormTw = normalizeSafeTraditionalCjk(cleanChineseText(bestOpt.tw));
+    const correctIdx = shuffled.findIndex((o) => o.tw === bestNormTw);
 
     return {
-      character_tw: cleanChineseText(turn.character_tw || ''),
-      character_pinyin: turn.character_pinyin || '',
-      character_vi: turn.character_vi || '',
-      character_en: turn.character_en || '',
+      character_tw: normalizeSafeTraditionalCjk(cleanChineseText(turn.character_tw || '')),
+      character_pinyin: String(turn.character_pinyin || '').trim(),
+      character_vi: String(turn.character_vi || '').trim(),
+      character_en: String(turn.character_en || '').trim(),
       character_name: charName,
       user_role_name: uRole,
       options: shuffled,

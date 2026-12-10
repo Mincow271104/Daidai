@@ -43,6 +43,8 @@ import { useScrollLockStore } from '../store/scrollLockStore';
 import { getField } from '../constants/fields';
 import { speakChinese } from '../utils/speak';
 import { cleanChineseText } from '../utils/similarity';
+import { cleanupTransientAudioFile } from '../utils/recorderLifecycle';
+import { SpeechRegister } from '../services/conversationContext';
 
 function formatSessionTime(timestamp: number): string {
   const date = new Date(timestamp);
@@ -97,6 +99,20 @@ export function ConversationScreen() {
   // Chế độ Đối thoại Trực diện Split-Screen (lật 180 độ đối diện người Đài)
   const [isSplitScreen, setIsSplitScreen] = useState(false);
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
+  const [speechRegister, setSpeechRegister] = useState<SpeechRegister>('polite');
+  const speechRegisterRef = useRef<SpeechRegister>('polite');
+  const messagesRef = useRef<ConversationMessage[]>([]);
+  const activeSessionIdRef = useRef<string>('session_active_default');
+
+  useEffect(() => {
+    speechRegisterRef.current = speechRegister;
+  }, [speechRegister]);
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+  useEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+  }, [activeSessionId]);
 
   // Tra cứu từ theo ngữ cảnh
   const [wordModalVisible, setWordModalVisible] = useState(false);
@@ -156,8 +172,12 @@ export function ConversationScreen() {
   const handleStartNewSession = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     const newId = `session_${Date.now()}`;
+    activeSessionIdRef.current = newId;
     setActiveSessionId(newId);
+    messagesRef.current = [];
     setMessages([]);
+    speechRegisterRef.current = 'polite';
+    setSpeechRegister('polite');
     setHistoryModalVisible(false);
   };
 
@@ -277,8 +297,13 @@ export function ConversationScreen() {
         throw new Error('Không nhận diện được giọng nói. Hãy nói to và thử lại nhé!');
       }
 
-      // 2. PASS 1: Dịch Siêu Tốc (~0.5s - 0.7s)
-      const instant = await translateInstantFirstPass(spokenText, sender, field);
+      // 2. PASS 1: Dịch Siêu Tốc (~0.5s - 0.7s) với ngữ cảnh tối đa 2 lượt trong 5 phút + register
+      const instant = await translateInstantFirstPass(spokenText, sender, field, {
+        register: speechRegisterRef.current,
+        contextTurns: messagesRef.current,
+        sessionId: activeSessionIdRef.current,
+        nowMs: Date.now(),
+      });
       setSourceBadge(instant.source);
 
       // Lưu tin nhắn vào DB & Cập nhật UI ngay lập tức
@@ -356,6 +381,8 @@ export function ConversationScreen() {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       console.warn('processAndTranslateAudio error:', err);
       setIsProcessing(false);
+    } finally {
+      await cleanupTransientAudioFile(uri);
     }
   };
   processAndTranslateAudioRef.current = processAndTranslateAudio;
@@ -505,6 +532,34 @@ export function ConversationScreen() {
           </Pressable>
 
           <View style={styles.headerBottomActions}>
+            {/* Chọn sắc thái Lịch sự / Thân mật */}
+            <View style={styles.registerSegment}>
+              <Pressable
+                style={[styles.registerBtn, speechRegister === 'polite' && styles.registerBtnActive]}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  speechRegisterRef.current = 'polite';
+                  setSpeechRegister('polite');
+                }}
+              >
+                <Text style={[styles.registerBtnText, speechRegister === 'polite' && styles.registerBtnTextActive]}>
+                  Lịch sự
+                </Text>
+              </Pressable>
+              <Pressable
+                style={[styles.registerBtn, speechRegister === 'casual' && styles.registerBtnActive]}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  speechRegisterRef.current = 'casual';
+                  setSpeechRegister('casual');
+                }}
+              >
+                <Text style={[styles.registerBtnText, speechRegister === 'casual' && styles.registerBtnTextActive]}>
+                  Thân mật
+                </Text>
+              </Pressable>
+            </View>
+
             {/* Nút Chế độ Trực diện (Split-Screen) */}
             <Pressable
               style={[styles.splitModeBadge, isSplitScreen && styles.splitModeBadgeActive]}
@@ -1115,6 +1170,30 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     flexShrink: 0,
+  },
+  registerSegment: {
+    flexDirection: 'row',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 10,
+    padding: 2,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  registerBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  registerBtnActive: {
+    backgroundColor: '#6366F1',
+  },
+  registerBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  registerBtnTextActive: {
+    color: '#FFFFFF',
   },
   headerActions: {
     flexDirection: 'row',

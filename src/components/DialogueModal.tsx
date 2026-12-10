@@ -30,6 +30,12 @@ import {
   deleteCustomScenario,
 } from '../database/repository';
 import { speakChinese } from '../utils/speak';
+import {
+  resolveTurnRoles,
+  getOptionExplanation,
+  buildDialogueSummary,
+  RecapSentenceEntry,
+} from '../utils/dialogueSummary';
 
 interface DialogueModalProps {
   visible: boolean;
@@ -60,7 +66,9 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
   const [history, setHistory] = useState<{ role: 'character' | 'user'; text: string }[]>([]);
 
   // Các câu đã học trong phiên để lưu vào kho
-  const [recapSentences, setRecapSentences] = useState<{ tw: string; pinyin: string; vi: string; en: string }[]>([]);
+  const [recapSentences, setRecapSentences] = useState<RecapSentenceEntry[]>([]);
+  const [selectedIndices, setSelectedIndices] = useState<number[]>([]);
+  const [shownExplanations, setShownExplanations] = useState<string[]>([]);
   const [savedTwSet, setSavedTwSet] = useState<Set<string>>(new Set());
 
   // Nạp kịch bản tự tạo từ SQLite
@@ -81,6 +89,8 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
       setAllTurns([]);
       setHistory([]);
       setRecapSentences([]);
+      setSelectedIndices([]);
+      setShownExplanations([]);
       setSavedTwSet(new Set());
       setSelectedOptionIndex(null);
       setShowCreateCustom(false);
@@ -106,6 +116,8 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
         setActiveScenario(scenario);
         setHistory([]);
         setRecapSentences([]);
+        setSelectedIndices([]);
+        setShownExplanations([]);
         setSelectedOptionIndex(null);
         setAllTurns(scenario.prebaked_turns);
         setCurrentTurn(scenario.prebaked_turns[0]);
@@ -119,6 +131,8 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
         setActiveScenario(scenario);
         setHistory([]);
         setRecapSentences([]);
+        setSelectedIndices([]);
+        setShownExplanations([]);
         setSelectedOptionIndex(null);
         setAllTurns(turns);
         setCurrentTurn(turns[0]);
@@ -209,7 +223,12 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
 
     setSelectedOptionIndex(optionIndex);
     const chosen = currentTurn.options[optionIndex];
+    const betterOpt = currentTurn.options[currentTurn.correct_index];
     const isCorrect = optionIndex === currentTurn.correct_index;
+    const explanation = getOptionExplanation(chosen, isCorrect, betterOpt);
+
+    setSelectedIndices((prev) => [...prev, optionIndex]);
+    setShownExplanations((prev) => [...prev, explanation]);
 
     Haptics.notificationAsync(
       isCorrect ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning
@@ -222,6 +241,7 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
       pinyin: currentTurn.character_pinyin,
       vi: currentTurn.character_vi,
       en: currentTurn.character_en,
+      speakerRole: 'partner',
     });
     if (chosen) {
       newRecap.push({
@@ -229,6 +249,7 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
         pinyin: chosen.pinyin,
         vi: chosen.vi,
         en: chosen.en,
+        speakerRole: 'user',
       });
     }
     setRecapSentences(newRecap);
@@ -476,7 +497,10 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
                   <View style={styles.characterBubbleHeader}>
                     <View style={styles.characterRoleWrapper}>
                       <Text style={styles.characterName}>
-                        {currentTurn.character_name || 'Đối tác bản xứ (Đài Loan)'}
+                        {resolveTurnRoles(currentTurn).partnerRole}
+                      </Text>
+                      <Text style={styles.roleMetaText}>
+                        {`Vai của bạn: ${resolveTurnRoles(currentTurn).userRole}`}
                       </Text>
                     </View>
                     <Pressable
@@ -559,6 +583,27 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
                   })}
                 </View>
 
+                {/* Giải thích sắc thái tự nhiên Đài Loan cho cả đáp án đúng và sai */}
+                {selectedOptionIndex !== null && (() => {
+                  const chosen = currentTurn.options[selectedOptionIndex];
+                  const better = currentTurn.options[currentTurn.correct_index];
+                  const isRight = selectedOptionIndex === currentTurn.correct_index;
+                  const rationale = getOptionExplanation(chosen, isRight, better);
+                  return (
+                    <View style={[styles.feedbackCard, isRight ? styles.feedbackCardRight : styles.feedbackCardWrong]}>
+                      <Text style={[styles.feedbackCardTitle, isRight ? styles.textCorrect : styles.feedbackTitleWrong]}>
+                        {isRight ? '✓ Phản hồi tự nhiên chuẩn Đài Loan' : '✕ Chưa thật tự nhiên trong ngữ cảnh này'}
+                      </Text>
+                      <Text style={styles.feedbackCardText}>{rationale}</Text>
+                      {!isRight && better?.tw ? (
+                        <Text style={styles.feedbackBetterHint}>
+                          {`Gợi ý phù hợp hơn: ${better.tw}`}
+                        </Text>
+                      ) : null}
+                    </View>
+                  );
+                })()}
+
                 {/* Nút tiếp tục sau khi chọn xong */}
                 {selectedOptionIndex !== null && (
                   <Pressable
@@ -578,22 +623,45 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
           )}
 
           {/* GIAI ĐOẠN 3: TỔNG KẾT & LƯU CÂU */}
-          {stage === 'recap' && (
+          {stage === 'recap' && (() => {
+            const summary = buildDialogueSummary({
+              scenarioTitle: activeScenario?.title || 'Hội thoại nhập vai',
+              turns: allTurns,
+              selectedIndices,
+              recapSentences,
+              shownExplanations,
+            });
+            return (
             <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={false}>
               <View style={styles.recapHeaderBox}>
                 <Feather name="award" size={26} color="#6366F1" />
                 <Text style={styles.recapHeaderTitle}>Hoàn thành kịch bản!</Text>
                 <Text style={styles.recapHeaderDesc}>
-                  Dưới đây là các câu tự nhiên chuẩn Đài Loan được dùng trong phiên:
+                  {`${summary.scenarioTitle} · Vai của bạn: ${summary.userRole} · Đối tác: ${summary.partnerRole}`}
+                </Text>
+                <Text style={styles.summaryStatsLine}>
+                  {`Đã hoàn thành ${summary.completedTurns} lượt · Chọn phù hợp ${summary.correctCount}/${summary.completedTurns} lượt`}
                 </Text>
               </View>
 
+              {summary.reminders.length > 0 && (
+                <View style={styles.remindersCard}>
+                  <Text style={styles.remindersTitle}>Ghi nhớ giao tiếp Đài Loan</Text>
+                  {summary.reminders.map((r, idx) => (
+                    <Text key={idx} style={styles.reminderItem}>{`• ${r}`}</Text>
+                  ))}
+                </View>
+              )}
+
               <View style={styles.recapList}>
-                {recapSentences.map((s, idx) => {
+                {summary.expressions.map((s, idx) => {
                   const isSaved = savedTwSet.has(s.tw);
                   return (
                     <View key={idx} style={styles.recapItem}>
                       <View style={styles.recapItemLeft}>
+                        <Text style={styles.speakerRoleTag}>
+                          {s.speakerRole === 'partner' ? summary.partnerRole : summary.userRole}
+                        </Text>
                         <Text style={styles.recapTw}>{s.tw}</Text>
                         <Text style={styles.recapPinyin}>{s.pinyin}</Text>
                         <Text style={styles.recapVi}>{s.vi}</Text>
@@ -630,7 +698,8 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
                 <Text style={styles.doneBtnText}>Xong</Text>
               </Pressable>
             </ScrollView>
-          )}
+            );
+          })()}
         </View>
       </View>
     </Modal>
@@ -1157,5 +1226,76 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '800',
+  },
+  roleMetaText: {
+    color: '#6366F1',
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  feedbackCard: {
+    borderRadius: 12,
+    padding: 12,
+    marginTop: 10,
+    borderWidth: 1,
+  },
+  feedbackCardRight: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#A7F3D0',
+  },
+  feedbackCardWrong: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  feedbackCardTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  feedbackTitleWrong: {
+    color: '#DC2626',
+  },
+  feedbackCardText: {
+    fontSize: 12.5,
+    color: '#334155',
+    lineHeight: 18,
+  },
+  feedbackBetterHint: {
+    fontSize: 12.5,
+    color: '#0F172A',
+    fontWeight: '700',
+    marginTop: 6,
+  },
+  summaryStatsLine: {
+    color: '#4338CA',
+    fontSize: 12.5,
+    fontWeight: '700',
+    marginTop: 4,
+  },
+  remindersCard: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 12,
+  },
+  remindersTitle: {
+    color: '#0F172A',
+    fontSize: 13,
+    fontWeight: '800',
+    marginBottom: 6,
+  },
+  reminderItem: {
+    color: '#475569',
+    fontSize: 12,
+    lineHeight: 17,
+    marginBottom: 4,
+  },
+  speakerRoleTag: {
+    color: '#6366F1',
+    fontSize: 11,
+    fontWeight: '700',
+    marginBottom: 2,
   },
 });

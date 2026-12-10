@@ -12,6 +12,7 @@ import {
 } from '../utils/similarity';
 import { alignPinyinWithChinese } from '../utils/pinyin';
 import { speakChinese } from '../utils/speak';
+import { cleanupTransientAudioFile } from '../utils/recorderLifecycle';
 
 interface SpeakPracticeProps {
   targetSentence: string;
@@ -124,6 +125,7 @@ export function SpeakPractice({ targetSentence, targetPinyin, title, onClose }: 
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
     } finally {
       setIsProcessing(false);
+      await cleanupTransientAudioFile(uri);
     }
   }, [targetSentence, targetPinyin, previewChars]);
 

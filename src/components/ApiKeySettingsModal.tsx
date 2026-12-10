@@ -34,6 +34,11 @@ import {
   KeyQuotaInfo,
 } from '../services/api';
 import {
+  checkLocalGpuConnection,
+  invalidateGpuDiscoveryCache,
+  GpuConnectionState,
+} from '../services/gpuDiscovery';
+import {
   saveSecureGeminiKeys,
   getLastSecureStoreError,
   getLocalGpuToken,
@@ -57,6 +62,7 @@ export function ApiKeySettingsModal({
   const [activeKeys, setActiveKeys] = useState<string[]>([]);
   const [localGpuUrl, setLocalGpuUrl] = useState('');
   const [localGpuToken, setLocalGpuToken] = useState('');
+  const [gpuStatus, setGpuStatus] = useState<GpuConnectionState>('unconfigured');
   const [isSavingGpu, setIsSavingGpu] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [notifSettings, setNotifSettings] = useState<NotificationSettings>({
@@ -109,6 +115,7 @@ export function ApiKeySettingsModal({
       setNotifSettings(notif);
       setLocalGpuUrl(gpuUrl);
       setLocalGpuToken(gpuToken);
+      checkLocalGpuConnection(gpuUrl, gpuToken).then(setGpuStatus).catch(() => setGpuStatus('unavailable'));
       setKeysInput('');
 
       const initialMap: Record<string, { status: 'idle' | 'testing' | 'valid' | 'invalid'; message?: string }> = {};
@@ -265,6 +272,9 @@ export function ApiKeySettingsModal({
       await setLocalGpuUrlSetting(localGpuUrl);
       setLocalGpuUrlCache(localGpuUrl);
       await saveLocalGpuToken(localGpuToken);
+      invalidateGpuDiscoveryCache();
+      const nextStatus = await checkLocalGpuConnection(localGpuUrl, localGpuToken);
+      setGpuStatus(nextStatus);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       Alert.alert('Đã lưu cấu hình GPU', 'URL và Bearer Token (SecureStore) đã được cập nhật.');
       onSettingsChanged?.();
@@ -589,6 +599,16 @@ export function ApiKeySettingsModal({
                 </View>
                 <View style={styles.cardInfo}>
                   <Text style={styles.cardTitle}>Local GPU Speech Server (Tùy chọn)</Text>
+                  <Text style={styles.cardSub}>
+                    Trạng thái:{' '}
+                    {gpuStatus === 'reachable'
+                      ? 'Sẵn sàng (reachable)'
+                      : gpuStatus === 'unauthorized'
+                        ? 'Cần Bearer Token hợp lệ'
+                        : gpuStatus === 'unavailable'
+                          ? 'Không kết nối được (fallback Gemini)'
+                          : 'Chưa cấu hình'}
+                  </Text>
                 </View>
               </View>
               <View style={styles.inputContainer}>
@@ -931,5 +951,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: '#0F172A',
+  },
+  cardSub: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 2,
   },
 });

@@ -146,6 +146,7 @@ export interface DialogueOption {
   pinyin: string;
   vi: string;
   en: string;
+  explanation?: string;
 }
 
 export interface DialogueTurnResponse {

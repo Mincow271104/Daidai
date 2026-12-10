@@ -12,8 +12,10 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import * as FileSystem from 'expo-file-system/legacy';
 import { createAudioPlayer } from 'expo-audio';
 import { useRecorder } from '../hooks/useRecorder';
+import { cleanupTransientAudioFile } from '../utils/recorderLifecycle';
 import { transcribeSpeech } from '../services/api';
 import { insertPhraseCorrection } from '../database/repository';
 import { speakChinese } from '../utils/speak';
@@ -67,9 +69,20 @@ export function NativeFeedbackModal({
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
         if (uri) {
-          setRecordedAudioUri(uri);
+          let persistentUri = uri;
+          if (FileSystem.documentDirectory) {
+            const destUri = `${FileSystem.documentDirectory}native_feedback_${Date.now()}.m4a`;
+            try {
+              await FileSystem.copyAsync({ from: uri, to: destUri });
+              persistentUri = destUri;
+              await cleanupTransientAudioFile(uri, undefined, FileSystem.cacheDirectory);
+            } catch {
+              // Keep original URI if copy fails
+            }
+          }
+          setRecordedAudioUri(persistentUri);
           // Tự động chuyển giọng nói thành chữ bằng Whisper (0 token Gemini)
-          const res = await transcribeSpeech(uri, 'zh', fieldKey);
+          const res = await transcribeSpeech(persistentUri, 'zh', fieldKey);
           if (res && res.text) {
             setNativeSample(res.text.trim());
           }

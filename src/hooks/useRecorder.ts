@@ -1,12 +1,20 @@
 import { useRef, useState, useCallback, useEffect } from 'react';
 import { Alert } from 'react-native';
-import { AudioModule, useAudioRecorder, RecordingPresets } from 'expo-audio';
+import { AudioModule, useAudioRecorder, RecordingPresets, RecordingStatus } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
+import {
+  DEFAULT_MAX_RECORDING_DURATION_MS,
+  createRecorderLifecycleState,
+  markRecordingStarted,
+  claimRecordingStop,
+  markRecordingStopped,
+} from '../utils/recorderLifecycle';
 
 export interface UseRecorderOptions {
   autoStopOnSilence?: boolean; // Mặc định: true (tự dừng sau 1.5s im lặng)
   silenceTimeoutMs?: number; // Mặc định: 1500ms
   silenceThresholdDb?: number; // Ngưỡng âm thanh phát hiện tiếng nói (dB), mặc định: -38 dB
+  maxDurationMs?: number; // Giới hạn thời lượng ghi âm an toàn (mặc định: 60000ms)
   onAutoStop?: (result: { uri: string | null; durationMs: number; hasSpoken: boolean }) => void;
 }
 
@@ -24,23 +32,19 @@ export function useRecorder(options?: UseRecorderOptions): RecorderHook {
   const [duration, setDuration] = useState(0);
   const [hasSpoken, setHasSpoken] = useState(false);
 
-  // Cấu hình ghi âm chuẩn HIGH_QUALITY chính thức của Expo Audio (44.1kHz, 128kbps AAC M4A)
-  // Tương thích 100% với codec phần cứng mọi dòng máy Android & iOS, âm thanh trung thực
-  const recorder = useAudioRecorder({
-    ...RecordingPresets.HIGH_QUALITY,
-    isMeteringEnabled: true,
-  });
-
+  const lifecycleRef = useRef(createRecorderLifecycleState());
+  const recorderRef = useRef<any>(null);
   const startTimeRef = useRef<number>(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const silenceIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const maxDurationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasSpokenRef = useRef<boolean>(false);
   const lastVoiceTimeRef = useRef<number>(0);
-  const isStoppingRef = useRef<boolean>(false);
 
   const autoStopOnSilence = options?.autoStopOnSilence ?? true;
   const silenceTimeoutMs = options?.silenceTimeoutMs ?? 1500;
   const silenceThresholdDb = options?.silenceThresholdDb ?? -38;
+  const maxDurationMs = Math.max(1000, options?.maxDurationMs ?? DEFAULT_MAX_RECORDING_DURATION_MS);
 
   const onAutoStopRef = useRef(options?.onAutoStop);
   useEffect(() => {
@@ -56,60 +60,122 @@ export function useRecorder(options?: UseRecorderOptions): RecorderHook {
       clearInterval(silenceIntervalRef.current);
       silenceIntervalRef.current = null;
     }
+    if (maxDurationTimerRef.current) {
+      clearTimeout(maxDurationTimerRef.current);
+      maxDurationTimerRef.current = null;
+    }
   }, []);
 
-  useEffect(() => {
-    return () => {
-      clearTimers();
-    };
-  }, [clearTimers]);
+  const safeResetState = useCallback(() => {
+    if (lifecycleRef.current.isUnmounted) return;
+    setIsRecording(false);
+    setDuration(0);
+    setHasSpoken(false);
+  }, []);
 
   const stopRecordingInternal = useCallback(async (): Promise<{ uri: string | null; durationMs: number; hasSpoken: boolean }> => {
     clearTimers();
     try {
-      await recorder.stop();
-      const uri = recorder.uri;
+      await recorderRef.current?.stop();
+      const uri = recorderRef.current?.uri ?? null;
       const durationMs = Date.now() - startTimeRef.current;
       const spoken = hasSpokenRef.current;
-      setIsRecording(false);
-      setDuration(0);
-      setHasSpoken(false);
       hasSpokenRef.current = false;
-      isStoppingRef.current = false;
+      markRecordingStopped(lifecycleRef.current);
+      safeResetState();
 
-      // Trả lại chế độ phát loa ngoài (loudspeaker) cho iOS, tránh bị kẹt ở loa thoại earpiece
       try {
         await AudioModule.setAudioModeAsync({
           allowsRecording: false,
           playsInSilentMode: true,
         });
       } catch {
-        // bỏ qua
+        // ignore
       }
 
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      if (!lifecycleRef.current.isUnmounted) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
       return { uri, durationMs, hasSpoken: spoken };
     } catch (err) {
       console.error('Recorder stop error:', err);
-      setIsRecording(false);
-      setDuration(0);
-      setHasSpoken(false);
       hasSpokenRef.current = false;
-      isStoppingRef.current = false;
+      markRecordingStopped(lifecycleRef.current);
+      safeResetState();
       try {
         await AudioModule.setAudioModeAsync({
           allowsRecording: false,
           playsInSilentMode: true,
         });
       } catch {
-        // bỏ qua
+        // ignore
       }
       return { uri: null, durationMs: 0, hasSpoken: false };
     }
+  }, [clearTimers, safeResetState]);
+
+  const handleStatusUpdate = useCallback(
+    (status: RecordingStatus) => {
+      if (lifecycleRef.current.isUnmounted) return;
+      if (status.mediaServicesDidReset || status.hasError) {
+        if (claimRecordingStop(lifecycleRef.current)) {
+          clearTimers();
+          hasSpokenRef.current = false;
+          markRecordingStopped(lifecycleRef.current);
+          safeResetState();
+          AudioModule.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+        }
+        return;
+      }
+      if (status.isFinished && claimRecordingStop(lifecycleRef.current)) {
+        clearTimers();
+        const durationMs = Date.now() - startTimeRef.current;
+        const spoken = hasSpokenRef.current;
+        hasSpokenRef.current = false;
+        markRecordingStopped(lifecycleRef.current);
+        safeResetState();
+        AudioModule.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+        if (onAutoStopRef.current) {
+          onAutoStopRef.current({ uri: status.url ?? recorderRef.current?.uri ?? null, durationMs, hasSpoken: spoken });
+        }
+      }
+    },
+    [clearTimers, safeResetState]
+  );
+
+  // Cấu hình ghi âm chuẩn HIGH_QUALITY chính thức của Expo Audio (44.1kHz, 128kbps AAC M4A)
+  const recorder = useAudioRecorder(
+    {
+      ...RecordingPresets.HIGH_QUALITY,
+      isMeteringEnabled: true,
+    },
+    handleStatusUpdate
+  );
+  recorderRef.current = recorder;
+
+  useEffect(() => {
+    const lifecycle = lifecycleRef.current;
+    lifecycle.isUnmounted = false;
+    return () => {
+      lifecycle.isUnmounted = true;
+      clearTimers();
+      if (claimRecordingStop(lifecycle)) {
+        markRecordingStopped(lifecycle);
+        Promise.resolve()
+          .then(() => recorder.stop())
+          .catch(() => {})
+          .finally(() => {
+            AudioModule.setAudioModeAsync({
+              allowsRecording: false,
+              playsInSilentMode: true,
+            }).catch(() => {});
+          });
+      }
+    };
   }, [clearTimers, recorder]);
 
   const startRecording = useCallback(async (): Promise<boolean> => {
-    if (isRecording || isStoppingRef.current) return false;
+    if (lifecycleRef.current.isActive || lifecycleRef.current.isStopping) return false;
     try {
       const perm = await AudioModule.requestRecordingPermissionsAsync();
       if (!perm.granted) {
@@ -128,34 +194,43 @@ export function useRecorder(options?: UseRecorderOptions): RecorderHook {
       try {
         await recorder.prepareToRecordAsync();
       } catch (prepErr) {
-        // Có thể recorder đã được chuẩn bị sẵn, tiếp tục gọi record()
         console.warn('prepareToRecordAsync info:', prepErr);
       }
-      recorder.record();
+      recorder.record({ forDuration: Math.max(1, Math.ceil(maxDurationMs / 1000)) });
 
       const now = Date.now();
       startTimeRef.current = now;
       hasSpokenRef.current = false;
       lastVoiceTimeRef.current = 0;
-      isStoppingRef.current = false;
+      markRecordingStarted(lifecycleRef.current);
 
-      setIsRecording(true);
-      setDuration(0);
-      setHasSpoken(false);
-
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+      if (!lifecycleRef.current.isUnmounted) {
+        setIsRecording(true);
+        setDuration(0);
+        setHasSpoken(false);
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+      }
 
       clearTimers();
 
-      // Đếm giây hiển thị trên giao diện
       timerRef.current = setInterval(() => {
-        setDuration(Math.floor((Date.now() - startTimeRef.current) / 1000));
+        if (!lifecycleRef.current.isUnmounted) {
+          setDuration(Math.floor((Date.now() - startTimeRef.current) / 1000));
+        }
       }, 1000);
 
-      // Cơ chế phát hiện khoảng lặng (VAD) để tự động dừng sau 1.5s
+      // JS safety guard for max recording duration (converges idempotently with native forDuration)
+      maxDurationTimerRef.current = setTimeout(async () => {
+        if (!claimRecordingStop(lifecycleRef.current)) return;
+        const result = await stopRecordingInternal();
+        if (!lifecycleRef.current.isUnmounted && onAutoStopRef.current) {
+          onAutoStopRef.current(result);
+        }
+      }, maxDurationMs);
+
       if (autoStopOnSilence) {
         silenceIntervalRef.current = setInterval(async () => {
-          if (isStoppingRef.current) return;
+          if (!lifecycleRef.current.isActive || lifecycleRef.current.isStopping) return;
           try {
             const status = recorder.getStatus();
             if (!status.isRecording) return;
@@ -163,21 +238,17 @@ export function useRecorder(options?: UseRecorderOptions): RecorderHook {
             const metering = status.metering;
             if (typeof metering === 'number') {
               if (metering > silenceThresholdDb) {
-                // Đang có âm thanh giọng nói
                 if (!hasSpokenRef.current) {
                   hasSpokenRef.current = true;
-                  setHasSpoken(true);
+                  if (!lifecycleRef.current.isUnmounted) setHasSpoken(true);
                 }
                 lastVoiceTimeRef.current = Date.now();
               } else if (hasSpokenRef.current) {
-                // Người dùng đã nói trước đó, và hiện đang im lặng
                 const silenceElapsed = Date.now() - lastVoiceTimeRef.current;
-                if (silenceElapsed >= silenceTimeoutMs) {
-                  // Đủ 1.5s im lặng -> Tự động dừng và gửi âm thanh đi phân tích
-                  isStoppingRef.current = true;
+                if (silenceElapsed >= silenceTimeoutMs && claimRecordingStop(lifecycleRef.current)) {
                   clearTimers();
                   const result = await stopRecordingInternal();
-                  if (onAutoStopRef.current) {
+                  if (!lifecycleRef.current.isUnmounted && onAutoStopRef.current) {
                     onAutoStopRef.current(result);
                   }
                 }
@@ -192,39 +263,45 @@ export function useRecorder(options?: UseRecorderOptions): RecorderHook {
       return true;
     } catch (err) {
       console.error('Recorder start error:', err);
-      setIsRecording(false);
       clearTimers();
+      hasSpokenRef.current = false;
+      markRecordingStopped(lifecycleRef.current);
+      safeResetState();
+      AudioModule.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
       return false;
     }
   }, [
-    isRecording,
     recorder,
     clearTimers,
     autoStopOnSilence,
     silenceThresholdDb,
     silenceTimeoutMs,
+    maxDurationMs,
     stopRecordingInternal,
+    safeResetState,
   ]);
 
   const stopRecording = useCallback(async (): Promise<{ uri: string | null; durationMs: number; hasSpoken: boolean }> => {
-    if (!isRecording || isStoppingRef.current) return { uri: null, durationMs: 0, hasSpoken: false };
-    isStoppingRef.current = true;
+    if (!claimRecordingStop(lifecycleRef.current)) {
+      return { uri: null, durationMs: 0, hasSpoken: false };
+    }
     return await stopRecordingInternal();
-  }, [isRecording, stopRecordingInternal]);
+  }, [stopRecordingInternal]);
 
   const cancelRecording = useCallback(async () => {
+    const claimed = claimRecordingStop(lifecycleRef.current);
     clearTimers();
-    isStoppingRef.current = false;
     hasSpokenRef.current = false;
-    setHasSpoken(false);
 
     try {
-      if (isRecording) {
+      if (claimed || isRecording) {
         await recorder.stop();
       }
     } catch {
       // ignore
     }
+    markRecordingStopped(lifecycleRef.current);
+    safeResetState();
     try {
       await AudioModule.setAudioModeAsync({
         allowsRecording: false,
@@ -233,10 +310,10 @@ export function useRecorder(options?: UseRecorderOptions): RecorderHook {
     } catch {
       // ignore
     }
-    setIsRecording(false);
-    setDuration(0);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-  }, [clearTimers, isRecording, recorder]);
+    if (!lifecycleRef.current.isUnmounted) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+    }
+  }, [clearTimers, isRecording, recorder, safeResetState]);
 
   return {
     isRecording,
