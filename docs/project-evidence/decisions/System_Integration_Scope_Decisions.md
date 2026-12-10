@@ -29,4 +29,9 @@
 
 ## Decision 4 — Stage D Stop Point & Execution Gate
 - **Approved Scope Summary:** `SIT-01` through `SIT-08` (`P0–P2` offline/local integration core) approved as baseline; `SIT-LIVE-01` and `DEV-01`..`DEV-04` (native IPA/APK builds + hardware tests) remain deferred.
-- **Mandatory Stop Rule:** After committing Stage D documentation to `docs/daidai-development-evidence`, stop immediately and await an explicit separate authorization from the PO before editing code, writing new test suites, or executing tests.
+- **Stage E Authorization & Execution Decisions (2026-12-10):**
+  1. **`ai_chat_mode` Backup Inclusion:** Explicitly approved by PO; `APP_SETTINGS_ALLOWLIST` in `src/services/backupService.ts` updated to 13 portable settings including `ai_chat_mode` (strictly validated as `'flash' | 'reasoning'`), `field`, `user_custom_fields`, `pinned_fields`, and `notif_*_enabled` (`FND-01` resolved in `74c3568`).
+  2. **Code-Branch `SETUP.md` Sync:** Executed as standalone documentation commit `a3b609b` after verifying all statements against actual code.
+  3. **Branch Naming Alignment with CI:** Created `feature/system-integration-stage-e` (from `5f88386723f0d8c75bd736e2d99687e9b0c5af93`) so `.github/workflows/test.yml` (`branches: ['feature/**', ...]`) triggers Ubuntu CI automatically without altering workflow triggers (`Run 48490371121` succeeded).
+  4. **Stage D Scan Exit Code `1` Investigation:** Confirmed benign Windows PowerShell 5.1 `@gmail` double-quoted splatting parse failure; fixed single-quoted Stage E scans returned `EXIT=0`, `0` secret matches before and after commits.
+  5. **Completion Gate:** `PASS` across `SIT-01`–`SIT-08`, Packages 2–5, Python GPU suites, `tsc`, `expo-doctor`, and Ubuntu CI; ready to advance to **Global UX Polish**.

@@ -36,9 +36,8 @@
 
 - **Integrity, Not Encryption:** `checksum_sha256` is computed over canonicalized JSON (`backup_format_version`, `schema_version`, `app_version`, `exported_at`, `data` with sorted object keys). Any payload modification is rejected prior to opening a database write transaction. Users are explicitly informed in `AnalyticsBackupModal` that the backup file is integrity-checked, not encrypted.
 - **Excluded Secrets & Non-Portable State:**
-  - **Implemented in `5f88386` (`APP_SETTINGS_ALLOWLIST`):** Exports 7 keys: `quest_time`, `streak`, `last_streak_date`, `auto_speak_enabled`, `model_tier`, `selected_field`, `onboarding_done`.
-  - **Audited Policy Correction (`FND-01`, scheduled for System Integration Execution Phase):** Source inspection confirmed `fieldStore.ts` reads/writes key `'field'` (while `'selected_field'` is unused), and user preferences also rely on `'user_custom_fields'`, `'pinned_fields'`, `'notif_evening_enabled'`, `'notif_streak_enabled'`, and `'notif_morning_enabled'` (with `'ai_chat_mode'` flagged as an unresolved preference question for the PO).
-  - **Strictly Excluded Keys (Current & Intended Policy):** `gemini_keys`, `gemini_quota_ledger`, `local_gpu_url`, `dialogue_count_<YYYY-MM-DD>`, and any non-allowlisted key.
+  - **Implemented & Verified (`feature/system-integration-stage-e` @ `74c3568`):** `APP_SETTINGS_ALLOWLIST` exports and validates **13 portable user preference/progress keys**: `field`, `user_custom_fields`, `pinned_fields`, `notif_evening_enabled`, `notif_streak_enabled`, `notif_morning_enabled`, `quest_time`, `streak`, `last_streak_date`, `auto_speak_enabled`, `model_tier`, `onboarding_done`, and `ai_chat_mode` (`'flash' | 'reasoning'`). *(Historical note: initial Package 5 commit `5f88386` exported 7 keys with `'selected_field'` instead of `'field'` — resolved via `FND-01` and verified by `SIT-06`.)*
+  - **Strictly Excluded Keys:** `gemini_keys`, `gemini_quota_ledger`, `local_gpu_url`, `dialogue_count_<YYYY-MM-DD>`, `selected_field`, and any non-allowlisted key.
   - **Excluded Tables:** `ai_cache`, `offline_phrases` (static seed).
   - **Scrubbed Columns:** `phrase_corrections.audio_uri` is always exported and restored as `null`.
 
