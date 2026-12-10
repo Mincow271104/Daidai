@@ -712,20 +712,21 @@ export function QuestScreen() {
         scope={activeTab}
         onClose={() => setAnalyticsVisible(false)}
         onPracticeTopic={(topic) => startTopicPractice(topic)}
-        onBackupRestored={async () => {
-          await runQuestPostRestoreSync({
+        onBackupRestored={() =>
+          runQuestPostRestoreSync({
             loadVocabulary,
             loadStats,
             refreshCounts,
             loadFieldStore: () => useFieldStore.getState().load(),
             forceHydrateLocale: () => useLocaleStore.getState().hydrate({ force: true }),
             getLocaleError: () => useLocaleStore.getState().error,
+            getEffectiveAppLanguage: () => useLocaleStore.getState().appLanguage,
             syncNotifications: syncAllSmartNotifications,
             onLocaleWarning: (msg) => {
-              console.warn('[QuestScreen] Post-restore locale sync fallback to vi:', msg);
+              console.warn('[QuestScreen] Post-restore locale sync fallback:', msg);
             },
-          });
-        }}
+          })
+        }
       />
     </SafeAreaView>
   );

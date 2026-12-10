@@ -314,28 +314,29 @@ test('B1.3b: Post-restore locale hydration is awaited before restore success (P2
     const hydrateDeferred = createDeferred();
     const timeline = [];
     let successSawLang = null;
+    let successLocaleResult = null;
+    let presentedAlert = null;
 
     const restorePromise = backupRestoreFlowMod.runBackupRestoreWithSync({
       pickAndRestore: async () => {
         await backup.restoreBackupPayloadWithDb(db, enBackup);
         timeline.push('restored');
         return {
-          status: 'success',
+          cancelled: false,
           summary: {
-            vocabularyCount: 0,
-            reviewLogsCount: 0,
-            sessionsCount: 0,
-            turnsCount: 0,
-            questsCount: 0,
-            pronunciationCount: 0,
+            inserted: 1,
+            overwrittenSettings: 1,
+            skippedDuplicate: 0,
+            preservedConflict: 0,
+            skippedOrphan: 0,
           },
         };
       },
       loadData: async () => {
         timeline.push('loadData');
       },
-      onBackupRestored: async () => {
-        await backupRestoreFlowMod.runQuestPostRestoreSync({
+      onBackupRestored: () =>
+        backupRestoreFlowMod.runQuestPostRestoreSync({
           loadVocabulary: async () => {},
           loadStats: async () => {},
           refreshCounts: async () => {},
@@ -347,12 +348,14 @@ test('B1.3b: Post-restore locale hydration is awaited before restore success (P2
             timeline.push('forceHydrate:end');
           },
           getLocaleError: () => store.getState().error,
+          getEffectiveAppLanguage: () => store.getState().appLanguage,
           syncNotifications: async () => {},
           onLocaleWarning: (msg) => timeline.push(`warn:${msg}`),
-        });
-      },
-      onSuccess: () => {
+        }),
+      onSuccess: (summary, localeResult) => {
         successSawLang = store.getState().appLanguage;
+        successLocaleResult = localeResult;
+        presentedAlert = backupRestoreFlowMod.formatBackupRestoreAlert(summary, localeResult);
         timeline.push('onSuccess');
       },
     });
@@ -363,29 +366,37 @@ test('B1.3b: Post-restore locale hydration is awaited before restore success (P2
 
     hydrateDeferred.resolve();
     const result = await restorePromise;
-    assert.equal(result.status, 'success');
+    assert.equal(result.cancelled, false);
     assert.equal(successSawLang, 'en');
+    assert.deepEqual(successLocaleResult, {
+      localeSynced: true,
+      localeError: null,
+      effectiveAppLanguage: 'en',
+    });
+    assert.equal(presentedAlert?.isLocaleWarning, false);
+    assert.equal(presentedAlert?.title, 'Khôi phục thành công');
     assert.ok(timeline.indexOf('forceHydrate:end') < timeline.indexOf('onSuccess'));
   }
 
-  // 2. Hydration failure during post-restore sync triggers warning without falsely claiming restored locale
+  // 2. Hydration failure during post-restore sync propagates partial-success warning without falsely claiming restored locale
   {
     const { db } = await resetTestDatabase();
     const store = localeStoreMod.useLocaleStore;
     store.getState().resetForTest();
     let warned = null;
     let successCount = 0;
+    let receivedLocaleResult = null;
+    let presentedAlert = null;
 
     await backupRestoreFlowMod.runBackupRestoreWithSync({
       pickAndRestore: async () => ({
-        status: 'success',
+        cancelled: false,
         summary: {
-          vocabularyCount: 0,
-          reviewLogsCount: 0,
-          sessionsCount: 0,
-          turnsCount: 0,
-          questsCount: 0,
-          pronunciationCount: 0,
+          inserted: 3,
+          overwrittenSettings: 2,
+          skippedDuplicate: 1,
+          preservedConflict: 0,
+          skippedOrphan: 0,
         },
       }),
       loadData: async () => {},
@@ -405,20 +416,33 @@ test('B1.3b: Post-restore locale hydration is awaited before restore success (P2
             loadFieldStore: async () => {},
             forceHydrateLocale: () => store.getState().hydrate({ force: true }),
             getLocaleError: () => store.getState().error,
+            getEffectiveAppLanguage: () => store.getState().appLanguage,
             syncNotifications: async () => {},
             onLocaleWarning: (msg) => { warned = msg; },
           });
           assert.equal(syncRes.localeSynced, false);
+          assert.equal(syncRes.effectiveAppLanguage, 'vi');
           assert.ok(syncRes.localeError?.includes('POST_RESTORE_LOCALE_FAIL'));
+          return syncRes;
         } finally {
           db.getFirstAsync = origGetFirst;
         }
       },
-      onSuccess: () => { successCount += 1; },
+      onSuccess: (summary, localeResult) => {
+        successCount += 1;
+        receivedLocaleResult = localeResult;
+        presentedAlert = backupRestoreFlowMod.formatBackupRestoreAlert(summary, localeResult);
+      },
     });
 
     assert.equal(successCount, 1);
     assert.ok(warned?.includes('POST_RESTORE_LOCALE_FAIL'));
+    assert.equal(receivedLocaleResult?.localeSynced, false);
+    assert.equal(receivedLocaleResult?.effectiveAppLanguage, 'vi');
+    assert.equal(presentedAlert?.isLocaleWarning, true);
+    assert.ok(presentedAlert?.message.includes('Tiếng Việt'));
+    assert.ok(presentedAlert?.message.includes('Đã thêm: 3'));
+    assert.equal(presentedAlert?.message.includes('POST_RESTORE_LOCALE_FAIL'), false);
     assert.equal(store.getState().persisted, false);
     assert.equal(store.getState().appLanguage, 'vi');
   }
@@ -427,13 +451,141 @@ test('B1.3b: Post-restore locale hydration is awaited before restore success (P2
   {
     let sideEffects = 0;
     const res = await backupRestoreFlowMod.runBackupRestoreWithSync({
-      pickAndRestore: async () => ({ status: 'cancelled' }),
+      pickAndRestore: async () => ({ cancelled: true }),
       loadData: async () => { sideEffects += 1; },
       onBackupRestored: async () => { sideEffects += 1; },
       onSuccess: () => { sideEffects += 1; },
     });
-    assert.equal(res.status, 'cancelled');
+    assert.equal(res.cancelled, true);
     assert.equal(sideEffects, 0);
+  }
+});
+
+test('B1.3c: F1/F2 Concurrent post-restore refresh + locale hydration, failure isolation & alert decision', async () => {
+  // F2-6 & F2-7: Locale hydration starts before unresolved data refreshes settle,
+  // and overall sync/onSuccess waits until locale hydration settles.
+  {
+    const vocabDef = createDeferred();
+    const statsDef = createDeferred();
+    const countsDef = createDeferred();
+    const fieldDef = createDeferred();
+    const localeDef = createDeferred();
+    const events = [];
+    let currentLang = 'vi';
+    let onSuccessCalled = false;
+
+    const restorePromise = backupRestoreFlowMod.runBackupRestoreWithSync({
+      pickAndRestore: async () => ({
+        cancelled: false,
+        summary: {
+          inserted: 2,
+          overwrittenSettings: 1,
+          skippedDuplicate: 0,
+          preservedConflict: 0,
+          skippedOrphan: 0,
+        },
+      }),
+      loadData: async () => { events.push('loadData'); },
+      onBackupRestored: () =>
+        backupRestoreFlowMod.runQuestPostRestoreSync({
+          loadVocabulary: () => vocabDef.promise,
+          loadStats: () => statsDef.promise,
+          refreshCounts: () => countsDef.promise,
+          loadFieldStore: () => fieldDef.promise,
+          forceHydrateLocale: async () => {
+            events.push('forceHydrate:started');
+            await localeDef.promise;
+            currentLang = 'en';
+            events.push('forceHydrate:settled');
+          },
+          getLocaleError: () => null,
+          getEffectiveAppLanguage: () => currentLang,
+          syncNotifications: async () => { events.push('syncNotifications'); },
+        }),
+      onSuccess: (_summary, localeResult) => {
+        onSuccessCalled = true;
+        events.push(`onSuccess:${localeResult?.effectiveAppLanguage}`);
+      },
+    });
+
+    // Yield microtasks so loadData finishes and Promise.allSettled starts all 5 operations
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // All 4 data refreshes are still unresolved, yet forceHydrateLocale MUST have started already!
+    assert.equal(events.includes('forceHydrate:started'), true);
+    assert.equal(onSuccessCalled, false);
+
+    // Resolve all 4 data refreshes while localeDef remains pending -> onSuccess must STILL wait
+    vocabDef.resolve();
+    statsDef.resolve();
+    countsDef.resolve();
+    fieldDef.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(onSuccessCalled, false, 'onSuccess must wait for forceHydrateLocale');
+
+    // Now resolve localeDef
+    localeDef.resolve();
+    await restorePromise;
+    assert.equal(onSuccessCalled, true);
+    assert.ok(events.indexOf('forceHydrate:settled') < events.indexOf('onSuccess:en'));
+  }
+
+  // F2-8 & F2-10: Data refresh rejections and notification sync failure do not suppress or overwrite locale status
+  {
+    let localeRan = false;
+    const res = await backupRestoreFlowMod.runQuestPostRestoreSync({
+      loadVocabulary: async () => { throw new Error('VOCAB_REFRESH_ERR'); },
+      loadStats: async () => {},
+      refreshCounts: async () => {},
+      loadFieldStore: async () => { throw new Error('FIELD_REFRESH_ERR'); },
+      forceHydrateLocale: async () => { localeRan = true; },
+      getLocaleError: () => null,
+      getEffectiveAppLanguage: () => 'en',
+      syncNotifications: async () => { throw new Error('NOTIF_SYNC_ERR'); },
+    });
+
+    assert.equal(localeRan, true);
+    assert.equal(res.localeSynced, true);
+    assert.equal(res.localeError, null);
+    assert.equal(res.effectiveAppLanguage, 'en');
+  }
+
+  // F1-2 & F2-9: Partial-success alert reports actual effective language ('en' or 'vi') without raw error text
+  {
+    const summary = {
+      inserted: 4,
+      overwrittenSettings: 1,
+      skippedDuplicate: 2,
+      preservedConflict: 1,
+      skippedOrphan: 0,
+    };
+    const enFallbackAlert = backupRestoreFlowMod.formatBackupRestoreAlert(summary, {
+      localeSynced: false,
+      localeError: 'SQLITE_INTERNAL_STACK',
+      effectiveAppLanguage: 'en',
+    });
+    assert.equal(enFallbackAlert.isLocaleWarning, true);
+    assert.ok(enFallbackAlert.message.includes('English'));
+    assert.equal(enFallbackAlert.message.includes('SQLITE_INTERNAL_STACK'), false);
+  }
+
+  // F1-5: Failed/checksum-invalid restore invokes neither loadData, onBackupRestored, nor onSuccess
+  {
+    let postRestoreCalls = 0;
+    await assert.rejects(
+      () =>
+        backupRestoreFlowMod.runBackupRestoreWithSync({
+          pickAndRestore: async () => { throw new Error('CHECKSUM_MISMATCH'); },
+          loadData: async () => { postRestoreCalls += 1; },
+          onBackupRestored: async () => { postRestoreCalls += 1; },
+          onSuccess: () => { postRestoreCalls += 1; },
+        }),
+      /CHECKSUM_MISMATCH/
+    );
+    assert.equal(postRestoreCalls, 0);
   }
 });
 

@@ -16,14 +16,21 @@ import {
   MIN_TOPIC_ATTEMPTS_FOR_RECOMMENDATION,
 } from '../database/analyticsRepo';
 import { exportAndShareBackupFile, pickAndRestoreBackupFile } from '../services/backupService';
-import { runBackupRestoreWithSync } from '../utils/backupRestoreFlow';
+import {
+  formatBackupRestoreAlert,
+  PostRestoreLocaleResult,
+  runBackupRestoreWithSync,
+} from '../utils/backupRestoreFlow';
 
 interface AnalyticsBackupModalProps {
   visible: boolean;
   scope: 'domain' | 'communication';
   onClose: () => void;
   onPracticeTopic: (topic: string) => void;
-  onBackupRestored?: () => void | Promise<void>;
+  onBackupRestored?: () =>
+    | void
+    | PostRestoreLocaleResult
+    | Promise<void | PostRestoreLocaleResult>;
 }
 
 export function AnalyticsBackupModal({
@@ -74,11 +81,9 @@ export function AnalyticsBackupModal({
         pickAndRestore: pickAndRestoreBackupFile,
         loadData,
         onBackupRestored,
-        onSuccess: (s) => {
-          Alert.alert(
-            'Khôi phục thành công',
-            `Đã thêm: ${s.inserted} | Cập nhật cài đặt: ${s.overwrittenSettings} | Bỏ qua trùng lặp: ${s.skippedDuplicate} | Giữ tiến độ FSRS hiện tại: ${s.preservedConflict} | Bỏ qua mồ côi: ${s.skippedOrphan}`
-          );
+        onSuccess: (s, localeResult) => {
+          const alertInfo = formatBackupRestoreAlert(s, localeResult);
+          Alert.alert(alertInfo.title, alertInfo.message);
         },
       });
     } catch (e: any) {
