@@ -28,6 +28,18 @@ Central traceability directory linking the public archival proposal, architectur
   - Findings, `app_settings` Classification & Risk Register: [Integration_Findings_and_Risk_Register.md](../testing/Integration_Findings_and_Risk_Register.md)
   - Approved Scope Decisions: [System_Integration_Scope_Decisions.md](../decisions/System_Integration_Scope_Decisions.md)
 
+## Global UX Audit & Planning (Pre-Polish Gate — No Implementation)
+
+- **Audit Branch:** `docs/global-ux-audit-planning` *(branched from `docs/stage-e-streak-date-sentinel-evidence` @ [`7c9fc8a255df71caf2aa7408ed1dc6426c59833b`](https://github.com/Mincow271104/Daidai/commit/7c9fc8a255df71caf2aa7408ed1dc6426c59833b) per PO approval)*
+- **Audited Code Baseline:** `fix/stage-e-streak-date-sentinel` @ [`f501d647fa05c4e04631bb0354fb11d544b0fc44`](https://github.com/Mincow271104/Daidai/commit/f501d647fa05c4e04631bb0354fb11d544b0fc44)
+- **Audit Deliverables Commit SHA:** [`6c8044b9b9db3d37726eab6c32b057c32c3d1a0d`](https://github.com/Mincow271104/Daidai/commit/6c8044b9b9db3d37726eab6c32b057c32c3d1a0d)
+- **Audit Method:** `INSPECTED IN SOURCE` only; runtime device inspection & screenshots remain `NOT INSPECTED — REQUIRES DEVICE VERIFICATION` until Global UX Polish builds complete.
+- **UX Audit & Planning Documents:**
+  - Audit Report & Six-Tab Inventory: [Global_UX_Audit_Report.md](../ux-audit/Global_UX_Audit_Report.md)
+  - Findings Register (`UX-001`–`UX-024`, `PO-UX-01`–`PO-UX-07`): [UX_Findings_Register.md](../ux-audit/UX_Findings_Register.md)
+  - Unified Design System Proposal *(unapproved)*: [Unified_Design_System_Proposal.md](../ux-audit/Unified_Design_System_Proposal.md)
+  - Implementation Roadmap (`UX-P1`–`UX-P4`): [Global_UX_Implementation_Roadmap.md](../ux-audit/Global_UX_Implementation_Roadmap.md)
+
 ## Branch Traceability
 
 - **Evidence Branch:** `docs/daidai-development-evidence`
@@ -57,3 +69,4 @@ Central traceability directory linking the public archival proposal, architectur
 - **Stage E Streak Date Sentinel Patch Branch:** `fix/stage-e-streak-date-sentinel`
   - `last_streak_date` `''` sentinel & Gregorian calendar validation (`FND-13`): [`f501d647fa05c4e04631bb0354fb11d544b0fc44`](https://github.com/Mincow271104/Daidai/commit/f501d647fa05c4e04631bb0354fb11d544b0fc44) (Ubuntu CI [`48496083929`](https://github.com/Mincow271104/Daidai/actions/runs/48496083929) passed — Package 2–5 + `SIT-01`–`SIT-08` + `SIT-06B` + both Python suites + `tsc` + `expo-doctor` + `expo config`)
 - **Stage E Streak Date Sentinel Evidence Branch:** `docs/stage-e-streak-date-sentinel-evidence` *(branched from `docs/daidai-development-evidence` @ `c25b27d28f0fca9f0c20053fd4b1be78d4938c48`)*
+- **Global UX Audit & Planning Branch:** `docs/global-ux-audit-planning` @ [`6c8044b9b9db3d37726eab6c32b057c32c3d1a0d`](https://github.com/Mincow271104/Daidai/commit/6c8044b9b9db3d37726eab6c32b057c32c3d1a0d) *(+ index link commit; documentation-only audit of code baseline `f501d647fa05c4e04631bb0354fb11d544b0fc44`)*
