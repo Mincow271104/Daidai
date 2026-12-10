@@ -1,6 +1,6 @@
 # DaiDai 2.0 — Package B1 Design Rationale & Academic Evidence
 
-- **Code Reference:** `feature/bilingual-b1-foundation` @ [`7cf45c712c3ef3e9fece41f033b3865c596bb2ac`](https://github.com/Mincow271104/Daidai/commit/7cf45c712c3ef3e9fece41f033b3865c596bb2ac)
+- **Code Reference:** `feature/bilingual-b1-foundation` @ [`44bc782e4cbc5b445f7a73194e3c194d2bae5b9c`](https://github.com/Mincow271104/Daidai/commit/44bc782e4cbc5b445f7a73194e3c194d2bae5b9c)
 
 ---
 
@@ -28,7 +28,7 @@ Earlier preflight analysis showed that inferring "fresh install vs. legacy upgra
 | Option D fallback (no OS detection) | `resolveAppLanguage()`, `useLocaleStore.hydrate()` | `T-B1-01` (`B1.2`, `B1.3` PASS) |
 | Failure safety & non-falsified save state | `persisted` flag + `try/catch` in `localeStore.ts` | `T-B1-01` (`B1.2b` PASS) |
 | No-flash startup gate & isolation | `runAppBootstrap()` in `App.tsx` before `setIsReady(true)` | `T-B1-01` (`B1.3` behavioral PASS), `T-B1-02` (`SIT-01` PASS) |
-| Backup export/restore compatibility & async sync | `backupService.ts` allowlist + `runBackupRestoreWithSync()` / `runQuestPostRestoreSync()` | `T-B1-01` (`B1.3b`, `B1.4` PASS), `T-B1-03` (`SIT-06` PASS) |
+| Backup export/restore compatibility & concurrent async sync | `backupService.ts` allowlist + `runBackupRestoreWithSync()`, `runQuestPostRestoreSync()`, `formatBackupRestoreAlert()` | `T-B1-01` (`B1.3b`, `B1.3c`, `B1.4` PASS), `T-B1-03` (`SIT-06` PASS) |
 | Zero schema/dep changes | `user_version = 3`, `package.json` unchanged | `T-B1-01`, `T-B1-06` (`21/21` PASS) |
 
 ---

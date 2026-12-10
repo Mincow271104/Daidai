@@ -1,6 +1,6 @@
 # DaiDai 2.0 — Package B1 Implementation Report
 
-- **Code Branch & Commit SHA:** `feature/bilingual-b1-foundation` @ [`7cf45c712c3ef3e9fece41f033b3865c596bb2ac`](https://github.com/Mincow271104/Daidai/commit/7cf45c712c3ef3e9fece41f033b3865c596bb2ac) *(follow-up hardening over [`eafa5bb28e7ea6d4e0ec56338edbba28f69908cb`](https://github.com/Mincow271104/Daidai/commit/eafa5bb28e7ea6d4e0ec56338edbba28f69908cb))*
+- **Code Branch & Commit SHA:** `feature/bilingual-b1-foundation` @ [`44bc782e4cbc5b445f7a73194e3c194d2bae5b9c`](https://github.com/Mincow271104/Daidai/commit/44bc782e4cbc5b445f7a73194e3c194d2bae5b9c) *(final B1 restore-locale hardening over [`7cf45c712c3ef3e9fece41f033b3865c596bb2ac`](https://github.com/Mincow271104/Daidai/commit/7cf45c712c3ef3e9fece41f033b3865c596bb2ac) and [`eafa5bb28e7ea6d4e0ec56338edbba28f69908cb`](https://github.com/Mincow271104/Daidai/commit/eafa5bb28e7ea6d4e0ec56338edbba28f69908cb))*
 - **Base Code Baseline:** `fix/gemini-model-fallback` @ [`b8b2c6cba5d9619d24b35122bb2bc4ad6f619a1a`](https://github.com/Mincow271104/Daidai/commit/b8b2c6cba5d9619d24b35122bb2bc4ad6f619a1a)
 - **Status:** **IMPLEMENTED & UNIT/STATIC VERIFIED** *(UI translation, Settings toggle, AI prompt localization, and device verification remain deferred to B2–B4).*
 
@@ -41,8 +41,9 @@ OS/device locale is **never** used to select or override `app_language`, and no 
    - Added `APP_LANGUAGE_SETTING_KEY` (`'app_language'`) to `APP_SETTINGS_ALLOWLIST`.
    - `isValidRestorableSetting()` (exported for direct verification) delegates `'app_language'` validation to `isSupportedAppLanguage(value)`.
    - Existing `backupService.ts` restore loop preserves local `app_language` when omitted by legacy backups, ignores invalid values even on valid-checksummed payloads, restores valid `'vi' | 'en'`, never touches learning tables (`vocabulary`, `fsrs_state`, etc.), and never exports SecureStore credentials.
-   - `AnalyticsBackupModalProps.onBackupRestored` now supports `void | Promise<void>` and `runBackupRestoreWithSync()` awaits both `loadData()` and `onBackupRestored()` before reporting restore success.
-   - `QuestScreen.tsx` `onBackupRestored` awaits `runQuestPostRestoreSync()`, which executes `useLocaleStore.getState().hydrate({ force: true })` and warns via `Alert.alert` if post-restore locale re-hydration fails rather than falsely claiming the restored locale loaded.
+   - `AnalyticsBackupModalProps.onBackupRestored` supports `void | PostRestoreLocaleResult | Promise<void | PostRestoreLocaleResult>`, and `runBackupRestoreWithSync()` awaits both `loadData()` and `onBackupRestored()` before passing `PostRestoreLocaleResult` to `onSuccess`.
+   - `QuestScreen.tsx` `onBackupRestored` returns `runQuestPostRestoreSync()`, which starts `loadVocabulary()`, `loadStats()`, `refreshCounts()`, `loadFieldStore()`, and `forceHydrateLocale()` concurrently in one `Promise.allSettled()` phase, awaits all of them (while keeping `syncNotifications()` best-effort), and returns `{ localeSynced, localeError, effectiveAppLanguage }`.
+   - `AnalyticsBackupModal.tsx` uses `formatBackupRestoreAlert(summary, localeResult)` so successful locale sync displays the ordinary `"Khôi phục thành công"` alert while failed locale sync displays a single coherent partial-success warning stating the actual effective fallback language (`Tiếng Việt` or `English`) and restore summary without exposing raw SQLite errors or stack traces.
 
 ---
 
