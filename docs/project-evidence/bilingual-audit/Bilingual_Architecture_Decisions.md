@@ -1,6 +1,6 @@
 # DaiDai 2.0 — Bilingual Architecture Decisions *(Option D Approved — Implementation Pending)*
 
-> **Status:** **Architecture Direction Approved (Option D + Option A)**; **B1 Implementation NOT Yet Authorized** pending separate PO command.
+> **Status:** **Option D + Option A Approved; B1 Foundation Implemented** (`feature/bilingual-b1-foundation` @ `eafa5bb`); **B2–B4 Pending PO Authorization**.
 
 | Decision ID | Topic | Approved / Planned Decision | Rationale & Trade-Off |
 |---|---|---|---|
