@@ -1,7 +1,8 @@
 # DaiDai 2.0 — System Integration Findings & Risk Register
 
 **Code Baseline:** `feature/package-5-analytics-backup-evaluation` @ [`5f88386723f0d8c75bd736e2d99687e9b0c5af93`](https://github.com/Mincow271104/Daidai/commit/5f88386723f0d8c75bd736e2d99687e9b0c5af93)  
-**Stage E Verified Code Head:** `feature/system-integration-stage-e` @ [`a3b609bc030b339739fc194ba8350317a7d7f85f`](https://github.com/Mincow271104/Daidai/commit/a3b609bc030b339739fc194ba8350317a7d7f85f)
+**Stage E Verified Code Head:** `feature/system-integration-stage-e` @ [`a3b609bc030b339739fc194ba8350317a7d7f85f`](https://github.com/Mincow271104/Daidai/commit/a3b609bc030b339739fc194ba8350317a7d7f85f)  
+**Follow-up Verified Code Head:** `fix/stage-e-restore-notification-followup` @ [`0a47cda325acc517084ddbe158ab3447aaa931ce`](https://github.com/Mincow271104/Daidai/commit/0a47cda325acc517084ddbe158ab3447aaa931ce)
 
 ---
 
@@ -19,6 +20,8 @@
 | `FND-08` | Security History / **P1** *(Advisory)* | Git commits `287cf20`, `f1f2370`, `84880e2` (`.env`, removed `779254d`/`57601e0`) | Reachable October 2026 history commits contain non-empty `.env` `GEMINI_API_KEY` assignments. Working tree & `HEAD` are clean; Stage D scan exit `1` was explained as PowerShell `@gmail` splatting syntax on unescaped double quotes (fixed Stage E scans returned `EXIT=0`, `0` matches). | Advisory documented for PO to revoke/rotate any historical October 2026 keys still active in Google AI Studio. Git history intentionally preserved. | **`ADVISORY LOGGED`** |
 | `FND-09` | Telemetry Gap / **P3** | `src/services/api.ts` (`appendDiagnostic`) | All 6 diagnostic append sites pass `cacheHit: false`; no `cacheHit: true` instrumentation exists today. | Unchanged per PO scope boundary (no unrequested instrumentation). | **`DEFERRED`** |
 | `FND-10` | Security Baseline / **P3** | `package-lock.json`, `npm audit` (`EXIT=1`) | 5 pre-existing moderate transitive advisories (`minimatch` via `@expo/fingerprint`/`expo`; `uuid` via `@expo/ngrok`). | Retained to preserve Expo SDK 57 compatibility (`--force` prohibited). | **`DEFERRED`** |
+| `FND-11` *(Stage E Follow-up Task A)* | Data Integrity / **P1** | `src/services/backupService.ts` (`restoreBackupPayloadWithDb`, `RestoreSummary`), `src/database/migrations.ts` | Reproduced on baseline `a3b609b` (`REPRO_SIT06_EXIT=1`): non-empty seeded defaults (`quest_time='20:30'`, `streak='0'`, `onboarding_done='0'`, `auto_speak_enabled='1'`, `model_tier='medium'`) blocked incoming restore values as `preservedConflict`. | Updated `app_settings` restore step so valid incoming portable keys override local/seeded defaults (`overwrittenSettings`), identical values count as `skippedDuplicate`, absent/invalid keys preserve local values (`0a47cda`). Verified via `SIT-06` (`A1–A5`) & `SIT-07` + CI `48492534231`. | **`FIXED`** *(proven by `REPRO_SIT06_EXIT=1` -> `0a47cda` -> `SIT_06_EXIT=0`)* |
+| `FND-12` *(Stage E Follow-up Task B)* | Wiring / **P1** | `App.tsx`, `src/utils/notificationRouting.ts` | Reproduced on baseline `a3b609b` (`REPRO_SIT01_EXIT=1`): `App.tsx` duplicated `handledNotificationIdsRef` & `pendingNotificationRouteRef` rather than using tested `createNotificationResponseRouter()`. | Refactored `App.tsx` to instantiate and invoke `createNotificationResponseRouter()` for cold-start, listener, and `onReady` flush; removed duplicate refs/logic (`0a47cda`). Verified via `SIT-01` + CI `48492534231`. | **`FIXED`** *(proven by `REPRO_SIT01_EXIT=1` -> `0a47cda` -> `SIT_01_EXIT=0`)* |
 
 ---
 

@@ -86,3 +86,39 @@ Key accomplishments:
 - **What Remains Mocked / Offline / Deferred:**
   - `SIT-LIVE-01` (`NOT RUN — DEFERRED — WAITING FOR PO AUTHORIZATION / TEST CREDENTIAL`): Gemini responses use deterministic mock payloads; semantic quality and real quota SLA are unmeasured.
   - `DEV-01`–`DEV-04` (`DEFERRED — NOT TESTED`): Real iOS/Android hardware mic/audio presets, Whisper CUDA/CPU inference, LAN/Cloudflare Tunnel connectivity, Share Sheet / Document Picker, physical SecureStore, OS notifications/deep links, and `zh-TW` TTS await Global UX Polish + final native IPA/APK builds.
+
+---
+
+## 6. Stage E Follow-up: Restore Semantics & Production Notification Routing (`fix/stage-e-restore-notification-followup`)
+
+- **Follow-up Verdict:** `PASS`
+- **Base Stage E Code Head:** `feature/system-integration-stage-e` @ [`a3b609bc030b339739fc194ba8350317a7d7f85f`](https://github.com/Mincow271104/Daidai/commit/a3b609bc030b339739fc194ba8350317a7d7f85f) (CI [`48490371121`](https://github.com/Mincow271104/Daidai/actions/runs/48490371121) — Stage E baseline only)
+- **Follow-up Code Branch & Commit SHA:** `fix/stage-e-restore-notification-followup` @ [`0a47cda325acc517084ddbe158ab3447aaa931ce`](https://github.com/Mincow271104/Daidai/commit/0a47cda325acc517084ddbe158ab3447aaa931ce)
+- **Follow-up Ubuntu CI Run:** [`48492534231`](https://github.com/Mincow271104/Daidai/actions/runs/48492534231) (`completed`, `success`, 1m5s — `headSha: 0a47cda325acc517084ddbe158ab3447aaa931ce`)
+
+### 6.1 Problems Reproduced, Root Causes & Fixes
+
+1. **Task A — Portable `app_settings` Restore Default Conflict (`FND-11`):**
+   - *Baseline Reproduction (`REPRO_SIT06_EXIT=1` on `a3b609b`):* `migrations.ts` (`migrateV0ToV1`) seeds 5 non-empty defaults (`quest_time='20:30'`, `streak='0'`, `onboarding_done='0'`, `auto_speak_enabled='1'`, `model_tier='medium'`) plus empty `'last_streak_date'`. Because `restoreBackupPayloadWithDb` skipped any row whose existing SQLite value was non-empty (`preservedConflict += 1`), valid incoming user settings from an explicit **Restore Backup** failed to override seeded defaults or existing preferences.
+   - *Minimal Fix (`0a47cda`):* Updated `src/services/backupService.ts` step 10 (`app_settings` only) so valid incoming allowlisted settings overwrite non-empty local/seeded defaults (tracking meaningful overwrites cleanly in `RestoreSummary.overwrittenSettings` while keeping empty-slot fills in `inserted`), unchanged values count as `skippedDuplicate`, omitted legacy keys preserve local values, invalid values preserve local values (`isValidRestorableSetting()` also validates `streak` digits & `last_streak_date` `YYYY-MM-DD`), and FSRS conservative conflict protection remains unchanged. Updated `src/components/AnalyticsBackupModal.tsx` Alert summary to display `Cài đặt cập nhật: ${s.overwrittenSettings}`.
+   - *Regression Proof (`SIT-06`, `SIT-07`):* Covers A1 (seeded-default overwrite across all 13 keys, `overwrittenSettings === 5`), A2 (existing preference overwrite), A3 (partial legacy backup preservation), A4 (invalid `ai_chat_mode`/JSON/`quest_time`/unknown keys rejected safely), A5 (idempotency `inserted=0, overwrittenSettings=0`, FSRS `6.2` stability preserved, 4-tuple remap, FK check, rollback), plus `SIT-07` confirming `quest_time='21:45'` schedules at `21:45` after restore.
+
+2. **Task B — Production `App.tsx` Notification Router Wiring Gap (`FND-12`):**
+   - *Baseline Reproduction (`REPRO_SIT01_EXIT=1` on `a3b609b`):* `App.tsx` retained duplicate local `handledNotificationIdsRef`, `pendingNotificationRouteRef`, and `handleNotificationResponse` logic instead of invoking `createNotificationResponseRouter()` from `src/utils/notificationRouting.ts`.
+   - *Minimal Fix (`0a47cda`):* Refactored `App.tsx` to instantiate one `notificationRouterRef` via `createNotificationResponseRouter({ isReady: () => navigationRef.isReady(), navigate: (target) => navigationRef.navigate(target) })`, passing both cold-start `getLastNotificationResponseAsync()` and `addNotificationResponseReceivedListener()` through `notificationRouterRef.current.handleResponse(...)`, flushing queued routes via `notificationRouterRef.current.flushPendingRoute()` inside `NavigationContainer.onReady`, and removing duplicate local refs/helpers.
+   - *Regression Proof (`SIT-01`):* Verifies shared production router behavior (cold-start queuing + `onReady` flush, immediate foreground delivery, duplicate suppression across both cold-start and listener paths, malformed/`null` rejection, tab mapping) alongside explicit production-wiring assertions on `App.tsx`.
+
+### 6.2 Follow-up Verification Battery (`0a47cda`, Local `Node v26.13.1` / `Python 3.14.3` & Ubuntu CI `Node 22` / `Python 3.12`)
+
+| Check / Suite | Exact Command | Outcome | Exit Code |
+|---|---|---|---|
+| Targeted Task B | `npm run test:sit:01` | `1/1` PASS (`83.3 ms`) | `0` |
+| Targeted Task A | `npm run test:sit:06` | `1/1` PASS (`51.3 ms`) | `0` |
+| Combined SIT | `npm run test:sit` | `8/8` PASS (`SIT-01`..`SIT-08`) | `0` |
+| Full Node Suite | `npm test` | Package 2 (`8/8`), 3 (`7/7`), 4 (`4/4`), 5 (`4/4`), SIT (`8/8`) PASS | `0` |
+| Python GPU Auth & Concurrency | `python tests/test_gpu_auth.py`; `python tests/test_gpu_server_concurrency.py` | `7/7` PASS; `4/4` PASS *(stubbed Whisper in SIT-05/concurrency)* | `0` |
+| TypeScript & Expo Checks | `npx tsc --noEmit`; `npx expo-doctor`; `npx expo config --type public`; `npx expo install --check` | TS clean; `21/21` Expo Doctor; config valid; deps up to date | `0` |
+| Patch Whitespace / Secret Scan | `git diff --check`; single-quoted `Select-String` (`a3b609b..0a47cda`) | Clean (`0` matches, `SCAN_POST_EXIT=0`) | `0` |
+| Ubuntu CI (`fix/**` trigger added in `.github/workflows/test.yml`) | Run [`48492534231`](https://github.com/Mincow271104/Daidai/actions/runs/48492534231) | `completed` / `success` (1m5s) | `0` |
+
+*Scope Clarifications Carried Forward:* `SIT-05` uses a stubbed Whisper model inside `tests/sit/gpu_loopback_bridge.py` and does not validate real CUDA/Faster-Whisper acoustic performance or LAN/Tunnel deployment. `SIT-08` is an offline schema/contract check and not a live Gemini quality benchmark. `SIT-LIVE-01` (`NOT RUN — DEFERRED — WAITING FOR PO AUTHORIZATION / TEST CREDENTIAL`) and `DEV-01`–`DEV-04` (`DEFERRED — NOT TESTED`) remain deferred. Historical October 2026 `.env` commits (`287cf20`, `f1f2370`, `84880e2`) remain a PO-side Google AI Studio key revocation/rotation responsibility.

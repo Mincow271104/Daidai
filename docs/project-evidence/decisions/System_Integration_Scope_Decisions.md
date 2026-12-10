@@ -35,3 +35,12 @@
   3. **Branch Naming Alignment with CI:** Created `feature/system-integration-stage-e` (from `5f88386723f0d8c75bd736e2d99687e9b0c5af93`) so `.github/workflows/test.yml` (`branches: ['feature/**', ...]`) triggers Ubuntu CI automatically without altering workflow triggers (`Run 48490371121` succeeded).
   4. **Stage D Scan Exit Code `1` Investigation:** Confirmed benign Windows PowerShell 5.1 `@gmail` double-quoted splatting parse failure; fixed single-quoted Stage E scans returned `EXIT=0`, `0` secret matches before and after commits.
   5. **Completion Gate:** `PASS` across `SIT-01`–`SIT-08`, Packages 2–5, Python GPU suites, `tsc`, `expo-doctor`, and Ubuntu CI; ready to advance to **Global UX Polish**.
+
+## Decision 5 — Stage E Follow-up Decisions (`fix/stage-e-restore-notification-followup` @ `0a47cda`)
+1. **Explicit `app_settings` Restore Conflict Policy (`FND-11`):**
+   - For the 13 allowlisted portable `app_settings` keys only, a valid incoming backup value is **authoritative** during explicit Restore Backup and replaces non-empty local values (including `migrateV0ToV1`-seeded defaults).
+   - Identical values count as `skippedDuplicate` (not meaningful overwrites); non-empty overwritten keys increment `RestoreSummary.overwrittenSettings` (`inserted` tracks absent/empty-slot inserts); absent legacy keys and invalid values safely preserve existing local values.
+   - `fsrs_state` retains its conservative conflict policy (existing local FSRS progress is never overwritten, tracked in `preservedConflict`), and credentials/GPU URLs/caches/audio URIs remain strictly excluded.
+2. **Single Source of Truth for Production Notification Routing (`FND-12`):**
+   - `App.tsx` must route cold-start (`getLastNotificationResponseAsync`), foreground/listener (`addNotificationResponseReceivedListener`), and delayed `onReady` flush exclusively through `createNotificationResponseRouter()` from `src/utils/notificationRouting.ts` with duplicate refs/logic removed.
+3. **Ubuntu CI Trigger Extension:** Added `'fix/**'` alongside `'feature/**'` in `.github/workflows/test.yml` so Ubuntu CI executes automatically on follow-up fix branches (`Run 48492534231` succeeded).

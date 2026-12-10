@@ -41,8 +41,9 @@
   - **Excluded Tables:** `ai_cache`, `offline_phrases` (static seed).
   - **Scrubbed Columns:** `phrase_corrections.audio_uri` is always exported and restored as `null`.
 
-## 3. Restore Semantics
+## 3. Restore Semantics (`fix/stage-e-restore-notification-followup` @ `0a47cda`)
 
 - Executed inside a single SQLite `db.withTransactionAsync(...)` block so any unexpected failure rolls back cleanly.
-- **Vocabulary 4-Tuple Deduplication:** Uses `findVocabularyByIdentityWithDb(db, original_term, kind, tw_traditional, scope)` and maps incoming `vocabulary.id` -> `localId` so `fsrs_state`, `quest_history`, and `pronunciation_attempts` link accurately without overwriting existing FSRS progress or creating duplicate rows.
-- **Idempotency:** Re-importing an unchanged backup inserts `0` new rows.
+- **Vocabulary 4-Tuple Deduplication & FSRS Protection:** Uses `findVocabularyByIdentityWithDb(db, original_term, kind, tw_traditional, scope)` and maps incoming `vocabulary.id` -> `localId` so `fsrs_state`, `quest_history`, and `pronunciation_attempts` link accurately without overwriting existing local FSRS progress (`preservedConflict`) or creating duplicate rows.
+- **Portable `app_settings` Explicit Override Policy (`FND-11`):** Valid incoming values for the 13 keys in `APP_SETTINGS_ALLOWLIST` are authoritative during explicit Restore Backup and replace local/migration-seeded non-empty defaults (`quest_time`, `streak`, `onboarding_done`, `auto_speak_enabled`, `model_tier`) tracked cleanly via `RestoreSummary.overwrittenSettings` (while empty-slot fills count in `inserted`). Identical local/incoming values are treated as unchanged (`skippedDuplicate`). Keys omitted by older backups or incoming invalid/unknown values are safely ignored without modifying existing local settings.
+- **Idempotency:** Re-importing an unchanged backup results in `inserted = 0` and `overwrittenSettings = 0`.
