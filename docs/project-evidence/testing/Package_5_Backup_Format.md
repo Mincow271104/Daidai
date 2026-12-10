@@ -36,10 +36,11 @@
 
 - **Integrity, Not Encryption:** `checksum_sha256` is computed over canonicalized JSON (`backup_format_version`, `schema_version`, `app_version`, `exported_at`, `data` with sorted object keys). Any payload modification is rejected prior to opening a database write transaction. Users are explicitly informed in `AnalyticsBackupModal` that the backup file is integrity-checked, not encrypted.
 - **Excluded Secrets & Non-Portable State:**
-  - `app_settings` exports only `APP_SETTINGS_ALLOWLIST = ['quest_time', 'selected_field']`.
-  - Excluded keys: `gemini_keys`, `gemini_quota_ledger`, `local_gpu_url`, and any non-allowlisted key.
-  - Excluded tables: `ai_cache`, `offline_phrases` (static seed).
-  - Scrubbed columns: `phrase_corrections.audio_uri` is always exported and restored as `null`.
+  - **Implemented in `5f88386` (`APP_SETTINGS_ALLOWLIST`):** Exports 7 keys: `quest_time`, `streak`, `last_streak_date`, `auto_speak_enabled`, `model_tier`, `selected_field`, `onboarding_done`.
+  - **Audited Policy Correction (`FND-01`, scheduled for System Integration Execution Phase):** Source inspection confirmed `fieldStore.ts` reads/writes key `'field'` (while `'selected_field'` is unused), and user preferences also rely on `'user_custom_fields'`, `'pinned_fields'`, `'notif_evening_enabled'`, `'notif_streak_enabled'`, and `'notif_morning_enabled'` (with `'ai_chat_mode'` flagged as an unresolved preference question for the PO).
+  - **Strictly Excluded Keys (Current & Intended Policy):** `gemini_keys`, `gemini_quota_ledger`, `local_gpu_url`, `dialogue_count_<YYYY-MM-DD>`, and any non-allowlisted key.
+  - **Excluded Tables:** `ai_cache`, `offline_phrases` (static seed).
+  - **Scrubbed Columns:** `phrase_corrections.audio_uri` is always exported and restored as `null`.
 
 ## 3. Restore Semantics
 

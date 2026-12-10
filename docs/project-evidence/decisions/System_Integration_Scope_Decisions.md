@@ -1,0 +1,32 @@
+# DaiDai 2.0 — System Integration Scope Decisions (Stage D Record)
+
+**Date:** 2026-12-10  
+**Code Baseline:** `feature/package-5-analytics-backup-evaluation` @ [`5f88386723f0d8c75bd736e2d99687e9b0c5af93`](https://github.com/Mincow271104/Daidai/commit/5f88386723f0d8c75bd736e2d99687e9b0c5af93)  
+**Gate:** Approved Scope Lock Prior to Test Implementation & Execution
+
+---
+
+## Decision 1 — Integration Defect Handling: Option A (Proof-First Regression Discipline)
+- **Approved by PO:** Minimal, backward-compatible fixes are authorized **during the later execution phase**, strictly **after** a focused regression test first fails and reproduces the defect against the baseline.
+- **Target Audit & Verification Items:**
+  1. Audit and fix `backupService.ts` `APP_SETTINGS_ALLOWLIST` (`'selected_field'` vs `'field'`, `user_custom_fields`, `pinned_fields`, `notif_*_enabled`), keeping all credentials, quota ledgers, `local_gpu_url`, caches, and daily transient counters strictly excluded. *(Whether `'ai_chat_mode'` should be included or left device-local remains explicitly flagged as an unresolved policy question for the PO.)*
+  2. Verify post-restore reload of `useFieldStore` and notification synchronization (`syncAllSmartNotifications()`).
+  3. Reproduce/test `ConversationScreen.handleSaveTerm()` and `AiChatScreen.handleSaveToVocab()` `useVocabularyStore` refresh behavior first — **only** apply a fix if a deterministic test proves a genuine stale-state or consistency defect.
+- **Constraints:** Preserve SQLite `user_version = 3` and the 6-tab React Navigation layout.
+
+## Decision 2 — Package 5 Evidence & Harness Corrections
+- **Approved Stage D Corrections (Completed Now on `docs/daidai-development-evidence`):**
+  1. Corrected [`Package_5_AI_Evaluation_Protocol.md`](../testing/Package_5_AI_Evaluation_Protocol.md) case counts to match `eval/taiwan_cases.json` (`3` context, `2` flash, `1` reasoning, `1` roleplay, `2` guardrail = `9` total).
+  2. Corrected [`Package_5_Backup_Format.md`](../testing/Package_5_Backup_Format.md) and [`Package_5_Report.md`](../implementation/Package_5_Report.md) to state the actual implemented `7`-key `APP_SETTINGS_ALLOWLIST` in `5f88386` alongside the audited intended policy (`FND-01`).
+  3. Updated [`SETUP.md`](../../../SETUP.md) on `docs/daidai-development-evidence` to reflect the verified BYOK SecureStore + `x-goog-api-key` + optional Bearer-authenticated Local GPU Server architecture (with `cloudflare-worker/` dormant and native builds deferred). *(Note: syncing `SETUP.md` on the code branch is deferred to the execution phase so the code branch remains untouched during Stage D.)*
+- **Approved Execution-Phase Harness Enhancement:** Enhance `scripts/run-ai-eval.ts` to assert `must_preserve_tokens` and `expected_mode` cleanly and explicitly label offline dry-run structural checks separately from live model-quality validation.
+
+## Decision 3 — Live Gemini Testing (`SIT-LIVE-01`): Option A (Deferred, Zero Credentials Now)
+- `SIT-LIVE-01` is **NOT AUTHORIZED** for Stage D or the upcoming offline core test execution phase.
+- Status locked as: **`NOT RUN — DEFERRED — WAITING FOR PO AUTHORIZATION / TEST CREDENTIAL`**.
+- All approved Stage E offline core tests (`SIT-01` through `SIT-08`) must operate strictly offline/locally with zero real Gemini credentials or external charges.
+- **Historical Secret Advisory:** Historical `.env` commits (`287cf20`, `f1f2370`, `84880e2`) remain in Git history; PO should revoke/rotate any still-active October 2026 keys in Google AI Studio without rewriting Git history.
+
+## Decision 4 — Stage D Stop Point & Execution Gate
+- **Approved Scope Summary:** `SIT-01` through `SIT-08` (`P0–P2` offline/local integration core) approved as baseline; `SIT-LIVE-01` and `DEV-01`..`DEV-04` (native IPA/APK builds + hardware tests) remain deferred.
+- **Mandatory Stop Rule:** After committing Stage D documentation to `docs/daidai-development-evidence`, stop immediately and await an explicit separate authorization from the PO before editing code, writing new test suites, or executing tests.

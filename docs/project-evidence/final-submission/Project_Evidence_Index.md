@@ -13,6 +13,17 @@ Central traceability directory linking the public archival proposal, architectur
 | **Package 4** | [Package_4_Prompt.md](../prompts/Package_4_Prompt.md) *(exact verbatim)* | [DaiDai_2.0_Final_Blueprint.md](../architecture/DaiDai_2.0_Final_Blueprint.md) & [WP_to_Package_Mapping.md](../architecture/WP_to_Package_Mapping.md) | [Package_4_Report.md](../implementation/Package_4_Report.md) | [Package_4_Test_Report.md](../testing/Package_4_Test_Report.md) & [Package_4_Audio_Benchmark_Protocol.md](../testing/Package_4_Audio_Benchmark_Protocol.md) | [Package_4/](../screenshots/Package_4/README.md) | `feature/package-4-speech-conversation` | [`ee85b329e0ddd40980cea511b68bc413bf8d6b4a`](https://github.com/Mincow271104/Daidai/commit/ee85b329e0ddd40980cea511b68bc413bf8d6b4a) | `PACKAGE 4 ACCEPTED BY PRODUCT OWNER — CODE/CI VERIFIED — PHYSICAL DEVICE AUDIO BENCHMARK DEFERRED` | `T-P4-07` physical-device audio benchmark & walkthrough (deferred post-Package 5) |
 | **Package 5** | [Package_5_Prompt.md](../prompts/Package_5_Prompt.md) *(exact verbatim)* | [DaiDai_2.0_Final_Blueprint.md](../architecture/DaiDai_2.0_Final_Blueprint.md) & [WP_to_Package_Mapping.md](../architecture/WP_to_Package_Mapping.md) | [Package_5_Report.md](../implementation/Package_5_Report.md) | [Package_5_Test_Report.md](../testing/Package_5_Test_Report.md), [Package_5_Backup_Format.md](../testing/Package_5_Backup_Format.md) & [Package_5_AI_Evaluation_Protocol.md](../testing/Package_5_AI_Evaluation_Protocol.md) | [Package_5/](../screenshots/Package_5/README.md) | `feature/package-5-analytics-backup-evaluation` | [`5f88386723f0d8c75bd736e2d99687e9b0c5af93`](https://github.com/Mincow271104/Daidai/commit/5f88386723f0d8c75bd736e2d99687e9b0c5af93) | `PACKAGE 5 IMPLEMENTED — ANALYTICS/BACKUP/PRONUNCIATION HISTORY/AI EVALUATION TOOLING VERIFIED — NATIVE BUILDS AND PHYSICAL DEVICE TESTING DEFERRED — AWAITING PRODUCT OWNER ACCEPTANCE` | `T-P5-08` (`--live` eval) & `T-P5-09` physical-device walkthrough + consolidated UX polish & native builds |
 
+## System Integration & Full Regression Testing (Pre-Global UX Polish)
+
+- **Current Gate:** `STAGE D COMPLETE — WAITING FOR PO AUTHORIZATION. NO TEST IMPLEMENTATION OR EXECUTION STARTED.`
+- **Code Baseline Evaluated:** `feature/package-5-analytics-backup-evaluation` @ [`5f88386723f0d8c75bd736e2d99687e9b0c5af93`](https://github.com/Mincow271104/Daidai/commit/5f88386723f0d8c75bd736e2d99687e9b0c5af93)
+- **Stage D Scope & Evidence Documents:**
+  - Strategy: [System_Integration_Test_Strategy.md](../testing/System_Integration_Test_Strategy.md)
+  - Scenario Matrix (`SIT-01`–`SIT-08`, deferred `SIT-LIVE-01` & `DEV-01`–`DEV-04`): [System_Integration_Test_Matrix.md](../testing/System_Integration_Test_Matrix.md)
+  - Feature Inventory & Interaction Map: [Feature_Inventory_and_Relationship_Map.md](../architecture/Feature_Inventory_and_Relationship_Map.md)
+  - Findings, `app_settings` Classification & Risk Register: [Integration_Findings_and_Risk_Register.md](../testing/Integration_Findings_and_Risk_Register.md)
+  - Approved Scope Decisions: [System_Integration_Scope_Decisions.md](../decisions/System_Integration_Scope_Decisions.md)
+
 ## Branch Traceability
 
 - **Evidence Branch:** `docs/daidai-development-evidence`

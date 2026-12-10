@@ -5,13 +5,15 @@
 
 ---
 
-## 1. Case Categories in `eval/taiwan_cases.json`
+## 1. Case Categories in `eval/taiwan_cases.json` (9 Total Synthetic Cases)
 
-1. `context_cases` (3 cases preserved verbatim from Package 4): Context-window follow-up resolution (`2`-turn / `5`-minute TTL) and polite/casual register checks.
-2. `flash_cases` (4 cases): Fast Taiwanese Mandarin term/phrase translation (`金融卡`, `捷運`, `LINE Pay`, `微糖少冰`) with expected code-switching preservation.
-3. `reasoning_cases` (2 cases): Deeper Taiwanese vs. Mainland usage explanations (`金融卡 vs 銀行卡`, `捷運 vs 地鐵`).
-4. `roleplay_cases` (2 cases): Situational Taiwan roleplay turns (`convenience_store`, `rental_housing`).
-5. `guardrail_cases` (4 cases): Guardrail boundary tests covering Simplified Chinese warning detection, safe S2T normalization, and English code-switching preservation (`LINE Pay`, `Slack`, `API`).
+1. `cases` (`context_cases`, **3 cases** preserved verbatim from Package 4): Context-window follow-up resolution (`2`-turn / `5`-minute TTL) verified against local heuristics (`isContextDependentUtterance`, `selectEligibleContextTurns`).
+2. `flash_cases` (**2 cases**): `flash_code_switch_pay` (expected token `LINE Pay`) and `flash_zero_bloat_culture` (`allow_empty_tw: true`).
+3. `reasoning_cases` (**1 case**): `reasoning_slack_quote` (expected tokens `Slack`, `API`).
+4. `roleplay_cases` (**1 case**): `roleplay_convenience_store` (`7-Eleven` EasyCard + carrier barcode scenario).
+5. `guardrail_cases` (**2 cases**): `guard_simplified_warning` and `guard_valid_tw_codeswitch` covering Simplified detection, Mainland lexical warnings, and `LINE Pay` preservation.
+
+*(Note from System Integration Stage D review: In code baseline `5f88386`, `scripts/run-ai-eval.ts` `--dry-run` validates local context/guardrail heuristics plus synthetic literal JSON shapes rather than production translation prompts, and `must_preserve_tokens`/`expected_mode` assertions are scheduled to be added in the approved System Integration test execution phase.)*
 
 ## 2. Execution Modes
 
