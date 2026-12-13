@@ -18,4 +18,5 @@ This directory stores the academic development evidence, architecture blueprint,
 - `screenshots/` — Real application and AI prompt/result screenshots captured per package (no synthetic placeholders).
 - `decisions/` — Key architectural decisions approved by the project owner and advisor.
 - `bilingual-audit/` — Bilingual (`vi` + `en`) audit, architecture decisions, implementation/test reports, and hardening records (`B1`, `B2`, `B3`, and `B3 Final Hardening`).
+- `cloud-only-audio-optimization/` — Cloud-Only Gemini audio pipeline cutover audit, official Google API/model compatibility matrix, benchmark protocol/results (`BLOCKED` pending live key + human samples), implementation report, PO device QA checklist, issue register, and AI assistance disclosure.
 - `final-submission/` — Central traceability index (`Project_Evidence_Index.md`) and English presentation evidence plan (`ENGLISH_PRESENTATION_EVIDENCE_PLAN.md`).
