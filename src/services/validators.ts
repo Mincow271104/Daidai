@@ -112,3 +112,107 @@ export function validateDialogueTurnResponse(turn: unknown): ValidationOutcome {
   }
   return { valid: errors.length === 0, errors, data: errors.length === 0 ? t : undefined };
 }
+
+export function validateAnalysisResult(
+  payload: unknown,
+  options?: { expectedSpeech?: boolean }
+): ValidationOutcome {
+  if (!payload || typeof payload !== 'object') {
+    return { valid: false, errors: ['analysis_must_be_object'] };
+  }
+  const p = payload as Record<string, unknown>;
+  const errors: string[] = [];
+  const expectedSpeech = options?.expectedSpeech !== false;
+
+  if (typeof p.transcribed_text !== 'string') {
+    errors.push('invalid_transcribed_text_type');
+  } else if (expectedSpeech && p.transcribed_text.trim().length === 0) {
+    errors.push('missing_transcribed_text');
+  } else if (!expectedSpeech && p.transcribed_text.trim().length > 0) {
+    errors.push('unexpected_speech_on_silence_control');
+  }
+
+  if (!Array.isArray(p.items)) {
+    errors.push('items_must_be_array');
+  } else if (expectedSpeech && p.items.length === 0) {
+    errors.push('items_must_not_be_empty');
+  } else if (!expectedSpeech && p.items.length > 0) {
+    errors.push('unexpected_items_on_silence_control');
+  } else {
+    for (let i = 0; i < p.items.length; i++) {
+      const item = p.items[i] as Record<string, unknown> | null;
+      if (!item || typeof item !== 'object') {
+        errors.push(`item_${i}_not_object`);
+        continue;
+      }
+      if (!isNonEmptyString(item.sentence_en)) errors.push(`item_${i}_missing_sentence_en`);
+      if (!isNonEmptyString(item.sentence_tw)) errors.push(`item_${i}_missing_sentence_tw`);
+      if (typeof item.pinyin !== 'string' || /[\u4e00-\u9fa5]/.test(item.pinyin)) {
+        errors.push(`item_${i}_invalid_pinyin`);
+      }
+      if (!isNonEmptyString(item.vi)) errors.push(`item_${i}_missing_vi`);
+      if (!isNonEmptyString(item.topic)) errors.push(`item_${i}_missing_topic`);
+      if (!Array.isArray(item.chunks) || item.chunks.some((c) => !isNonEmptyString(c))) {
+        errors.push(`item_${i}_invalid_chunks`);
+      }
+      if (!Array.isArray(item.terms)) {
+        errors.push(`item_${i}_terms_must_be_array`);
+      } else {
+        for (let j = 0; j < item.terms.length; j++) {
+          const tv = validateVocabTerm(item.terms[j]);
+          if (!tv.valid) {
+            errors.push(`item_${i}_term_${j}:${tv.errors.join(',')}`);
+          }
+        }
+      }
+    }
+  }
+
+  return { valid: errors.length === 0, errors, data: errors.length === 0 ? p : undefined };
+}
+
+export function validateConversationTranslationContract(
+  payload: unknown,
+  options?: { sender?: 'me' | 'partner'; lang?: 'vi' | 'en'; expectedSpeech?: boolean }
+): ValidationOutcome {
+  const base = validateTranslationResponse(payload);
+  const errors = [...base.errors];
+  if (!payload || typeof payload !== 'object') {
+    return { valid: false, errors };
+  }
+  const p = payload as Record<string, unknown>;
+  const expectedSpeech = options?.expectedSpeech !== false;
+
+  if (typeof p.spoken_text !== 'string') {
+    errors.push('invalid_spoken_text_type');
+  } else if (expectedSpeech && p.spoken_text.trim().length === 0) {
+    errors.push('missing_spoken_text');
+  }
+
+  if (typeof p.pinyin === 'string' && /[\u4e00-\u9fa5]/.test(p.pinyin)) {
+    errors.push('pinyin_contains_cjk');
+  }
+
+  if (options?.lang === 'en') {
+    if (!isNonEmptyString(p.translation_en) && !isNonEmptyString(p.translation_vi)) {
+      errors.push('missing_english_or_vietnamese_gloss');
+    }
+  } else if (!isNonEmptyString(p.translation_vi)) {
+    errors.push('missing_vietnamese_gloss');
+  }
+
+  if (Array.isArray(p.chunks)) {
+    if (p.chunks.some((c) => !isNonEmptyString(c))) {
+      errors.push('chunks_contain_empty_element');
+    } else if (isNonEmptyString(p.translation_tw)) {
+      const cleanCjk = (s: string) => s.replace(/[^\u4e00-\u9fffA-Za-z0-9]/g, '').toLowerCase();
+      const joined = cleanCjk(p.chunks.map(String).join(''));
+      const target = cleanCjk(p.translation_tw);
+      if (joined && target && joined !== target) {
+        errors.push('chunks_mismatch_translation_tw');
+      }
+    }
+  }
+
+  return { valid: errors.length === 0, errors, data: errors.length === 0 ? p : undefined };
+}

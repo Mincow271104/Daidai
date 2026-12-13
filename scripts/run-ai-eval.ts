@@ -506,7 +506,7 @@ if (typeof require !== 'undefined' && (require as any).main === module) {
       console.log(JSON.stringify({ mode: summary.mode, attempted: summary.attempted, passed: summary.passed, failed: summary.failed }));
     })
     .catch((err) => {
-      console.error(err?.message || err);
+      console.error((err as any)?.code || 'AI_EVAL_FAILED');
       process.exit(1);
     });
 }

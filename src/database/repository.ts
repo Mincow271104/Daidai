@@ -1081,13 +1081,69 @@ export async function setBgEnrichmentEnabled(enabled: boolean): Promise<void> {
   await setSetting('conversation_bg_enrichment_enabled', enabled ? '1' : '0');
 }
 
-export async function getCloudAudioDisclosureAccepted(): Promise<boolean> {
-  const val = await getSetting('cloud_audio_disclosure_accepted');
-  return val === '1';
+export const CLOUD_AUDIO_DISCLOSURE_VERSION = '2026-12-13.v1';
+const CLOUD_AUDIO_LEGACY_EQUIVALENT_VERSION = '2026-12-13.v1';
+
+export interface CloudAudioDisclosureStatus {
+  accepted: boolean;
+  version: string | null;
+  acceptedAt: number | null;
 }
 
-export async function setCloudAudioDisclosureAccepted(accepted: boolean): Promise<void> {
-  await setSetting('cloud_audio_disclosure_accepted', accepted ? '1' : '0');
+export async function getCloudAudioDisclosureStatus(
+  expectedVersion: string = CLOUD_AUDIO_DISCLOSURE_VERSION
+): Promise<CloudAudioDisclosureStatus> {
+  const [versionVal, legacyVal, acceptedAtVal] = await Promise.all([
+    getSetting('cloud_audio_disclosure_version'),
+    getSetting('cloud_audio_disclosure_accepted'),
+    getSetting('cloud_audio_disclosure_accepted_at'),
+  ]);
+  const parsedAt = acceptedAtVal && /^\d+$/.test(acceptedAtVal) ? Number(acceptedAtVal) : null;
+
+  if (versionVal && versionVal === expectedVersion) {
+    return { accepted: true, version: versionVal, acceptedAt: parsedAt };
+  }
+
+  // Backward compatibility: migrate legacy boolean '1' ONLY to the equivalent v1 version.
+  if (!versionVal && legacyVal === '1' && expectedVersion === CLOUD_AUDIO_LEGACY_EQUIVALENT_VERSION) {
+    try {
+      await setSetting('cloud_audio_disclosure_version', CLOUD_AUDIO_LEGACY_EQUIVALENT_VERSION);
+    } catch {
+      // Non-fatal; still treat as accepted for equivalent v1
+    }
+    return {
+      accepted: true,
+      version: CLOUD_AUDIO_LEGACY_EQUIVALENT_VERSION,
+      acceptedAt: parsedAt,
+    };
+  }
+
+  return {
+    accepted: false,
+    version: versionVal || null,
+    acceptedAt: parsedAt,
+  };
+}
+
+export async function getCloudAudioDisclosureAccepted(
+  expectedVersion: string = CLOUD_AUDIO_DISCLOSURE_VERSION
+): Promise<boolean> {
+  const status = await getCloudAudioDisclosureStatus(expectedVersion);
+  return status.accepted;
+}
+
+export async function setCloudAudioDisclosureAccepted(
+  accepted: boolean,
+  version: string = CLOUD_AUDIO_DISCLOSURE_VERSION
+): Promise<void> {
+  if (accepted) {
+    await setSetting('cloud_audio_disclosure_accepted', '1');
+    await setSetting('cloud_audio_disclosure_version', version);
+    await setSetting('cloud_audio_disclosure_accepted_at', String(Date.now()));
+  } else {
+    await setSetting('cloud_audio_disclosure_accepted', '0');
+    await setSetting('cloud_audio_disclosure_version', '');
+  }
 }
 
 export async function getAutoSpeakSetting(): Promise<boolean> {

@@ -89,33 +89,159 @@ export function generateOpaqueTurnId(): string {
   return `turn_${Date.now().toString(36)}_${turnCounter.toString(36)}_${rand}`;
 }
 
-/**
- * Redact API keys, Bearer tokens, URLs, local file URIs, and overly long text
- * from error messages before logging or diagnostics display.
- */
-export function sanitizeErrorForLog(err: unknown, maxLen: number = 96): string {
-  let raw = '';
-  if (err && typeof err === 'object') {
-    const e = err as { code?: unknown; name?: unknown; status?: unknown; message?: unknown };
-    const code = typeof e.code === 'string' ? e.code.trim() : '';
-    const status = typeof e.status === 'number' ? `HTTP_${e.status}` : '';
-    const name = typeof e.name === 'string' && e.name !== 'Error' ? e.name.trim() : '';
-    const msg = typeof e.message === 'string' ? e.message : '';
-    raw = [code || name, status, msg].filter(Boolean).join(': ') || 'UNKNOWN_ERROR';
-  } else if (typeof err === 'string') {
-    raw = err;
-  } else {
-    raw = 'UNKNOWN_ERROR';
-  }
+const ALLOWLISTED_TASKS = new Set<DiagnosticTaskLabel>([
+  'audio_stt_baseline',
+  'audio_translation_baseline',
+  'audio_study_single_call',
+  'audio_conversation_single_call',
+  'background_enrichment',
+  'ai_chat_voice_stt',
+  'text_analysis',
+  'text_translation',
+  'ai_chat',
+  'other',
+]);
 
-  return raw
-    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]')
-    .replace(/Bearer\s+[A-Za-z0-9._~+/-]{6,}/gi, 'Bearer [REDACTED]')
-    .replace(/([?&](?:key|token|auth|api_key)=)[^&\s]+/gi, '$1[REDACTED]')
-    .replace(/(?:file|content|https?):\/\/[^\s"'<>]+/gi, '[REDACTED_URI]')
-    .replace(/[\r\n]+/g, ' ')
-    .trim()
-    .slice(0, maxLen) || 'UNKNOWN_ERROR';
+const ALLOWLISTED_CACHE_SOURCES = new Set<DiagnosticCacheSource>([
+  'offline_phrasebook',
+  'exact_cache',
+  'none',
+]);
+
+const ALLOWLISTED_BG_STATES = new Set<DiagnosticBackgroundPassState>([
+  'off',
+  'skipped_one_call',
+  'scheduled',
+  'completed',
+  'failed',
+  'cancelled',
+]);
+
+const ALLOWLISTED_STT_SOURCES = new Set<string>(['gemini', 'offline', 'local', 'unknown']);
+
+const ALLOWLISTED_ERROR_CODES = new Set<string>([
+  'DEADLINE_EXCEEDED',
+  'REQUEST_ABORTED',
+  'API_MISSING_KEY',
+  'SECURESTORE_UNAVAILABLE',
+  'NETWORK_OFFLINE',
+  'MODELS_BUSY',
+  'HTTP_400',
+  'HTTP_401',
+  'HTTP_403',
+  'HTTP_429_BILLING',
+  'HTTP_429_QUOTA',
+  'INVALID_AI_CHAT_RESPONSE',
+  'INVALID_TRANSLATION_RESPONSE',
+  'NO_SPEECH_DETECTED',
+  'EMPTY_INPUT',
+  'AI_CHAT_ERROR',
+  'REC_PERMISSION_DENIED',
+  'REC_START_FAILED',
+  'REC_STOP_FAILED',
+  'REC_TOO_SHORT',
+  'REC_FILE_MISSING',
+  'REC_FILE_EMPTY',
+  'REC_PREPARATION_FAILED',
+  'REC_MEDIA_RESET',
+  'REC_INACTIVE',
+  'JSON_PARSE_ERROR',
+  'UNKNOWN_ERROR',
+]);
+
+const ALLOWLISTED_ERROR_NAMES = new Set<string>([
+  'AbortError',
+  'TypeError',
+  'SyntaxError',
+  'RangeError',
+  'TimeoutError',
+]);
+
+const ALLOWLISTED_ERROR_CATEGORIES = new Set<string>([
+  'aborted',
+  'deadline_exceeded',
+  'network_failure',
+  'http_429_short_lived_rpm',
+  'http_429_project_wide',
+  'http_429_billing_or_tier',
+  'http_429_ambiguous',
+  'vocab_term_validation',
+  'parse_error',
+  'unknown_error',
+]);
+
+const ALLOWLISTED_GUARDRAIL_WARNINGS = new Set<string>([
+  'tw_contains_possible_simplified_characters',
+  'natural_tw_contains_possible_simplified_characters',
+  'missing_pinyin_for_chinese_output',
+  'missing_natural_pinyin_for_chinese_output',
+  'pinyin_syllable_count_heuristic_mismatch',
+  'mainland_lexical_ruanjian_prefer_ruanti',
+  'mainland_lexical_chongdianbao_prefer_xingdongdianyuan',
+  'mainland_lexical_youpan_prefer_suishendie',
+  'mainland_lexical_gongjiao_prefer_gongche',
+  'mainland_lexical_dache_prefer_dajichengche',
+  'mainland_lexical_shipin_prefer_yingpian',
+  'mainland_lexical_xinxi_prefer_xunxi',
+  'mainland_lexical_yinhangka_prefer_jinrongka_or_tikuanka',
+]);
+
+const SAFE_MODEL_ID_RE = /^(?:gemini-[a-z0-9._-]{1,48}|offline_phrasebook|exact_cache|discovery|exhausted|unknown)$/i;
+const SAFE_TURN_ID_RE = /^turn_[a-z0-9_]{4,32}$/i;
+
+function allowlistModel(value: unknown): string {
+  const s = boundSafeCode(value, 64);
+  return SAFE_MODEL_ID_RE.test(s) ? s : 'unknown';
+}
+
+function allowlistErrorCategory(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const s = boundSafeCode(value, 64);
+  if (ALLOWLISTED_ERROR_CATEGORIES.has(s) || /^http_\d{3}$/.test(s)) {
+    return s;
+  }
+  return sanitizeErrorForLog(s);
+}
+
+/**
+ * Strict allowlist error sanitizer for logs and diagnostics.
+ * Emits ONLY known internal error codes, HTTP status codes, or fixed error names.
+ * Never preserves arbitrary Error.message text, raw strings, URLs, URIs, or secrets.
+ */
+export function sanitizeErrorForLog(err: unknown): string {
+  if (err && typeof err === 'object') {
+    const e = err as { code?: unknown; name?: unknown; status?: unknown };
+    const parts: string[] = [];
+    if (typeof e.code === 'string') {
+      const code = e.code.trim();
+      if (ALLOWLISTED_ERROR_CODES.has(code) || /^HTTP_\d{3}$/.test(code)) {
+        parts.push(code);
+      }
+    }
+    if (typeof e.status === 'number' && Number.isInteger(e.status) && e.status >= 100 && e.status <= 599) {
+      const statusTag = `HTTP_${e.status}`;
+      if (!parts.includes(statusTag)) {
+        parts.push(statusTag);
+      }
+    }
+    if (parts.length > 0) {
+      return parts.join(':');
+    }
+    if (typeof e.name === 'string') {
+      const name = e.name.trim();
+      if (ALLOWLISTED_ERROR_NAMES.has(name)) {
+        return name;
+      }
+    }
+    return 'UNKNOWN_ERROR';
+  }
+  if (typeof err === 'string') {
+    const s = err.trim();
+    if (ALLOWLISTED_ERROR_CODES.has(s) || ALLOWLISTED_ERROR_CATEGORIES.has(s) || /^HTTP_\d{3}$/i.test(s)) {
+      return s;
+    }
+  }
+  return 'UNKNOWN_ERROR';
 }
 
 const ALLOWED_STAGE_KEYS: (keyof DiagnosticStageSpans)[] = [
@@ -179,33 +305,40 @@ function sanitizeUsage(raw?: DiagnosticUsageMetadata): DiagnosticUsageMetadata |
 export function appendDiagnostic(entry: DiagnosticEntry): void {
   const sanitized: DiagnosticEntry = {
     timestamp: Number(entry.timestamp) || Date.now(),
-    turnId: entry.turnId ? boundSafeCode(entry.turnId, 36) : undefined,
-    logicalCallCount: Number(entry.logicalCallCount) || 0,
-    httpAttemptCount: Number(entry.httpAttemptCount) || 0,
+    turnId: entry.turnId && SAFE_TURN_ID_RE.test(String(entry.turnId)) ? String(entry.turnId) : undefined,
+    logicalCallCount: nonNegInt(entry.logicalCallCount) ?? 0,
+    httpAttemptCount: nonNegInt(entry.httpAttemptCount) ?? 0,
     generateContentAttempts: nonNegInt(entry.generateContentAttempts),
     discoveryRequests: nonNegInt(entry.discoveryRequests),
-    retryCount: Number(entry.retryCount) || 0,
+    retryCount: nonNegInt(entry.retryCount) ?? 0,
     fallbackCount: nonNegInt(entry.fallbackCount),
-    model: boundSafeCode(entry.model || 'unknown', 64),
-    status: entry.status ?? null,
+    model: allowlistModel(entry.model),
+    status:
+      typeof entry.status === 'number' && Number.isInteger(entry.status) && entry.status >= 100 && entry.status <= 599
+        ? entry.status
+        : null,
     latencyMs: Math.max(0, Math.round(Number(entry.latencyMs) || 0)),
     cacheHit: Boolean(entry.cacheHit),
-    cacheSource: entry.cacheSource ? (boundSafeCode(entry.cacheSource, 24) as DiagnosticCacheSource) : undefined,
-    backgroundPass: entry.backgroundPass
-      ? (boundSafeCode(entry.backgroundPass, 24) as DiagnosticBackgroundPassState)
-      : undefined,
+    cacheSource: entry.cacheSource && ALLOWLISTED_CACHE_SOURCES.has(entry.cacheSource) ? entry.cacheSource : undefined,
+    backgroundPass:
+      entry.backgroundPass && ALLOWLISTED_BG_STATES.has(entry.backgroundPass)
+        ? entry.backgroundPass
+        : undefined,
     deadlineBudgetMs: nonNegInt(entry.deadlineBudgetMs),
     deadlineRemainingMs: nonNegInt(entry.deadlineRemainingMs),
-    sttSource: entry.sttSource ? boundSafeCode(entry.sttSource, 32) : undefined,
-    task: entry.task ? (boundSafeCode(entry.task, 40) as DiagnosticTaskLabel) : undefined,
+    sttSource: entry.sttSource && ALLOWLISTED_STT_SOURCES.has(entry.sttSource) ? entry.sttSource : undefined,
+    task: entry.task && ALLOWLISTED_TASKS.has(entry.task) ? entry.task : undefined,
     audioDurationMs: nonNegInt(entry.audioDurationMs),
     audioApproxBytes: nonNegInt(entry.audioApproxBytes),
     stages: sanitizeStages(entry.stages),
     usageMetadata: sanitizeUsage(entry.usageMetadata),
     guardrailWarnings: Array.isArray(entry.guardrailWarnings)
-      ? entry.guardrailWarnings.slice(0, 10).map((w) => boundSafeCode(w, 64)).filter(Boolean)
+      ? entry.guardrailWarnings
+          .slice(0, 10)
+          .map((w) => boundSafeCode(w, 64))
+          .filter((w) => ALLOWLISTED_GUARDRAIL_WARNINGS.has(w) || /^dropped_invalid_terms:\d+$/.test(w))
       : undefined,
-    errorCategory: entry.errorCategory ? sanitizeErrorForLog(entry.errorCategory, 64) : undefined,
+    errorCategory: allowlistErrorCategory(entry.errorCategory),
   };
 
   ringBuffer.push(sanitized);

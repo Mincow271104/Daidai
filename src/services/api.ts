@@ -167,7 +167,7 @@ export function ensureGeminiKeysInitialized(): Promise<void> {
       setCustomUserKeys(res.keys);
       await initializeQuotaLedger(res.keys).catch(() => {});
     })().catch((err) => {
-      console.warn('[Gemini] SecureStore initialization warning:', err?.message || err);
+      console.warn('[Gemini] SecureStore initialization warning:', sanitizeErrorForLog(err));
     });
   }
   return keyInitPromise;
@@ -1476,9 +1476,10 @@ async function callGemini<T>(
         }
         priorAttemptMsTotal += nowFn() - attemptStartedAt;
         throwIfAbortedOrExpired(model);
-        const msg = sanitizeErrorForLog(e);
-        lastError = `${model}: ${msg.slice(0, 80)}`;
-        if (msg.includes('Network request failed') || msg.includes('Failed to fetch')) {
+        const safeCode = sanitizeErrorForLog(e);
+        const rawMsg = typeof e?.message === 'string' ? e.message : '';
+        lastError = `${model}: ${safeCode}`;
+        if (rawMsg.includes('Network request failed') || rawMsg.includes('Failed to fetch')) {
           appendDiagnostic({
             ...diagBase(),
             model,
@@ -1496,7 +1497,7 @@ async function callGemini<T>(
             'NETWORK_OFFLINE'
           );
         }
-        console.warn(`[Gemini] Model ${model} gặp ngoại lệ (${msg}), đang đổi model...`);
+        console.warn(`[Gemini] Model ${model} gặp ngoại lệ (${safeCode}), đang đổi model...`);
       }
     }
 
@@ -1589,6 +1590,24 @@ async function audioUriToBase64(uri: string, reqLang: AppLanguage = 'vi') {
  * Nhận diện giọng nói thuần Gemini Cloud (không sử dụng Local GPU/Whisper).
  * Hỗ trợ tiếng Trung Phồn thể Đài Loan, tiếng Việt, tiếng Anh và code-switching.
  */
+function assertTurnNotExpiredOrAborted(
+  reqLang: AppLanguage,
+  deadlineAtMs: number | undefined,
+  nowFn: () => number,
+  signal?: AbortSignal
+): void {
+  if (signal?.aborted) {
+    throw taggedError(translate(reqLang, 'services.apiDeadlineExceeded'), 'REQUEST_ABORTED', {
+      nonRetryableGeminiError: true,
+    });
+  }
+  if (deadlineAtMs !== undefined && deadlineAtMs - nowFn() <= 0) {
+    throw taggedError(translate(reqLang, 'services.apiDeadlineExceeded'), 'DEADLINE_EXCEEDED', {
+      nonRetryableGeminiError: true,
+    });
+  }
+}
+
 export async function transcribeSpeech(
   uri: string,
   targetLang?: string,
@@ -1604,8 +1623,15 @@ export async function transcribeSpeech(
   }
 ): Promise<TranscribeResult | null> {
   const reqLang = snapshotLang(appLanguage);
+  const nowFn = options?.nowFn ?? Date.now;
+  const effectiveDeadline =
+    options?.deadlineAtMs ??
+    (options?.totalBudgetMs !== undefined ? nowFn() + options.totalBudgetMs : undefined);
+  assertTurnNotExpiredOrAborted(reqLang, effectiveDeadline, nowFn, options?.signal);
   await ensureGeminiKeysInitialized();
+  assertTurnNotExpiredOrAborted(reqLang, effectiveDeadline, nowFn, options?.signal);
   const { base64, mimeType, approxBytes, validationMs, encodingMs } = await audioUriToBase64(uri, reqLang);
+  assertTurnNotExpiredOrAborted(reqLang, effectiveDeadline, nowFn, options?.signal);
   if (!getActiveGeminiKey()) return null;
 
   try {
@@ -1964,7 +1990,13 @@ export async function processAudioOneCall(
   }
 ): Promise<AIAnalysisResult> {
   const reqLang = snapshotLang(appLanguage);
+  const nowFn = options?.nowFn ?? Date.now;
+  const effectiveDeadline =
+    options?.deadlineAtMs ??
+    (options?.totalBudgetMs !== undefined ? nowFn() + options.totalBudgetMs : undefined);
+  assertTurnNotExpiredOrAborted(reqLang, effectiveDeadline, nowFn, options?.signal);
   const { base64, mimeType, approxBytes, validationMs, encodingMs } = await audioUriToBase64(audioUri, reqLang);
+  assertTurnNotExpiredOrAborted(reqLang, effectiveDeadline, nowFn, options?.signal);
   const isShortAudio = typeof durationMs === 'number' && durationMs > 0 && durationMs <= 1800;
   const field = getField(fieldKey, undefined, reqLang);
 
@@ -2071,6 +2103,7 @@ export async function processAudio(
     totalBudgetMs?: number;
     signal?: AbortSignal;
     nowFn?: () => number;
+    bypassLocalShortcuts?: boolean;
   }
 ): Promise<AIAnalysisResult> {
   const reqLang = snapshotLang(appLanguage);
@@ -2093,7 +2126,9 @@ export async function processAudio(
   }
 
   const isShortAudio = typeof durationMs === 'number' && durationMs > 0 && durationMs <= 1800;
+  assertTurnNotExpiredOrAborted(reqLang, deadlineAtMs, nowFn, options?.signal);
   const { base64, mimeType, approxBytes, validationMs, encodingMs } = await audioUriToBase64(audioUri, reqLang);
+  assertTurnNotExpiredOrAborted(reqLang, deadlineAtMs, nowFn, options?.signal);
 
   // Bước 1: Phiên âm lời nói qua Gemini Cloud (`AUDIO_STT`)
   const speechRes = await callGemini<{ text: string; pinyin?: string }>(
@@ -2135,31 +2170,33 @@ export async function processAudio(
   }
 
   // Bước 2: Kiểm tra Offline Phrasebook 0-token trước khi gọi analyzeText
-  try {
-    const hasChinese = /[\u4e00-\u9fa5]/.test(spokenText);
-    const offline = hasChinese
-      ? await findOfflinePhraseChinese(spokenText)
-      : await findOfflinePhraseFuzzy(spokenText);
-    if (offline) {
-      return {
-        transcribed_text: spokenText,
-        items: [
-          {
-            sentence_en: offline.en || spokenText,
-            sentence_tw: offline.tw,
-            pinyin: offline.pinyin,
-            vi: offline.vi,
-            topic: offline.category,
-            chunks: [offline.tw],
-            terms: [],
-          },
-        ],
-        terms: [],
-        source: 'offline',
-      };
+  if (!options?.bypassLocalShortcuts) {
+    try {
+      const hasChinese = /[\u4e00-\u9fa5]/.test(spokenText);
+      const offline = hasChinese
+        ? await findOfflinePhraseChinese(spokenText)
+        : await findOfflinePhraseFuzzy(spokenText);
+      if (offline) {
+        return {
+          transcribed_text: spokenText,
+          items: [
+            {
+              sentence_en: offline.en || spokenText,
+              sentence_tw: offline.tw,
+              pinyin: offline.pinyin,
+              vi: offline.vi,
+              topic: offline.category,
+              chunks: [offline.tw],
+              terms: [],
+            },
+          ],
+          terms: [],
+          source: 'offline',
+        };
+      }
+    } catch {
+      // bỏ qua lỗi tra phrasebook
     }
-  } catch {
-    // bỏ qua lỗi tra phrasebook
   }
 
   // Phân tích ngữ nghĩa chuyên ngành bằng analyzeText (có cache SQLite, chuẩn hóa Phồn thể)
@@ -2876,6 +2913,7 @@ export async function translateInstantFirstPass(
     signal?: AbortSignal;
     nowFn?: () => number;
     backgroundPass?: DiagnosticBackgroundPassState;
+    bypassLocalShortcuts?: boolean;
   }
 ): Promise<InstantTranslationResult> {
   const reqLang = snapshotLang(options?.lang);
@@ -2895,7 +2933,7 @@ export async function translateInstantFirstPass(
   const contextFingerprint = usedContext ? buildContextFingerprint(eligibleContext) : 'none';
 
   // 1. Kiểm tra Offline Phrasebook hai chiều chỉ khi câu độc lập (không phụ thuộc ngữ cảnh)
-  if (!usedContext) {
+  if (!usedContext && !options?.bypassLocalShortcuts) {
     if (sender === 'me') {
       const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
       if (wordCount <= 3) {
@@ -3208,7 +3246,13 @@ export async function translateAudioTurnOneCall(
   }
 ): Promise<InstantTranslationResult> {
   const reqLang = snapshotLang(options?.lang);
+  const nowFn = options?.nowFn ?? Date.now;
+  const effectiveDeadline =
+    options?.deadlineAtMs ??
+    (options?.totalBudgetMs !== undefined ? nowFn() + options.totalBudgetMs : undefined);
+  assertTurnNotExpiredOrAborted(reqLang, effectiveDeadline, nowFn, options?.signal);
   const { base64, mimeType, approxBytes, validationMs, encodingMs } = await audioUriToBase64(audioUri, reqLang);
+  assertTurnNotExpiredOrAborted(reqLang, effectiveDeadline, nowFn, options?.signal);
 
   const field = getField(fieldKey, undefined, reqLang);
   const register: SpeechRegister = options?.register === 'casual' ? 'casual' : 'polite';

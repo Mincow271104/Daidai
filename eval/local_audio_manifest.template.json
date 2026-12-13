@@ -1,4 +1,22 @@
 {
-  "description": "Template for local consented human audio A/B evaluation manifest. Copy to eval/local_audio_manifest.json (gitignored) and add local audio recordings.",
-  "samples": []
+  "description": "Template for local consented human audio A/B evaluation manifest (>= 30 samples required for acceptance-quality live evaluation). Copy to eval/local_audio_manifest.json (gitignored).",
+  "samples": [
+    {
+      "id": "example_conv_01_DO_NOT_RUN_WITHOUT_REAL_FILE",
+      "audioPath": "eval/audio_samples/example_conv_01.m4a",
+      "sampleKind": "speech",
+      "pipeline": "conversation",
+      "sender": "me",
+      "fieldKey": "food",
+      "lang": "vi",
+      "durationMs": 2400,
+      "referenceTranscript": "tôi muốn hai ly trà sữa ít đá",
+      "referenceTw": "我要兩杯珍珠奶茶少冰",
+      "referenceVi": "Tôi muốn hai ly trà sữa ít đá",
+      "highRiskTags": ["numbers"],
+      "highRiskFacts": [
+        { "tag": "numbers", "expectedValue": "2 cups (兩杯)" }
+      ]
+    }
+  ]
 }

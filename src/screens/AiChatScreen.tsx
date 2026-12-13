@@ -175,7 +175,7 @@ export function AiChatScreen() {
         setCurrentSession((prev) => prev ?? list[0]);
       }
     } catch (e) {
-      console.warn('loadSessions error:', e);
+      console.warn('loadSessions error:', sanitizeErrorForLog(e));
     }
   }, []);
 
@@ -186,7 +186,7 @@ export function AiChatScreen() {
         setMessages(msgs);
       }
     } catch (e) {
-      console.warn('loadMessages error:', e);
+      console.warn('loadMessages error:', sanitizeErrorForLog(e));
     }
   }, []);
 
@@ -234,7 +234,7 @@ export function AiChatScreen() {
       await loadSessions();
       setHistoryModalVisible(false);
     } catch (e) {
-      console.warn('handleStartNewSession error:', e);
+      console.warn('handleStartNewSession error:', sanitizeErrorForLog(e));
     }
   };
 
@@ -254,7 +254,7 @@ export function AiChatScreen() {
         setCurrentSession(remaining.length > 0 ? remaining[0] : null);
       }
     } catch (e) {
-      console.warn('handleDeleteSession error:', e);
+      console.warn('handleDeleteSession error:', sanitizeErrorForLog(e));
     }
   };
 
@@ -400,7 +400,7 @@ export function AiChatScreen() {
         showToast(t('aiChat.positiveToast'));
       }
     } catch (e) {
-      console.warn('Feedback error:', e);
+      console.warn('Feedback error:', sanitizeErrorForLog(e));
     }
   };
 
@@ -453,7 +453,7 @@ export function AiChatScreen() {
       setFeedbackTargetMessage(null);
       showToast(t('aiChat.feedbackSavedToast'));
     } catch (e) {
-      console.warn('Submit feedback error:', e);
+      console.warn('Submit feedback error:', sanitizeErrorForLog(e));
     }
   };
 
@@ -500,7 +500,7 @@ export function AiChatScreen() {
       useVocabularyStore.getState().loadStats().catch(() => {});
       showToast(t('aiChat.savedToVocabToast'));
     } catch (e) {
-      console.warn('Save to vocab error:', e);
+      console.warn('Save to vocab error:', sanitizeErrorForLog(e));
     }
   };
 

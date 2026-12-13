@@ -39,6 +39,7 @@ execFileSync(
     'src/utils/vocabNormalize.ts',
     'src/utils/recorderLifecycle.ts',
     'src/utils/recorderController.ts',
+    'src/utils/cloudAudioDisclosureController.ts',
     'src/database/migrations.ts',
     'src/database/dueQueries.ts',
     'src/database/repository.ts',
@@ -133,6 +134,7 @@ const { runMigrations } = req(path.join(srcOut, 'database', 'migrations.js'));
 const repo = req(path.join(srcOut, 'database', 'repository.js'));
 const secureKeys = req(path.join(srcOut, 'services', 'secureKeys.js'));
 const diag = req(path.join(srcOut, 'services', 'diagnostics.js'));
+const validators = req(path.join(srcOut, 'services', 'validators.js'));
 const transport = req(path.join(srcOut, 'services', 'geminiTransport.js'));
 const modelCap = req(path.join(srcOut, 'services', 'modelCapabilities.js'));
 const quota = req(path.join(srcOut, 'services', 'quotaTracker.js'));
@@ -140,6 +142,7 @@ const api = req(path.join(srcOut, 'services', 'api.js'));
 const guardrails = req(path.join(srcOut, 'services', 'guardrails.js'));
 const recorderLifecycle = req(path.join(srcOut, 'utils', 'recorderLifecycle.js'));
 const { createRecorderController } = req(path.join(srcOut, 'utils', 'recorderController.js'));
+const { createCloudAudioDisclosureController } = req(path.join(srcOut, 'utils', 'cloudAudioDisclosureController.js'));
 const benchmark = req(path.join(outDir, 'scripts', 'benchmark-audio-pipeline.js'));
 
 function makeAdapter(sqlite) {
@@ -1034,15 +1037,279 @@ test('Hardening §5: Executable A/B benchmark runner executes real pipeline with
     });
 
     assert.equal(report.mode, 'EXECUTABLE_MOCK_HARNESS');
+    assert.equal(report.acceptanceGate, 'MOCKED_DEVELOPMENT_ONLY');
+    assert.equal(report.humanReviewStatus, 'NOT_REVIEWED');
     assert.equal(report.summary.A_two_stage_baseline.count, 1);
     assert.equal(report.summary.B_one_call_candidate.count, 1);
     assert.equal(report.summary.A_two_stage_baseline.avgGenerateContentAttempts, 2);
     assert.equal(report.summary.B_one_call_candidate.avgGenerateContentAttempts, 1);
     assert.equal(report.summary.A_two_stage_baseline.meanCer, 0);
     assert.equal(report.summary.B_one_call_candidate.meanCer, 0);
+    assert.equal(report.rows[0].translationTwCer, 0);
+    assert.equal(report.rows[0].translationViWer, null);
+    assert.ok(report.rows[0].pairOrder === 'A_then_B' || report.rows[0].pairOrder === 'B_then_A');
+    assert.equal(report.rows[0].executionPosition, 1);
+    assert.equal(report.rows[1].executionPosition, 2);
     assert.ok(fs.existsSync(outJson));
     assert.ok(fs.existsSync(outJson.replace(/\.json$/, '.md')));
+    const writtenJson = fs.readFileSync(outJson, 'utf8');
+    assert.equal(writtenJson.includes(wavPath), false, 'Report must not contain raw audio path');
+    assert.equal(writtenJson.includes('tôi muốn gọi trà sữa trân châu'), false, 'Report must not contain raw transcript');
+    assert.equal(writtenJson.includes('AIzaSy'), false, 'Report must not contain API key');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Corrections §B5: Strict allowlist drops arbitrary Error.message, plain strings, nested objects & prompt sentinels', async () => {
+  await setupEnv(['AIzaSyPRIVATE_API_SECRET_SENTINEL_1234567890']);
+  const PRIVATE_PROMPT = 'PRIVATE_PROMPT_SENTINEL_9911';
+  const PRIVATE_TRANSCRIPT = 'PRIVATE_TRANSCRIPT_SENTINEL_8822';
+  const PRIVATE_TRANSLATION = 'PRIVATE_TRANSLATION_SENTINEL_7733';
+  const PRIVATE_URI = 'file:///private/PRIVATE_AUDIO_URI_SENTINEL_6644.m4a';
+
+  // 1. Arbitrary Error.message is dropped completely (not merely regex-redacted)
+  assert.equal(
+    diag.sanitizeErrorForLog(new Error(`Prompt failed: ${PRIVATE_PROMPT} ${PRIVATE_TRANSCRIPT} ${PRIVATE_TRANSLATION}`)),
+    'UNKNOWN_ERROR'
+  );
+  // 2. Plain string rejection is dropped
+  assert.equal(diag.sanitizeErrorForLog(`Raw rejection ${PRIVATE_URI} Bearer secret_token_123`), 'UNKNOWN_ERROR');
+  // 3. Nested object with arbitrary message is dropped
+  assert.equal(diag.sanitizeErrorForLog({ message: PRIVATE_PROMPT, nested: { body: PRIVATE_TRANSLATION } }), 'UNKNOWN_ERROR');
+  // 4. Known error code + numeric HTTP status are preserved safely without message text
+  const codedErr = Object.assign(new Error(`Secret leak ${PRIVATE_PROMPT}`), { code: 'DEADLINE_EXCEEDED', status: 504 });
+  assert.equal(diag.sanitizeErrorForLog(codedErr), 'DEADLINE_EXCEEDED:HTTP_504');
+
+  // 5. appendDiagnostic allowlists task, model, guardrailWarnings, errorCategory, turnId
+  diag.clearDiagnostics();
+  diag.appendDiagnostic({
+    timestamp: Date.now(),
+    turnId: 'evil_turn_with_secret_' + PRIVATE_PROMPT,
+    logicalCallCount: 1,
+    httpAttemptCount: 1,
+    retryCount: 0,
+    model: `bad_model_${PRIVATE_PROMPT}`,
+    status: 500,
+    latencyMs: 50,
+    cacheHit: false,
+    task: 'evil_task',
+    guardrailWarnings: ['tw_contains_possible_simplified_characters', `echo_${PRIVATE_TRANSCRIPT}`],
+    errorCategory: `provider_body:${PRIVATE_TRANSLATION}`,
+  });
+  const entry = diag.getDiagnostics()[0];
+  assert.equal(entry.turnId, undefined);
+  assert.equal(entry.model, 'unknown');
+  assert.equal(entry.task, undefined);
+  assert.deepEqual(entry.guardrailWarnings, ['tw_contains_possible_simplified_characters']);
+  assert.equal(entry.errorCategory, 'UNKNOWN_ERROR');
+  const report = diag.formatDiagnosticsReport();
+  for (const s of [PRIVATE_PROMPT, PRIVATE_TRANSCRIPT, PRIVATE_TRANSLATION, PRIVATE_URI]) {
+    assert.equal(report.includes(s), false);
+  }
+});
+
+test('Corrections §C: Strict schema validators, referenceTw/Vi metrics, high-risk tags, pairOrder & cacheMode isolation', async () => {
+  // 1. validateAnalysisResult rejects empty items on speech (no items.length >= 0 fallback)
+  assert.equal(validators.validateAnalysisResult({ transcribed_text: 'hello', items: [] }, { expectedSpeech: true }).valid, false);
+  assert.equal(validators.validateAnalysisResult({ transcribed_text: '', items: [] }, { expectedSpeech: false }).valid, true);
+  assert.equal(validators.validateAnalysisResult({ transcribed_text: 'noise', items: [] }, { expectedSpeech: false }).valid, false);
+
+  // 2. validateConversationTranslationContract checks transcript, gloss & chunks alignment
+  assert.equal(
+    validators.validateConversationTranslationContract(
+      { spoken_text: '', translation_tw: '你好', pinyin: 'nǐ hǎo', translation_vi: 'Xin chào', chunks: ['你好'] },
+      { sender: 'me', lang: 'vi', expectedSpeech: true }
+    ).valid,
+    false
+  );
+  assert.equal(
+    validators.validateConversationTranslationContract(
+      { spoken_text: 'xin chào', translation_tw: '你好', pinyin: 'nǐ hǎo', translation_vi: 'Xin chào', chunks: ['再見'] },
+      { sender: 'me', lang: 'vi', expectedSpeech: true }
+    ).valid,
+    false
+  );
+
+  // 3. validateBenchmarkManifest rejects duplicate IDs & missing files
+  const badManifest = benchmark.validateBenchmarkManifest(
+    [
+      { id: 'dup1', audioPath: 'missing.m4a', pipeline: 'home', lang: 'vi', durationMs: 1000, referenceTranscript: 'hi' },
+      { id: 'dup1', audioPath: 'missing.m4a', pipeline: 'home', lang: 'vi', durationMs: 1000, referenceTranscript: 'hi' },
+    ],
+    projectRoot,
+    { checkAudioExists: true }
+  );
+  assert.equal(badManifest.valid, false);
+  assert.ok(badManifest.errors.some((e) => e.includes('duplicate_id')));
+
+  // 4. Executable benchmark: referenceTw/Vi computed, highRiskTags critical fail, both pairOrders, production_realistic phrasebook vs controlled_cloud
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'daidai-bench-corr-'));
+  const wavPath = path.join(tmpDir, 'phrase.m4a');
+  fs.writeFileSync(wavPath, Buffer.from('FAKE_HUMAN_AUDIO'));
+
+  try {
+    const manifest = [
+      {
+        id: 'hr_01',
+        audioPath: wavPath,
+        sampleKind: 'speech',
+        pipeline: 'conversation',
+        sender: 'me',
+        fieldKey: 'daily',
+        lang: 'vi',
+        durationMs: 1200,
+        referenceTranscript: 'xin lỗi', // matches seeded Offline Phrasebook!
+        referenceTw: '對不起',
+        referenceVi: 'Xin lỗi',
+        highRiskTags: ['greeting'],
+        highRiskFacts: [{ tag: 'greeting', expectedValue: '你好', humanPassed: false }],
+      },
+    ];
+    const mockFetch = async (url, init) => {
+      if (String(url).includes('/v1beta/models?')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          json: async () => ({
+            models: [{ name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }],
+          }),
+        };
+      }
+      const bodyStr = String(init?.body || '');
+      const isOneCall = bodyStr.includes('spoken_text');
+      const payload = isOneCall
+        ? {
+            spoken_text: 'xin lỗi',
+            topic: 'greeting',
+            translation_tw: '對不起',
+            pinyin: 'duì bù qǐ',
+            translation_vi: 'Xin lỗi',
+            translation_en: 'Sorry',
+            chunks: ['對不起'],
+          }
+        : bodyStr.includes('translation_tw')
+          ? {
+              topic: 'greeting',
+              translation_tw: '對不起',
+              pinyin: 'duì bù qǐ',
+              translation_vi: 'Xin lỗi',
+              translation_en: 'Sorry',
+              chunks: ['對不起'],
+            }
+          : { text: 'xin lỗi' };
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
+          usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 30, totalTokenCount: 130 },
+        }),
+      };
+    };
+
+    const prodReport = await benchmark.runExecutableBenchmark({
+      projectRoot,
+      apiKey: 'AIzaSyFakeBenchmarkKey12345678901234567',
+      variant: 'both',
+      cacheMode: 'production_realistic',
+      seed: 1,
+      manifest,
+      fetchImpl: mockFetch,
+    });
+    const baselineRow = prodReport.rows.find((r) => r.variant === 'A_two_stage_baseline');
+    assert.equal(baselineRow.cacheSource, 'offline_phrasebook');
+    assert.equal(baselineRow.cacheState, 'offline_phrasebook');
+    assert.equal(baselineRow.offlinePhrasebookHits, 1);
+    assert.equal(typeof baselineRow.translationTwCer, 'number');
+    assert.equal(typeof baselineRow.translationViWer, 'number');
+    assert.equal(baselineRow.highRiskReviewStatus, 'CRITICAL_FAIL');
+    assert.equal(prodReport.highRiskSummary.criticalFailureCount, 2);
+
+    const ctrlReport = await benchmark.runExecutableBenchmark({
+      projectRoot,
+      apiKey: 'AIzaSyFakeBenchmarkKey12345678901234567',
+      variant: 'both',
+      cacheMode: 'controlled_cloud',
+      seed: 2,
+      manifest,
+      fetchImpl: mockFetch,
+    });
+    const ctrlBaseline = ctrlReport.rows.find((r) => r.variant === 'A_two_stage_baseline');
+    assert.equal(ctrlBaseline.cacheSource, 'none');
+    assert.equal(ctrlBaseline.cacheState, 'cold');
+    assert.equal(ctrlBaseline.generateContentAttempts, 2);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Corrections §E & §D: Versioned disclosure migration, promise lifecycle & post-prep deadline abort', async () => {
+  await setupEnv(['AIzaSyFakeDisclosureKey1234567890123456']);
+
+  // 1. Fresh install -> not accepted
+  const fresh = await repo.getCloudAudioDisclosureStatus();
+  assert.equal(fresh.accepted, false);
+
+  // 2. Legacy boolean '1' migrates to v1, but bumped v2 requires re-acceptance
+  await repo.setSetting('cloud_audio_disclosure_accepted', '1');
+  const migratedV1 = await repo.getCloudAudioDisclosureStatus('2026-12-13.v1');
+  assert.equal(migratedV1.accepted, true);
+  assert.equal(migratedV1.version, '2026-12-13.v1');
+  const bumpedV2 = await repo.getCloudAudioDisclosureStatus('2026-12-20.v2');
+  assert.equal(bumpedV2.accepted, false);
+
+  // 3. Controller lifecycle: storage read error fails closed, concurrent calls deduplicate, cancel/dispose resolve false
+  let modalVisible = false;
+  const failClosedCtrl = createCloudAudioDisclosureController({
+    getAccepted: async () => { throw new Error('sqlite read error'); },
+    setAccepted: async () => {},
+    onVisibilityChange: (v) => { modalVisible = v; },
+  });
+  const p1 = failClosedCtrl.ensureAccepted();
+  const p2 = failClosedCtrl.ensureAccepted();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(modalVisible, true);
+  assert.equal(failClosedCtrl.hasPendingPrompt(), true);
+  failClosedCtrl.cancel();
+  assert.equal(await p1, false);
+  assert.equal(await p2, false);
+  assert.equal(modalVisible, false);
+
+  // 4. Settings review must not create pending start-recording promise; dispose resolves pending prompt as false
+  failClosedCtrl.openReview();
+  assert.equal(modalVisible, true);
+  assert.equal(failClosedCtrl.hasPendingPrompt(), false);
+  failClosedCtrl.cancel();
+
+  const p3 = failClosedCtrl.ensureAccepted();
+  await new Promise((r) => setTimeout(r, 10));
+  failClosedCtrl.dispose();
+  assert.equal(await p3, false);
+
+  // 5. Post-audio-prep deadline check prevents any Gemini call if deadline expired before/during audio prep
+  const expiredUri = 'file:///mock/cache/expired_prep.m4a';
+  fakeFsFiles.set(expiredUri, Buffer.from('FAKE_AUDIO_EXPIRED'));
+  let fetchCalled = false;
+  api.setGeminiFetchOverrideForTest(async () => {
+    fetchCalled = true;
+    throw new Error('Should not be called');
+  });
+  try {
+    await assert.rejects(
+      () => api.processAudio(expiredUri, 'daily', 1000, 'vi', {
+        oneCall: false,
+        totalBudgetMs: 1000,
+        deadlineAtMs: 500,
+        nowFn: () => 1000,
+      }),
+      (err) => err?.code === 'DEADLINE_EXCEEDED'
+    );
+    assert.equal(fetchCalled, false);
+  } finally {
+    api.setGeminiFetchOverrideForTest(undefined);
+    fakeFsFiles.delete(expiredUri);
   }
 });

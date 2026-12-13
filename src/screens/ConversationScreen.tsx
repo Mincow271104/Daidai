@@ -176,7 +176,7 @@ export function ConversationScreen() {
       const msgs = await getConversationMessages(targetId);
       setMessages(msgs);
     } catch (e) {
-      console.warn('loadSessionsAndMessages error:', e);
+      console.warn('loadSessionsAndMessages error:', sanitizeErrorForLog(e));
     }
   }, [activeSessionId]);
 
@@ -196,6 +196,9 @@ export function ConversationScreen() {
   // Đổi phiên đối thoại từ lịch sử
   const handleSelectSession = async (sessionId: string) => {
     Haptics.selectionAsync();
+    activeTurnAbortRef.current?.abort();
+    activePass2AbortRef.current?.abort();
+    activeSessionIdRef.current = sessionId;
     setActiveSessionId(sessionId);
     const msgs = await getConversationMessages(sessionId);
     setMessages(msgs);
@@ -205,6 +208,8 @@ export function ConversationScreen() {
   // Tạo cuộc hội thoại mới
   const handleStartNewSession = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    activeTurnAbortRef.current?.abort();
+    activePass2AbortRef.current?.abort();
     const newId = `session_${Date.now()}`;
     activeSessionIdRef.current = newId;
     setActiveSessionId(newId);
@@ -218,16 +223,22 @@ export function ConversationScreen() {
   // Xóa một phiên đối thoại
   const handleDeleteSession = async (sessionId: string) => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+    if (activeSessionId === sessionId) {
+      activeTurnAbortRef.current?.abort();
+      activePass2AbortRef.current?.abort();
+    }
     await deleteConversationSession(sessionId);
     const updated = await getConversationSessions();
     setSessions(updated);
     if (activeSessionId === sessionId) {
       if (updated.length > 0) {
+        activeSessionIdRef.current = updated[0].id;
         setActiveSessionId(updated[0].id);
         const msgs = await getConversationMessages(updated[0].id);
         setMessages(msgs);
       } else {
         const newId = `session_${Date.now()}`;
+        activeSessionIdRef.current = newId;
         setActiveSessionId(newId);
         setMessages([]);
       }
@@ -531,7 +542,7 @@ export function ConversationScreen() {
         prev.map((m) => (m.id === msg.id ? { ...m, is_saved: isNowSaved ? 1 : 0 } : m))
       );
     } catch (e) {
-      console.warn('handleToggleSave error:', e);
+      console.warn('handleToggleSave error:', sanitizeErrorForLog(e));
     }
   };
 

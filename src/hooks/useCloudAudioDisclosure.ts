@@ -1,60 +1,60 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   getCloudAudioDisclosureAccepted,
   setCloudAudioDisclosureAccepted,
 } from '../database/repository';
+import {
+  createCloudAudioDisclosureController,
+  CloudAudioDisclosureController,
+} from '../utils/cloudAudioDisclosureController';
 
 /**
  * Shared non-blocking pre-upload disclosure gate for Cloud audio recording.
- * Ensures users see Google Gemini Cloud audio handling details before their first
- * Cloud voice upload without duplicating modal/promise state across 5 screens.
+ * Ensures users acknowledge the current versioned Cloud audio terms notice
+ * before their first voice upload, with unmount-safe promise cleanup.
  */
 export function useCloudAudioDisclosure() {
   const [visible, setVisible] = useState(false);
-  const resolverRef = useRef<((accepted: boolean) => void) | null>(null);
+  const controllerRef = useRef<CloudAudioDisclosureController | null>(null);
+
+  if (!controllerRef.current) {
+    controllerRef.current = createCloudAudioDisclosureController({
+      getAccepted: () => getCloudAudioDisclosureAccepted(),
+      setAccepted: (accepted) => setCloudAudioDisclosureAccepted(accepted),
+      onVisibilityChange: (next) => setVisible(next),
+    });
+  }
+
+  useEffect(() => {
+    const controller = controllerRef.current;
+    return () => {
+      controller?.dispose();
+    };
+  }, []);
 
   const ensureCloudAudioDisclosure = useCallback(async (): Promise<boolean> => {
-    try {
-      const alreadyAccepted = await getCloudAudioDisclosureAccepted();
-      if (alreadyAccepted) return true;
-    } catch {
-      // If reading fails, still present disclosure safely before upload
-    }
-
-    if (resolverRef.current) {
-      return false;
-    }
-
-    return new Promise<boolean>((resolve) => {
-      resolverRef.current = resolve;
-      setVisible(true);
-    });
+    return controllerRef.current ? controllerRef.current.ensureAccepted() : false;
   }, []);
 
-  const handleAccept = useCallback(async () => {
-    setVisible(false);
-    try {
-      await setCloudAudioDisclosureAccepted(true);
-    } catch {
-      // Allow current session even if preference write hits transient SQLite issue
-    }
-    const resolve = resolverRef.current;
-    resolverRef.current = null;
-    resolve?.(true);
+  const openDisclosureReview = useCallback(() => {
+    controllerRef.current?.openReview();
   }, []);
 
-  const handleCancel = useCallback(() => {
-    setVisible(false);
-    const resolve = resolverRef.current;
-    resolverRef.current = null;
-    resolve?.(false);
+  const acceptDisclosure = useCallback(async () => {
+    if (controllerRef.current) {
+      await controllerRef.current.accept();
+    }
+  }, []);
+
+  const cancelDisclosure = useCallback(() => {
+    controllerRef.current?.cancel();
   }, []);
 
   return {
     ensureCloudAudioDisclosure,
     disclosureVisible: visible,
-    openDisclosureReview: () => setVisible(true),
-    acceptDisclosure: handleAccept,
-    cancelDisclosure: handleCancel,
+    openDisclosureReview,
+    acceptDisclosure,
+    cancelDisclosure,
   };
 }
