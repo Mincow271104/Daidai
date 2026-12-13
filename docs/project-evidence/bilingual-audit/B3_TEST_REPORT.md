@@ -33,7 +33,7 @@
 
 Post-review H1 & H2 hardening (`d27d47ad9cecb9d8209dff7cab937058d4866849`) passed all local verification commands and Ubuntu CI Run [`49082709519`](https://github.com/Mincow271104/Daidai/actions/runs/49082709519) (`completed / success` across all workflow steps):
 - `node --test tests/bilingual_b3_final_hardening_test.mjs`: **`5/5` PASS** (`H1-01`, `H1-02`, `H1-03`, `H2-01`, `H2-02`)
-- Full regression (`bilingual_b3_ai_localization_test` `8/8`, `bilingual_b2_final_hardening_test` `5/5`, `bilingual_b2_ui_test` `9/9`, `bilingual_b1_foundation_test` `7/7`, `npm test`, `npx tsc --noEmit` `0` errors, Python `test_gpu_auth.py` `7/7` + `test_gpu_server_concurrency.py` `4/4`, `npx expo-doctor` `21/21`, `npx expo config --type public`, `git diff --check`, secret scan): **ALL PASS** (see [B3_FINAL_HARDENING_TEST_REPORT.md](./B3_FINAL_HARDENING_TEST_REPORT.md)).
+- Full regression (`bilingual_b3_ai_localization_test` `8/8`, `bilingual_b2_final_hardening_test` `5/5`, `bilingual_b2_ui_test` `9/9`, `bilingual_b1_foundation_test` `7/7`, `npm test` including `tests/bilingual_b3_final_hardening_test.mjs` `H1-01` through `H2-02` `5/5 PASS` alongside Package 2–5, Stage E SIT, UX-P1, Gemini Fallback, B1, B2, B2 Hardening, and B3 suites, `npx tsc --noEmit` `0` errors, Python `test_gpu_auth.py` `7/7` + `test_gpu_server_concurrency.py` `4/4`, `npx expo-doctor` `21/21`, `npx expo config --type public`, `git diff --check`, secret scan): **ALL PASS** (see [B3_FINAL_HARDENING_TEST_REPORT.md](./B3_FINAL_HARDENING_TEST_REPORT.md)).
 
 ---
 
