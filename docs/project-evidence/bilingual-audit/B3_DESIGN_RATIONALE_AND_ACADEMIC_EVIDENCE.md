@@ -36,12 +36,12 @@ Adding bilingual (`vi` / `en`) support to an AI-powered language-learning applic
 | Requirement | Design / Implementation | Automated Verification |
 |---|---|---|
 | Reconcile live AI workflow inventory | 17 `callGemini` + 7 indirect/local/quiz workflows mapped | `B3_AI_WORKFLOW_TRACEABILITY_MATRIX.md`, `AI_PROMPT_INVENTORY.md` |
-| Invocation-time `requestLang` & no mid-flight mixing | `snapshotLang()`, threaded Pass 1 -> Pass 2 + screens | `B3-01` & `B3-05` (`bilingual_b3_ai_localization_test.mjs`) |
+| Invocation-time `requestLang` & no mid-flight mixing | `snapshotLang()`, threaded Pass 1 -> Pass 2 + screens | `B3-01` & `B3-03` (`bilingual_b3_ai_localization_test.mjs`) |
 | `vi`/`en` prompt & schema localization + `zh-TW` invariant | `src/services/aiPrompts.ts`, `src/types/index.ts`, `api.ts` | `B3-01`, `B3-02`, `tsc --noEmit` |
-| Zero mutation of `vocabulary.vi` & zero schema v4 | Additive optional fields; legacy `.vi` kept untouched | `B3-02`, `B3-07`, `BL-09` (`bilingual_b2_ui_test.mjs`) |
-| `ai_cache` locale isolation & `topic_clf:*` neutrality | `b3:v1:<lang>:*` keys in `api.ts` & `conversationContext.ts` | `B3-03` (`bilingual_b3_ai_localization_test.mjs`) |
-| Dual-locale `phrase_role`, badges & dialogue summaries | `src/utils/aiChatUi.ts`, `src/utils/dialogueSummary.ts` | `B3-04` (`bilingual_b3_ai_localization_test.mjs`) |
-| English-safe quizzes & localized API error messages | `src/services/offlineQuiz.ts`, `QuestCard.tsx`, `taggedError()` | `B3-06`, `B3-07`, `B3-08` |
+| Zero mutation of `vocabulary.vi` & zero schema v4 | Additive optional fields; legacy `.vi` kept untouched | `B3-02`, `B3-07`, `B3-08`, `BL-09` |
+| `ai_cache` locale isolation & `topic_clf:*` neutrality | `b3:v1:<lang>:*` keys in `api.ts` & `conversationContext.ts` | `B3-04` (`bilingual_b3_ai_localization_test.mjs`) |
+| Dual-locale `phrase_role`, badges & dialogue summaries | `src/utils/aiChatUi.ts`, `src/utils/dialogueSummary.ts` | `B3-05` (`bilingual_b3_ai_localization_test.mjs`) |
+| English-safe quizzes & localized API error messages | `src/services/offlineQuiz.ts`, `QuestCard.tsx`, `taggedError()` | `B3-06`, `B3-07` |
 
 ---
 
