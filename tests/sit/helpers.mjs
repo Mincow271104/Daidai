@@ -131,7 +131,6 @@ export function compileSitModules(extraFiles = []) {
     'src/services/secureKeys.ts',
     'src/services/quotaTracker.ts',
     'src/services/geminiTransport.ts',
-    'src/services/gpuDiscovery.ts',
     'src/services/notifications.ts',
     'src/services/aiPrompts.ts',
     'src/services/api.ts',

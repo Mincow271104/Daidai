@@ -943,3 +943,145 @@ export function buildSuggestTermsPrompt(
     `${skip ? ` TUYỆT ĐỐI BỎ QUA không đề xuất bất kỳ từ nào sau đây (đã có trong kho hoặc vừa xem): ${skip}.` : ''}`
   );
 }
+
+/**
+ * Single-call audio learning analysis prompt (experimental feature-flagged path).
+ * Returns faithful verbatim transcript (`transcribed_text`) PLUS bilingual sentence breakdown (`items`)
+ * in one multimodal Gemini request without inventing silent speech or Simplified Chinese.
+ */
+export function buildProcessAudioOneCallPrompt(params: {
+  lang: AppLanguage;
+  fieldKey: string;
+  fieldLabel: string;
+  fieldPrompt: string;
+  isShortAudio: boolean;
+  topicsListDesc: string;
+}): string {
+  const { lang, fieldKey, fieldLabel, fieldPrompt, isShortAudio, topicsListDesc } = params;
+  if (lang === 'en') {
+    const fieldDesc = isShortAudio
+      ? fieldKey !== 'daily'
+        ? `Reference industry field: ${fieldPrompt} (${fieldLabel}). Prioritize natural everyday Taiwan Traditional Chinese meaning for short single words; use "${fieldLabel}" terminology only if genuinely domain-specific.`
+        : 'Context: Everyday spoken Taiwanese Mandarin conversation.'
+      : `Industry field context: ${fieldPrompt} (${fieldLabel}).`;
+    return (
+      `${fieldDesc}\n` +
+      `Valid topic keys: ${topicsListDesc}.\n` +
+      `Listen carefully to this audio clip (speaker may speak Vietnamese, English, Taiwan Traditional Chinese, or natural mixed code-switching).\n` +
+      `Tasks:\n` +
+      `1. transcribed_text: Transcribe verbatim what was actually spoken in its original language(s), keeping Traditional Chinese for Mandarin segments (NEVER Simplified Chinese, NEVER translate into another language). If silent or noise-only with no intelligible speech, return transcribed_text: "" and items: [].\n` +
+      `2. items: Split the transcribed speech into clear sentence items (omit empty/uncertain speech). For each item:\n` +
+      `   - sentence_tw: Authentic Taiwan Traditional Chinese preserving Taiwanese phrasing and natural English code-switching (${CODE_SWITCH_EXAMPLES}), NEVER Simplified Chinese.\n` +
+      `   - pinyin: Tone-marked spaced Pinyin matching sentence_tw (keep inline English words intact).\n` +
+      `   - vi: Concise natural Vietnamese translation (keep Vietnamese script).\n` +
+      `   - sentence_en: Concise natural conversational English translation.\n` +
+      `   - topic: Pick 1 key from the valid topic list (use "other" if uncertain).\n` +
+      `   - chunks: Split sentence_tw into 2 to 6 meaningful chunks whose concatenation equals sentence_tw.\n` +
+      `   - terms: Extract ONLY specialized terms belonging to "${fieldLabel}" (each with original_term, tw_traditional, tone-marked pinyin, concise Vietnamese vi); return [] if none.`
+    );
+  }
+
+  const fieldDescVi = isShortAudio
+    ? fieldKey !== 'daily'
+      ? `Lĩnh vực chuyên ngành tham chiếu: ${fieldPrompt} (${fieldLabel}). Với từ đơn/đoản ngữ ngắn, ưu tiên nghĩa đời sống tự nhiên chuẩn Đài Loan; chỉ trích xuất thuật ngữ "${fieldLabel}" khi thực sự mang nghĩa chuyên môn.`
+      : 'Ngữ cảnh: Giao tiếp đời sống thường ngày chuẩn Đài Loan.'
+    : `Lĩnh vực chuyên ngành: ${fieldPrompt} (${fieldLabel}).`;
+
+  return (
+    `${fieldDescVi}\n` +
+    `Danh sách topic_key hợp lệ: ${topicsListDesc}.\n` +
+    `Nghe kỹ đoạn âm thanh này (người nói có thể dùng tiếng Việt, tiếng Anh, hoặc tiếng Trung Phồn thể Đài Loan kể cả chêm từ tiếng Anh).\n` +
+    `Nhiệm vụ:\n` +
+    `1. transcribed_text: Chép lại nguyên văn 100% lời người nói theo đúng ngôn ngữ gốc (chỉ dùng Trung Phồn thể nếu là tiếng Trung, TUYỆT ĐỐI KHÔNG dịch sang ngôn ngữ khác, KHÔNG dùng Giản thể). Nếu chỉ có tiếng ồn hoặc im lặng, trả về transcribed_text: "" và items: [].\n` +
+    `2. items: Tách nội dung vừa nghe thành danh sách câu học tập:\n` +
+    `   - sentence_tw: Tiếng Trung Phồn thể chuẩn Đài Loan tự nhiên, giữ nguyên từ tiếng Anh mượn thông dụng (${CODE_SWITCH_EXAMPLES}), KHÔNG Giản thể.\n` +
+    `   - pinyin: Pinyin đầy đủ dấu thanh, các âm tiết cách nhau bằng dấu cách.\n` +
+    `   - vi: Nghĩa tiếng Việt tự nhiên, ngắn gọn.\n` +
+    `   - sentence_en: Nghĩa tiếng Anh giao tiếp tự nhiên, hoàn chỉnh.\n` +
+    `   - topic: Chọn đúng 1 topic_key trong danh sách (chọn "other" nếu chưa rõ).\n` +
+    `   - chunks: Tách sentence_tw thành 2–6 cụm từ có nghĩa ghép lại khớp nguyên sentence_tw.\n` +
+    `   - terms: Chỉ trích xuất thuật ngữ chuyên ngành thuộc "${fieldLabel}" (original_term, tw_traditional, pinyin, vi); trả về [] nếu không có.`
+  );
+}
+
+/**
+ * Single-call two-way Conversation audio translation prompt (experimental feature-flagged path).
+ * Captures `spoken_text` faithfully alongside `translation_tw`, tone-marked `pinyin`,
+ * bilingual glosses (`translation_vi`, `translation_en`), and validated `chunks` in one Cloud call.
+ */
+export function buildConversationAudioOneCallPrompt(params: {
+  lang: AppLanguage;
+  sender: 'me' | 'partner';
+  fieldKey: string;
+  fieldLabel: string;
+  fieldPrompt: string;
+  eligibleContext: ContextTurnInput[];
+  register: SpeechRegister;
+  corrections: PhraseCorrection[];
+}): string {
+  const { lang, sender, fieldKey, fieldLabel, fieldPrompt, eligibleContext, register, corrections } = params;
+  const contextHint = buildContextPromptSection(eligibleContext, lang);
+  const registerHint = buildRegisterPromptSection(register, lang);
+  const domainHint =
+    fieldKey !== 'daily'
+      ? lang === 'en'
+        ? `Optional industry domain context (apply only if clearly work/technical): ${fieldLabel} (${fieldPrompt}).\n`
+        : `Ngữ cảnh chuyên ngành tham chiếu (chỉ dùng khi câu nói thực sự liên quan chuyên môn): ${fieldLabel} (${fieldPrompt}).\n`
+      : '';
+  const nativeNotes =
+    corrections.length > 0
+      ? lang === 'en'
+        ? `\nLocal Taiwanese phrasing preferences:\n${corrections.map((c) => `- Use "${c.native_sample}" instead of "${c.original_phrase}"`).join('\n')}`
+        : `\nLưu ý từ vựng bản xứ Đài Loan ưu tiên:\n${corrections.map((c) => `- Dùng "${c.native_sample}" thay vì "${c.original_phrase}"`).join('\n')}`
+      : '';
+
+  if (lang === 'en') {
+    return (
+      `${contextHint}${registerHint}${domainHint}` +
+      (sender === 'me'
+        ? 'Speaker is the USER ("me": speaking Vietnamese, English, Taiwan Mandarin, or mixed code-switching).\n' +
+          'Tasks in ONE compact JSON response:\n' +
+          '1. spoken_text: Verbatim transcript in the exact language(s) spoken (keep Taiwan Traditional Chinese if Mandarin; NEVER Simplified Chinese). Return "" if silent/noise.\n' +
+          '2. topic: One short topic key (e.g., daily, work, food, shopping, travel, greeting, other).\n' +
+          '3. translation_tw: Natural Taiwan Traditional Chinese preserving the speaker intent and everyday meaning (NO Simplified Chinese, NO Mainland phrasing, preserve common English code-switching like LINE/Slack/API).\n' +
+          '4. pinyin: Accurate tone-marked spaced Pinyin matching translation_tw.\n' +
+          '5. translation_vi: Accurate natural Vietnamese translation matching spoken intent.\n' +
+          '6. translation_en: Natural conversational English matching spoken intent.\n' +
+          '7. chunks: 2 to 5 meaningful Taiwan Traditional Chinese chunks whose concatenation matches translation_tw.'
+        : 'Speaker is the TAIWANESE PARTNER ("partner": speaking Taiwanese Mandarin / Traditional Chinese with possible English loanwords).\n' +
+          'Tasks in ONE compact JSON response:\n' +
+          '1. spoken_text: Verbatim Taiwan Traditional Chinese transcript preserving exact partner wording and English code-switching (NEVER Simplified Chinese, NEVER Vietnamese). Return "" if silent/noise.\n' +
+          '2. topic: One short topic key (daily, work, food, shopping, travel, greeting, other).\n' +
+          '3. translation_tw: Standard Taiwan Traditional Chinese matching spoken_text (do not invent a different sentence).\n' +
+          '4. pinyin: Accurate tone-marked spaced Pinyin matching translation_tw.\n' +
+          '5. translation_vi: Natural, fluent Vietnamese translation (faithful to spoken intent, soft rendering of Taiwanese particles).\n' +
+          '6. translation_en: Natural, concise conversational English translation.\n' +
+          '7. chunks: 2 to 5 meaningful chunks whose concatenation matches translation_tw.') +
+      nativeNotes
+    );
+  }
+
+  return (
+    `${contextHint}${registerHint}${domainHint}` +
+    (sender === 'me'
+      ? 'Người nói là NGƯỜI DÙNG ("me": nói tiếng Việt, tiếng Anh, hoặc xen kẽ Trung Phồn thể Đài Loan).\n' +
+        'Nhiệm vụ trong 1 phản hồi JSON gọn nhẹ duy nhất:\n' +
+        '1. spoken_text: Chép lại nguyên văn đúng ngôn ngữ người dùng vừa nói (nếu có chữ Hán bắt buộc dùng Phồn thể, KHÔNG Giản thể). Nếu chỉ có tiếng ồn/im lặng, trả về "".\n' +
+        '2. topic: 1 khóa chủ đề ngắn gọn (daily, work, food, shopping, travel, greeting, other).\n' +
+        '3. translation_tw: Dịch sang tiếng Trung Phồn thể chuẩn Đài Loan tự nhiên theo đúng ý gốc (KHÔNG Giản thể, giữ nguyên từ tiếng Anh thông dụng như LINE/Slack/API).\n' +
+        '4. pinyin: Phiên âm Pinyin đầy đủ dấu thanh, tách âm tiết bằng dấu cách khớp translation_tw.\n' +
+        '5. translation_vi: Câu tiếng Việt rõ ràng, đúng ý người nói.\n' +
+        '6. translation_en: Câu tiếng Anh giao tiếp tự nhiên, hoàn chỉnh.\n' +
+        '7. chunks: Mảng 2–5 cụm từ Phồn thể có nghĩa ghép lại khớp translation_tw.'
+      : 'Người nói là ĐỐI TÁC ĐÀI LOAN ("partner": nói tiếng Trung Phồn thể Đài Loan, có thể xen từ tiếng Anh).\n' +
+        'Nhiệm vụ trong 1 phản hồi JSON gọn nhẹ duy nhất:\n' +
+        '1. spoken_text: Chép lại nguyên văn chính xác tiếng Trung Phồn thể Đài Loan người nói vừa phát âm (KHÔNG Giản thể, TUYỆT ĐỐI KHÔNG chép thành tiếng Việt). Nếu im lặng/tiếng ồn, trả về "".\n' +
+        '2. topic: 1 khóa chủ đề ngắn gọn (daily, work, food, shopping, travel, greeting, other).\n' +
+        '3. translation_tw: Chuẩn hóa Phồn thể Đài Loan sát nguyên văn spoken_text (không tự bịa câu khác).\n' +
+        '4. pinyin: Pinyin đầy đủ dấu thanh tách bằng dấu cách khớp translation_tw.\n' +
+        '5. translation_vi: Nghĩa tiếng Việt tự nhiên, thoát ý, chuyển tải đúng trợ từ ngữ khí Đài Loan.\n' +
+        '6. translation_en: Nghĩa tiếng Anh giao tiếp tự nhiên, ngắn gọn.\n' +
+        '7. chunks: Mảng 2–5 cụm từ có nghĩa ghép lại khớp translation_tw.') +
+    nativeNotes
+  );
+}

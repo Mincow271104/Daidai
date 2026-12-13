@@ -98,7 +98,7 @@ export function NativeFeedbackModal({
           }
         }
         setRecordedAudioUri(persistentUri);
-        // Tự động chuyển giọng nói thành chữ bằng Whisper (0 token Gemini)
+        // Nhận diện giọng nói qua Gemini Cloud STT
         const tx = await transcribeSpeech(persistentUri, 'zh', fieldKey, res.durationMs, appLanguage);
         if (tx && tx.text) {
           setNativeSample(tx.text.trim());

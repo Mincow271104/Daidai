@@ -65,7 +65,7 @@ export async function getAvailableModelsForKey(
     do {
       pageCount += 1;
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
+      const timer = setTimeout(() => controller.abort(), 2500);
       const url =
         'https://generativelanguage.googleapis.com/v1beta/models?pageSize=100' +
         (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');

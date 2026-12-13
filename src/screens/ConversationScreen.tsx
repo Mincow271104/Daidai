@@ -23,9 +23,11 @@ import { ensureOnline } from '../services/network';
 import { ConversationMessage, ConversationSession, AITerm } from '../types';
 import {
   translateInstantFirstPass,
+  translateAudioTurnOneCall,
   analyzeBackgroundSecondPass,
   transcribeSpeech,
   classifyTopicForContent,
+  InstantTranslationResult,
 } from '../services/api';
 import {
   insertConversationMessage,
@@ -38,6 +40,8 @@ import {
   deleteConversationSession,
   termExists,
   getAutoSpeakSetting,
+  getAudioOneCallEnabled,
+  getBgEnrichmentEnabled,
 } from '../database/repository';
 import { useFieldStore } from '../store/fieldStore';
 import { useVocabularyStore } from '../store/vocabularyStore';
@@ -283,7 +287,7 @@ export function ConversationScreen() {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
   };
 
-  // Hàm xử lý dịch câu khi ghi âm hoàn tất (Kiến trúc 2 thì: Pass 1 tức thì, Pass 2 phân tích ngầm)
+  // Hàm xử lý dịch câu khi ghi âm hoàn tất (Cloud-only: mặc định 2 bước ổn định, hỗ trợ 1-call qua feature flag)
   const processAndTranslateAudio = async (
     uri: string,
     durationMs: number,
@@ -297,33 +301,38 @@ export function ConversationScreen() {
     }
     setIsProcessing(true);
     try {
-      // 1. Nhận diện giọng nói STT (Local GPU 16kHz VAD đa ngữ trước, tự động fallback Gemini Multimodal)
-      let spokenText = '';
-      let source: 'local' | 'gemini' | 'offline' = 'local';
+      const [useOneCall, bgEnrichEnabled] = await Promise.all([
+        getAudioOneCallEnabled().catch(() => false),
+        getBgEnrichmentEnabled().catch(() => true),
+      ]);
 
-      // Dùng chế độ tự động nhận diện đa ngữ (Auto-detection) tương tự tab Học tập:
-      // Whisper large-v3-turbo tự động nhận diện tiếng Trung Phồn thể Đài Loan, tiếng Việt và tiếng Anh chính xác 100%,
-      // tránh ép cứng khiến Whisper bị ảo giác lặp từ hoặc sai lệch ngữ âm.
-      const targetLang = undefined;
+      let instant: InstantTranslationResult;
+      if (useOneCall) {
+        instant = await translateAudioTurnOneCall(uri, sender, field, {
+          durationMs,
+          register: speechRegisterRef.current,
+          contextTurns: messagesRef.current,
+          sessionId: activeSessionIdRef.current,
+          nowMs: Date.now(),
+          lang: requestLang,
+        });
+      } else {
+        // 1. Nhận diện giọng nói thuần Gemini Cloud STT
+        const transcribeRes = await transcribeSpeech(uri, undefined, field, durationMs, requestLang);
+        const spokenText = transcribeRes?.text?.trim() ?? '';
+        if (!spokenText) {
+          throw new Error(t('conversation.noSpeechError'));
+        }
 
-      const transcribeRes = await transcribeSpeech(uri, targetLang, field, durationMs, requestLang);
-      if (transcribeRes?.text) {
-        spokenText = transcribeRes.text.trim();
-        source = transcribeRes.source;
+        // 2. PASS 1: Dịch với ngữ cảnh tối đa 2 lượt trong 5 phút + register (+ Offline Phrasebook/Cache)
+        instant = await translateInstantFirstPass(spokenText, sender, field, {
+          register: speechRegisterRef.current,
+          contextTurns: messagesRef.current,
+          sessionId: activeSessionIdRef.current,
+          nowMs: Date.now(),
+          lang: requestLang,
+        });
       }
-
-      if (!spokenText) {
-        throw new Error(t('conversation.noSpeechError'));
-      }
-
-      // 2. PASS 1: Dịch Siêu Tốc (~0.5s - 0.7s) với ngữ cảnh tối đa 2 lượt trong 5 phút + register
-      const instant = await translateInstantFirstPass(spokenText, sender, field, {
-        register: speechRegisterRef.current,
-        contextTurns: messagesRef.current,
-        sessionId: activeSessionIdRef.current,
-        nowMs: Date.now(),
-        lang: requestLang,
-      });
       setSourceBadge(instant.source);
 
       const targetSessionId = activeSessionIdRef.current;
@@ -367,17 +376,22 @@ export function ConversationScreen() {
         speakChinese(instant.translation_tw);
       }
 
-      // Hoàn tất hiển thị tức thì cho người dùng!
+      // Hoàn tất hiển thị cho người dùng!
       setIsProcessing(false);
 
-      // 3. PASS 2: Phân tích ngầm (Background Analysis) bóc tách thuật ngữ chuyên ngành & chunks
-      // Tối ưu Quota: Chỉ gọi Gemini lần 2 khi cần thiết (không tốn quota nếu đã khớp offline/local, hoặc danh mục thông thường, hoặc câu quá ngắn)
+      // 3. PASS 2: Phân tích ngầm (chỉ chạy ở chế độ 2 bước khi được bật & câu thuộc chuyên ngành dài)
+      const spokenText = instant.spoken_text;
       const isSimpleCategory = ['daily', 'food', 'transport'].includes(field);
       const isShortText =
         sender === 'partner'
           ? spokenText.trim().length < 6
           : spokenText.trim().split(/\s+/).length < 4;
-      const shouldRunPass2 = instant.source === 'gemini' && !isSimpleCategory && !isShortText;
+      const shouldRunPass2 =
+        !useOneCall &&
+        bgEnrichEnabled &&
+        instant.source === 'gemini' &&
+        !isSimpleCategory &&
+        !isShortText;
 
       if (shouldRunPass2) {
         analyzeBackgroundSecondPass(spokenText, instant.translation_tw, field, sender, requestLang)
@@ -499,12 +513,12 @@ export function ConversationScreen() {
             {sourceBadge ? (
               <View style={styles.sourceBadge}>
                 <Feather
-                  name={sourceBadge === 'local' ? 'cpu' : 'cloud'}
+                  name={sourceBadge === 'local' || sourceBadge === 'offline' ? 'zap' : 'cloud'}
                   size={10}
-                  color={sourceBadge === 'local' ? '#047857' : '#6366F1'}
+                  color={sourceBadge === 'local' || sourceBadge === 'offline' ? '#047857' : '#6366F1'}
                 />
                 <Text style={styles.sourceBadgeText}>
-                  {sourceBadge === 'local' ? 'GPU' : 'Cloud'}
+                  {sourceBadge === 'local' || sourceBadge === 'offline' ? 'Offline' : 'Cloud'}
                 </Text>
               </View>
             ) : null}

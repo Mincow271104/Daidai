@@ -489,7 +489,6 @@ test('REC-18: startRecording stops active TTS first, and transcribeSpeech surfac
   fs.writeFileSync(sampleFile, Buffer.from('FAKE_M4A_BYTES'));
 
   await setupMockKey('BAD_KEY_REC18');
-  api.setLocalGpuUrlCache('');
   api.setGeminiFetchOverrideForTest(async (url) => {
     const u = String(url);
     if (u.includes('/v1beta/models?')) return okModelsRes();

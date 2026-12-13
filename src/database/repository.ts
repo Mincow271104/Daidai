@@ -1061,6 +1061,25 @@ export async function setLocalGpuUrlSetting(url: string): Promise<void> {
   await setSetting('local_gpu_url', cleaned);
 }
 
+export async function getAudioOneCallEnabled(): Promise<boolean> {
+  const val = await getSetting('audio_one_call_enabled');
+  // Opt-in feature flag (default false) until live Product Owner acceptance gate passes
+  return val === '1';
+}
+
+export async function setAudioOneCallEnabled(enabled: boolean): Promise<void> {
+  await setSetting('audio_one_call_enabled', enabled ? '1' : '0');
+}
+
+export async function getBgEnrichmentEnabled(): Promise<boolean> {
+  const val = await getSetting('conversation_bg_enrichment_enabled');
+  return val === null ? true : val === '1';
+}
+
+export async function setBgEnrichmentEnabled(enabled: boolean): Promise<void> {
+  await setSetting('conversation_bg_enrichment_enabled', enabled ? '1' : '0');
+}
+
 export async function getAutoSpeakSetting(): Promise<boolean> {
   const db = await getReadyDatabase();
   const row = await db.getFirstAsync<{ value: string }>(

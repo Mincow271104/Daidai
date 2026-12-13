@@ -135,7 +135,7 @@ export interface AIAnalysisResult {
   terms: AITerm[];
   items?: AISentenceItem[];
   transcribed_text?: string;
-  source?: 'local' | 'gemini';
+  source?: 'local' | 'gemini' | 'offline';
 }
 
 export interface ChunkAnalysisItem {

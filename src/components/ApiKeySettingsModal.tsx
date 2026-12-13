@@ -15,41 +15,37 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import * as Clipboard from 'expo-clipboard';
 import {
   getAutoSpeakSetting,
   setAutoSpeakSetting,
   getNotificationSettings,
   setNotificationSettings,
-  getLocalGpuUrlSetting,
-  setLocalGpuUrlSetting,
+  getAudioOneCallEnabled,
+  setAudioOneCallEnabled,
+  getBgEnrichmentEnabled,
+  setBgEnrichmentEnabled,
   getSetting,
   NotificationSettings,
 } from '../database/repository';
 import {
   ensureGeminiKeysInitialized,
   setCustomUserKeys,
-  setLocalGpuUrlCache,
   getGeminiKeys,
   testGeminiApiKey,
   getKeyQuotaInfo,
   KeyQuotaInfo,
 } from '../services/api';
 import {
-  checkLocalGpuConnection,
-  invalidateGpuDiscoveryCache,
-  GpuConnectionState,
-} from '../services/gpuDiscovery';
-import {
   getDiagnostics,
   clearDiagnostics,
+  formatDiagnosticsReport,
   DiagnosticEntry,
   MAX_DIAGNOSTIC_ENTRIES,
 } from '../services/diagnostics';
 import {
   saveSecureGeminiKeys,
   getLastSecureStoreError,
-  getLocalGpuToken,
-  saveLocalGpuToken,
 } from '../services/secureKeys';
 import {
   syncAllSmartNotifications,
@@ -76,10 +72,8 @@ export function ApiKeySettingsModal({
   const [switchingLang, setSwitchingLang] = useState(false);
   const [keysInput, setKeysInput] = useState('');
   const [activeKeys, setActiveKeys] = useState<string[]>([]);
-  const [localGpuUrl, setLocalGpuUrl] = useState('');
-  const [localGpuToken, setLocalGpuToken] = useState('');
-  const [gpuStatus, setGpuStatus] = useState<GpuConnectionState>('unconfigured');
-  const [isSavingGpu, setIsSavingGpu] = useState(false);
+  const [audioOneCall, setAudioOneCall] = useState(false);
+  const [bgEnrichment, setBgEnrichment] = useState(true);
   const [diagnostics, setDiagnostics] = useState<DiagnosticEntry[]>([]);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [notifSettings, setNotifSettings] = useState<NotificationSettings>({
@@ -121,22 +115,21 @@ export function ApiKeySettingsModal({
   const loadSettings = async () => {
     try {
       await ensureGeminiKeysInitialized();
-      const [speakEnabled, notif, gpuUrl, gpuToken, savedQuestTime] = await Promise.all([
+      const [speakEnabled, notif, oneCallEnabled, bgEnabled, savedQuestTime] = await Promise.all([
         getAutoSpeakSetting(),
         getNotificationSettings(),
-        getLocalGpuUrlSetting(),
-        getLocalGpuToken(),
+        getAudioOneCallEnabled(),
+        getBgEnrichmentEnabled(),
         getSetting('quest_time'),
       ]);
       const loadedKeys = getGeminiKeys();
       setActiveKeys(loadedKeys);
       setAutoSpeak(speakEnabled);
       setNotifSettings(notif);
+      setAudioOneCall(oneCallEnabled);
+      setBgEnrichment(bgEnabled);
       setQuestTimeDisplay(formatQuestTimeLabel(savedQuestTime));
-      setLocalGpuUrl(gpuUrl);
-      setLocalGpuToken(gpuToken);
       setDiagnostics(getDiagnostics());
-      checkLocalGpuConnection(gpuUrl, gpuToken).then(setGpuStatus).catch(() => setGpuStatus('unavailable'));
       setKeysInput('');
 
       const initialMap: Record<string, { status: 'idle' | 'testing' | 'valid' | 'invalid'; message?: string }> = {};
@@ -312,22 +305,37 @@ export function ApiKeySettingsModal({
     }
   };
 
-  const handleSaveLocalGpu = async () => {
-    setIsSavingGpu(true);
+  const handleToggleOneCall = async (val: boolean) => {
+    setAudioOneCall(val);
     try {
-      await setLocalGpuUrlSetting(localGpuUrl);
-      setLocalGpuUrlCache(localGpuUrl);
-      await saveLocalGpuToken(localGpuToken);
-      invalidateGpuDiscoveryCache();
-      const nextStatus = await checkLocalGpuConnection(localGpuUrl, localGpuToken);
-      setGpuStatus(nextStatus);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      Alert.alert(t('settings.gpuSavedTitle'), t('settings.gpuSavedMsg'));
+      await setAudioOneCallEnabled(val);
+      Haptics.selectionAsync();
       onSettingsChanged?.();
     } catch (err: any) {
+      setAudioOneCall(!val);
       Alert.alert(t('settings.gpuSaveErrTitle'), err?.message || t('settings.gpuSaveErrMsg'));
-    } finally {
-      setIsSavingGpu(false);
+    }
+  };
+
+  const handleToggleBgEnrichment = async (val: boolean) => {
+    setBgEnrichment(val);
+    try {
+      await setBgEnrichmentEnabled(val);
+      Haptics.selectionAsync();
+      onSettingsChanged?.();
+    } catch (err: any) {
+      setBgEnrichment(!val);
+      Alert.alert(t('settings.gpuSaveErrTitle'), err?.message || t('settings.gpuSaveErrMsg'));
+    }
+  };
+
+  const handleCopyDiagnostics = async () => {
+    try {
+      await Clipboard.setStringAsync(formatDiagnosticsReport(diagnostics));
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Alert.alert(t('common.notice'), t('settings.diagCopied'));
+    } catch {
+      // ignore clipboard errors cleanly
     }
   };
 
@@ -690,60 +698,41 @@ export function ApiKeySettingsModal({
               ) : null}
             </View>
 
-            {/* Tùy chọn Local GPU Speech Server (Bearer Auth cho LAN / Tunnel) */}
+            {/* Đường ống Âm thanh thuần Cloud & Tùy chọn Thử nghiệm 1 lệnh gọi */}
             <View style={styles.card}>
               <View style={styles.cardHeader}>
                 <View style={styles.cardIconBox}>
-                  <Feather name="shield" size={18} color="#64748B" />
+                  <Feather name="cloud" size={18} color="#6366F1" />
                 </View>
                 <View style={styles.cardInfo}>
-                  <Text style={styles.cardTitle}>{t('settings.gpuTitle')}</Text>
-                  <Text style={styles.cardSub}>
-                    {t('settings.gpuStatusPrefix')}
-                    {gpuStatus === 'reachable'
-                      ? t('settings.gpuReachable')
-                      : gpuStatus === 'unauthorized'
-                        ? t('settings.gpuUnauthorized')
-                        : gpuStatus === 'unavailable'
-                          ? t('settings.gpuUnavailable')
-                          : t('settings.gpuUnconfigured')}
-                  </Text>
+                  <Text style={styles.cardTitle}>{t('settings.cloudPipelineTitle')}</Text>
+                  <Text style={styles.cardSub}>{t('settings.cloudPipelineSubtitle')}</Text>
                 </View>
               </View>
-              <View style={styles.inputContainer}>
-                <View style={styles.inputWrap}>
-                  <TextInput
-                    style={styles.input}
-                    value={localGpuUrl}
-                    onChangeText={setLocalGpuUrl}
-                    placeholder={t('settings.gpuUrlPlaceholder')}
-                    placeholderTextColor="#94A3B8"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                  />
+              <View style={styles.notifRow}>
+                <View style={{ flex: 1, marginRight: 10 }}>
+                  <Text style={styles.notifTitle}>{t('settings.oneCallLabel')}</Text>
+                  <Text style={styles.cardSubtitle}>{t('settings.oneCallSub')}</Text>
                 </View>
-                <View style={styles.inputWrap}>
-                  <TextInput
-                    style={styles.input}
-                    value={localGpuToken}
-                    onChangeText={setLocalGpuToken}
-                    placeholder={t('settings.gpuTokenPlaceholder')}
-                    placeholderTextColor="#94A3B8"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    secureTextEntry
-                  />
+                <Switch
+                  value={audioOneCall}
+                  onValueChange={handleToggleOneCall}
+                  trackColor={{ false: '#E2E8F0', true: '#C7D2FE' }}
+                  thumbColor={audioOneCall ? '#6366F1' : '#94A3B8'}
+                />
+              </View>
+              <View style={[styles.notifRow, { borderBottomWidth: 0, paddingBottom: 0 }]}>
+                <View style={{ flex: 1, marginRight: 10 }}>
+                  <Text style={styles.notifTitle}>{t('settings.bgEnrichLabel')}</Text>
+                  <Text style={styles.cardSubtitle}>{t('settings.bgEnrichSub')}</Text>
                 </View>
-                <Pressable
-                  style={[styles.saveBtn, isSavingGpu && styles.saveBtnDisabled]}
-                  onPress={handleSaveLocalGpu}
-                  disabled={isSavingGpu}
-                >
-                  <Feather name="shield" size={16} color="#FFFFFF" />
-                  <Text style={styles.saveBtnText}>
-                    {isSavingGpu ? t('common.saving') : t('settings.gpuSaveBtn')}
-                  </Text>
-                </Pressable>
+                <Switch
+                  value={bgEnrichment && !audioOneCall}
+                  onValueChange={handleToggleBgEnrichment}
+                  disabled={audioOneCall}
+                  trackColor={{ false: '#E2E8F0', true: '#C7D2FE' }}
+                  thumbColor={bgEnrichment && !audioOneCall ? '#6366F1' : '#94A3B8'}
+                />
               </View>
             </View>
 
@@ -770,6 +759,12 @@ export function ApiKeySettingsModal({
                   <Text style={styles.diagBtnText}>{t('settings.diagRefresh', { count: diagnostics.length })}</Text>
                 </Pressable>
                 <Pressable
+                  style={styles.diagBtn}
+                  onPress={handleCopyDiagnostics}
+                >
+                  <Text style={styles.diagBtnText}>{t('settings.diagCopy')}</Text>
+                </Pressable>
+                <Pressable
                   style={styles.diagBtnClear}
                   onPress={() => {
                     clearDiagnostics();
@@ -785,7 +780,7 @@ export function ApiKeySettingsModal({
                 diagnostics.slice(-5).reverse().map((d, idx) => (
                   <View key={`${d.timestamp}_${idx}`} style={styles.diagRow}>
                     <Text style={styles.diagRowText}>
-                      {`${d.model} · HTTP ${d.status ?? '-'} · ${d.latencyMs}ms · attempts:${d.httpAttemptCount} · retry:${d.retryCount}${d.cacheHit ? ' · cache' : ''}${d.sttSource ? ` · stt:${d.sttSource}` : ''}`}
+                      {`${d.task ? `[${d.task}] ` : ''}${d.model} · HTTP ${d.status ?? '-'} · ${d.latencyMs}ms · attempts:${d.httpAttemptCount} · retry:${d.retryCount}${d.cacheHit ? ' · cache' : ''}${d.sttSource ? ` · stt:${d.sttSource}` : ''}${d.audioDurationMs ? ` · audio:${d.audioDurationMs}ms` : ''}`}
                     </Text>
                     {(d.errorCategory || (d.guardrailWarnings && d.guardrailWarnings.length > 0)) ? (
                       <Text style={styles.diagWarnText}>

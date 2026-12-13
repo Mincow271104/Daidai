@@ -49,7 +49,7 @@ export function HomeScreen() {
   const [showPasteInput, setShowPasteInput] = useState(false);
   const [pendingItems, setPendingItems] = useState<AISentenceItem[] | null>(null);
   const [newlyAdded, setNewlyAdded] = useState<VocabularyItem[]>([]);
-  const [audioSource, setAudioSource] = useState<'local' | 'gemini' | null>(null);
+  const [audioSource, setAudioSource] = useState<'local' | 'gemini' | 'offline' | null>(null);
 
   useEffect(() => {
     loadVocabulary();
@@ -161,12 +161,14 @@ export function HomeScreen() {
           setMascotState('confused', t('home.tooShort'));
           return;
         }
+        if (isProcessingRef.current) return;
         const requestLang = getRuntimeAppLanguage();
         const online = await ensureOnline(t('home.voiceAnalyzeFeature'));
         if (!online) {
           setMascotState('idle', getRandomPhrase('idle', appLanguage));
           return;
         }
+        isProcessingRef.current = true;
         setIsProcessing(true);
         setPendingItems(null);
         setMascotState('processing', getRandomPhrase('processing', appLanguage));
@@ -174,7 +176,7 @@ export function HomeScreen() {
           const result = await processAudio(uri, field, durationMs, requestLang);
           const spoken = result.transcribed_text?.trim() ?? '';
           setTranscribedText(spoken);
-          setAudioSource(result.source ?? null);
+          setAudioSource(result.source ?? 'gemini');
 
           if (result.items && result.items.length > 0) {
             setPendingItems(result.items);
@@ -198,6 +200,7 @@ export function HomeScreen() {
           }
         } finally {
           setIsProcessing(false);
+          isProcessingRef.current = false;
         }
       } finally {
         await cleanupTransientAudioFile(uri);
@@ -382,17 +385,17 @@ export function HomeScreen() {
             {audioSource && !isProcessing && (
               <View style={styles.audioSourceBadge}>
                 <Feather
-                  name={audioSource === 'local' ? 'cpu' : 'cloud'}
+                  name={audioSource === 'offline' || audioSource === 'local' ? 'zap' : 'cloud'}
                   size={12}
-                  color={audioSource === 'local' ? '#10B981' : '#6366F1'}
+                  color={audioSource === 'offline' || audioSource === 'local' ? '#10B981' : '#6366F1'}
                 />
                 <Text
                   style={[
                     styles.audioSourceText,
-                    { color: audioSource === 'local' ? '#10B981' : '#6366F1' },
+                    { color: audioSource === 'offline' || audioSource === 'local' ? '#10B981' : '#6366F1' },
                   ]}
                 >
-                  {audioSource === 'local' ? t('home.sourceGpu') : t('home.sourceCloud')}
+                  {audioSource === 'offline' || audioSource === 'local' ? t('home.sourceOffline') : t('home.sourceCloud')}
                 </Text>
               </View>
             )}

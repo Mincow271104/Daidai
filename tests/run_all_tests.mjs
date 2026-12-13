@@ -80,3 +80,9 @@ execFileSync(process.execPath, ['--test', 'tests/bilingual_core_functionality_au
   cwd: root,
   stdio: 'inherit',
 });
+
+console.log('=== Running Cloud-Only Audio Pipeline & One-Call Optimization Suite ===');
+execFileSync(process.execPath, ['--test', 'tests/cloud_only_audio_optimization_test.mjs'], {
+  cwd: root,
+  stdio: 'inherit',
+});

@@ -45,13 +45,19 @@ npx expo start
 
 ---
 
-## 4. Optional Local GPU Speech Server (`server/gpu_server.py`)
+## 4. Cloud-Only AI Audio Architecture (Local GPU Server Retired)
 
-If you choose to run local Whisper STT instead of Gemini audio transcription:
+As of the Cloud-Only Audio Pipeline upgrade, the mobile application uses **Google Gemini Cloud API directly** for all speech-to-text, audio understanding, translation, and terminology extraction:
 
-1. Start `server/gpu_server.py` (default port `8000`; inference runs via `asyncio.to_thread` guarded by `asyncio.Lock`).
-2. **Bearer Authentication:** Direct loopback (`127.0.0.1` / `::1`) without proxy headers supports local dev no-auth unless `DAIDAI_REQUIRE_AUTH=1`; all LAN/Wi-Fi and Cloudflare Tunnel requests (including forwarded headers such as `CF-Connecting-IP` / `X-Forwarded-For`) require `Authorization: Bearer <token>`.
-3. The server token is read from `DAIDAI_GPU_TOKEN` or persisted in `server/gpu_auth_config.json` (gitignored); startup fails safely if token persistence fails. Enter the server URL and Bearer token inside **API Key Settings** (`daidai_local_gpu_token` in SecureStore).
+- Active voice pipelines (`HomeScreen`, `ConversationScreen`, `AiChatScreen`, `SpeakPractice`, `NativeFeedbackModal`) never probe or upload audio to local GPU endpoints.
+- Any previously saved legacy `local_gpu_url` / `daidai_local_gpu_token` entries remain ignored in local storage for backward compatibility and are never transmitted over the network or included in backups.
+- The experimental `server/gpu_server.py` prototype remains archived in the repository as non-active server code (covered by `tests/test_gpu_auth.py` and `tests/test_gpu_server_concurrency.py`).
+
+### Feature-Flagged Experimental One-Call Audio Mode
+
+- The app defaults to the **verified two-stage Cloud path** (`audio_one_call_enabled = '0'`) pending Product Owner live API + audio sample accuracy acceptance.
+- Users and reviewers can opt into the experimental single-call multimodal audio path (`audio_one_call_enabled = '1'`) inside **Settings**, reducing normal voice interactions from two sequential Cloud calls to one while preserving Taiwan Traditional Chinese guardrails.
+- Background Pass 2 enrichment in `ConversationScreen` can also be toggled (`conversation_bg_enrichment_enabled`) so model call counts remain transparent.
 
 ---
 

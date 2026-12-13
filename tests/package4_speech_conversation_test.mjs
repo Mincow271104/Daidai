@@ -45,7 +45,6 @@ execFileSync(
     'src/services/geminiTransport.ts',
     'src/services/secureKeys.ts',
     'src/services/quotaTracker.ts',
-    'src/services/gpuDiscovery.ts',
     'src/services/conversationContext.ts',
     'src/services/api.ts',
   ],
@@ -63,6 +62,9 @@ Module._load = function (request, parent, isMain) {
     return {
       cacheDirectory: 'file:///mock/cache/',
       documentDirectory: 'file:///mock/documents/',
+      EncodingType: { Base64: 'base64', UTF8: 'utf8' },
+      getInfoAsync: async () => ({ exists: true, size: 16 }),
+      readAsStringAsync: async () => 'RkFLRV9BVURJTw==',
       deleteAsync: async () => {},
       uploadAsync: async () => ({ status: 500, body: '{}' }),
       FileSystemUploadType: { MULTIPART: 0 },
@@ -104,11 +106,6 @@ const {
   cleanupTransientAudioFile,
 } = req(path.join(outDir, 'utils', 'recorderLifecycle.js'));
 const {
-  buildLocalGpuCandidates,
-  probeLocalGpuCandidates,
-  invalidateGpuDiscoveryCache,
-} = req(path.join(outDir, 'services', 'gpuDiscovery.js'));
-const {
   CONTEXT_TTL_MS,
   isContextDependentUtterance,
   selectEligibleContextTurns,
@@ -130,10 +127,14 @@ const { flushAndClearQuotaTimerForTest } = req(path.join(outDir, 'services', 'qu
 const {
   ensureGeminiKeysInitialized,
   translateInstantFirstPass,
-  getLocalGpuCandidates,
+  transcribeSpeech,
   setCustomUserKeys,
   setGeminiFetchOverrideForTest,
 } = req(path.join(outDir, 'services', 'api.js'));
+const {
+  setLocalGpuUrlSetting,
+  getLocalGpuUrlSetting,
+} = req(path.join(outDir, 'database', 'repository.js'));
 
 function createSqliteAdapter(sqliteDb) {
   return {
@@ -179,41 +180,48 @@ test('WP-04 A4: Recorder lifecycle at-most-once convergence & transient vs persi
   assert.deepEqual(deleted, ['file:///mock/cache/rec_1.m4a']);
 });
 
-test('WP-04 B1/B2: No hardcoded private LAN IPs, parallel GPU probe & 30s negative cache', async () => {
-  const runtimeCandidates = getLocalGpuCandidates();
-  assert.equal(runtimeCandidates.some((u) => u.includes('172.17.14.')), false);
+test('WP-04 B1/B2: Cloud-only audio cutover skips retired local GPU endpoints and preserves legacy settings', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  const adapter = createSqliteAdapter(sqlite);
+  await runMigrations(adapter);
+  activeTestDbAdapter = adapter;
 
-  const built = buildLocalGpuCandidates({
-    configuredUrl: 'http://192.168.1.55:8000/',
-    lastWorkingUrl: 'http://192.168.1.55:8000',
-    devHostIp: '192.168.1.60',
+  await setLocalGpuUrlSetting('http://192.168.1.55:8000/');
+  assert.equal(await getLocalGpuUrlSetting(), 'http://192.168.1.55:8000');
+
+  await ensureGeminiKeysInitialized();
+  setCustomUserKeys(['FAKE_PKG4_WP04_KEY']);
+  invalidateModelCapabilitiesCache();
+
+  let localCalls = 0;
+  setGeminiFetchOverrideForTest(async (url) => {
+    const u = String(url);
+    if (u.includes('192.168.1.55') || u.includes('/health') || u.includes('/transcribe')) {
+      localCalls += 1;
+      throw new Error(`Retired local GPU endpoint must not be contacted: ${u}`);
+    }
+    if (u.includes('/models?')) {
+      return new Response(
+        JSON.stringify({ models: [{ name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }] }),
+        { status: 200 }
+      );
+    }
+    return new Response(
+      JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ text: '你好' }) }] } }] }),
+      { status: 200 }
+    );
   });
-  assert.deepEqual(built, ['http://192.168.1.55:8000', 'http://192.168.1.60:8000']);
 
-  invalidateGpuDiscoveryCache();
-  let fetchCount = 0;
-  const mockFailFetch = async () => {
-    fetchCount += 1;
-    throw new Error('ECONNREFUSED');
-  };
-
-  const t0 = 1_700_000_000_000;
-  const p1 = await probeLocalGpuCandidates(built, 'tok_1', { nowMs: t0, fetchImpl: mockFailFetch });
-  assert.equal(p1.reachableUrl, null);
-  assert.equal(p1.fromNegativeCache, false);
-  assert.equal(fetchCount, 2);
-
-  // Within 30s TTL -> negative cache hit, 0 new network probes
-  const p2 = await probeLocalGpuCandidates(built, 'tok_1', { nowMs: t0 + 10_000, fetchImpl: mockFailFetch });
-  assert.equal(p2.fromNegativeCache, true);
-  assert.equal(fetchCount, 2);
-
-  // Token change invalidates negative cache
-  const p3 = await probeLocalGpuCandidates(built, 'tok_2', {
-    nowMs: t0 + 10_000,
-    fetchImpl: async (url) => ({ ok: String(url).includes('1.60'), status: String(url).includes('1.60') ? 200 : 500 }),
-  });
-  assert.equal(p3.reachableUrl, 'http://192.168.1.60:8000');
+  try {
+    const res = await transcribeSpeech('file:///mock/cache/wp04_test.m4a', 'zh', 'daily', 1000, 'en');
+    assert.equal(localCalls, 0);
+    assert.equal(res?.source, 'gemini');
+    assert.equal(res?.text, '你好');
+  } finally {
+    setGeminiFetchOverrideForTest(undefined);
+    await flushAndClearQuotaTimerForTest();
+    activeTestDbAdapter = null;
+  }
 });
 
 test('WP-07 C1–C4: Context window (2 turns / 5-min TTL), session isolation, register & cache keys', async () => {

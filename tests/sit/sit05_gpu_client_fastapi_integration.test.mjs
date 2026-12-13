@@ -55,63 +55,19 @@ async function startLoopbackBridge() {
   return { proc, baseUrl: `http://127.0.0.1:${port}` };
 }
 
-test('SIT-05: TypeScript GPU client <-> real FastAPI auth/transcribe loopback, fallback & cleanup', async () => {
+test('SIT-05: Cloud-only audio cutover ignores active FastAPI loopback/legacy GPU settings, routes to Gemini Cloud & cleans up', async () => {
   await resetTestDatabase();
   const repo = loadCompiled('src/database/repository.js');
   const secureKeys = loadCompiled('src/services/secureKeys.js');
-  const gpuDiscovery = loadCompiled('src/services/gpuDiscovery.js');
   const diag = loadCompiled('src/services/diagnostics.js');
   const lifecycle = loadCompiled('src/utils/recorderLifecycle.js');
   const api = loadCompiled('src/services/api.js');
 
   diag.clearDiagnostics();
-  gpuDiscovery.invalidateGpuDiscoveryCache();
 
-  // Save synthetic Gemini key for fallback testing
+  // Save synthetic Gemini key for Cloud routing verification
   await secureKeys.saveSecureGeminiKeys([GEMINI_KEY]);
   await api.ensureGeminiKeysInitialized();
-
-  // Use native fetch for real loopback TCP traffic, mocking only Gemini Cloud fallback URL
-  const http = await import('node:http');
-
-  async function loopbackFetch(url, init = {}) {
-    const u = new URL(String(url));
-    let bodyBuf = undefined;
-    const headers = { ...(init.headers || {}) };
-    if (init.body instanceof FormData) {
-      const tmpRes = new Response(init.body);
-      headers['content-type'] = tmpRes.headers.get('content-type');
-      bodyBuf = Buffer.from(await tmpRes.arrayBuffer());
-      headers['content-length'] = String(bodyBuf.length);
-    } else if (typeof init.body === 'string') {
-      bodyBuf = Buffer.from(init.body, 'utf8');
-    }
-
-    return new Promise((resolve, reject) => {
-      const req = http.request(
-        {
-          hostname: u.hostname,
-          port: u.port,
-          path: u.pathname + u.search,
-          method: init.method || 'GET',
-          headers,
-        },
-        (res) => {
-          const chunks = [];
-          res.on('data', (c) => chunks.push(c));
-          res.on('end', () => {
-            resolve(new Response(Buffer.concat(chunks), { status: res.statusCode }));
-          });
-        }
-      );
-      req.on('error', reject);
-      if (init.signal) {
-        init.signal.addEventListener('abort', () => req.destroy(new Error('Aborted')));
-      }
-      if (bodyBuf) req.write(bodyBuf);
-      req.end();
-    });
-  }
 
   const { proc, baseUrl } = await startLoopbackBridge();
   const sampleAudioPath = path.join(mockState.tempFsRoot, 'cache', 'sit05_sample.m4a');
@@ -120,10 +76,12 @@ test('SIT-05: TypeScript GPU client <-> real FastAPI auth/transcribe loopback, f
 
   try {
     let geminiCalls = 0;
-    mockState.fetchHandler = async (url, init) => {
+    let localServerHits = 0;
+    mockState.fetchHandler = async (url) => {
       const u = String(url);
-      if (u.startsWith(baseUrl)) {
-        return loopbackFetch(u, init);
+      if (u.startsWith(baseUrl) || u.includes('/health') || u.includes('/transcribe')) {
+        localServerHits += 1;
+        throw new Error(`Retired local GPU endpoint must NEVER be called: ${u}`);
       }
       if (u.includes('generativelanguage.googleapis.com')) {
         if (!u.includes(':generateContent') && u.includes('/models')) {
@@ -143,64 +101,20 @@ test('SIT-05: TypeScript GPU client <-> real FastAPI auth/transcribe loopback, f
       throw new Error(`Unexpected URL in SIT-05: ${u}`);
     };
 
-    // 1. Missing/invalid Bearer token rejected 401 -> probeLocalGpuCandidates returns unauthorized + triggers negative cache
+    // 1. Legacy GPU URL + Bearer Token saved in storage must remain intact yet completely ignored
     await repo.setLocalGpuUrlSetting(baseUrl);
-    api.setLocalGpuUrlCache(baseUrl);
-    await secureKeys.saveLocalGpuToken('WRONG_TOKEN');
-
-    const unauthState = await gpuDiscovery.checkLocalGpuConnection(baseUrl, 'WRONG_TOKEN', loopbackFetch);
-    assert.equal(unauthState, 'unauthorized');
-
-    const unauthProbe = await gpuDiscovery.probeLocalGpuCandidates([baseUrl], 'WRONG_TOKEN');
-    assert.equal(unauthProbe.reachableUrl, null);
-    assert.equal(unauthProbe.unauthorized, true);
-
-    // Negative cache active immediately for WRONG_TOKEN
-    const cachedProbe = await gpuDiscovery.probeLocalGpuCandidates([baseUrl], 'WRONG_TOKEN');
-    assert.equal(cachedProbe.fromNegativeCache, true);
-
-    // Unauthorized GPU skips local STT cleanly & falls back to Gemini mock
-    const fallbackRes = await api.transcribeSpeech(`file://${sampleAudioPath}`, 'zh', 'it', 1200);
-    assert.equal(fallbackRes.source, 'gemini');
-    assert.equal(fallbackRes.text, '我用金融卡付款');
-    assert.equal(geminiCalls >= 1, true);
-
-    // 2. Valid Bearer token -> parallel probe reaches FastAPI /health & multipart /transcribe returns stubbed TW text
-    gpuDiscovery.invalidateGpuDiscoveryCache();
     await secureKeys.saveLocalGpuToken(GPU_TOKEN);
+    assert.equal(await repo.getLocalGpuUrlSetting(), baseUrl);
+    assert.equal(await secureKeys.getLocalGpuToken(), GPU_TOKEN);
 
-    const validState = await gpuDiscovery.checkLocalGpuConnection(baseUrl, GPU_TOKEN, loopbackFetch);
-    assert.equal(validState, 'reachable');
+    // 2. Cloud-only transcribeSpeech goes directly to Gemini Cloud with zero /health or /transcribe calls
+    const res1 = await api.transcribeSpeech(`file://${sampleAudioPath}`, 'zh', 'it', 1200);
+    assert.equal(res1.source, 'gemini');
+    assert.equal(res1.text, '我用金融卡付款');
+    assert.equal(localServerHits, 0, 'Must never probe or upload to local FastAPI server');
+    assert.equal(geminiCalls, 1, 'Cloud STT executes 1 direct Gemini call');
 
-    const okRes = await api.transcribeSpeech(`file://${sampleAudioPath}`, undefined, 'it', 1200);
-    assert.equal(okRes.source, 'local');
-    assert.equal(okRes.text, '請用 LINE Pay 確認');
-
-    // Simulated FastAPI Whisper inference error -> falls back cleanly to Gemini mock without crash
-    const savedHandler = mockState.fetchHandler;
-    const origLoopbackFetch = loopbackFetch;
-    const crashHeadersMock = async (url, init = {}) => {
-      const u = String(url);
-      if (u.startsWith(baseUrl)) {
-        return origLoopbackFetch(u, {
-          ...init,
-          headers: { ...(init.headers || {}), 'X-Sit-Simulate-Crash': '1' },
-        });
-      }
-      return savedHandler(url, init);
-    };
-    mockState.fetchHandler = crashHeadersMock;
-    try {
-      // Wait: FileSystem.uploadAsync uses global fetch -> mockState.fetchHandler!
-      // When Whisper returns error JSON, transcribeLocal returns { text: '', error } -> transcribeSpeech falls back cleanly to Gemini
-      const crashRes = await api.transcribeSpeech(`file://${sampleAudioPath}`, 'zh', 'it', 1200);
-      assert.equal(crashRes.source, 'gemini');
-      assert.equal(crashRes.text, '我用金融卡付款');
-    } finally {
-      mockState.fetchHandler = savedHandler;
-    }
-
-    // 3. Cancellation / cleanup convergence & zero secret leakage in diagnostics
+    // 3. Cancellation / cleanup convergence & zero secret/legacy token leakage in diagnostics
     const lc = lifecycle.createRecorderLifecycleState();
     lifecycle.markRecordingStarted(lc);
     assert.equal(lifecycle.claimRecordingStop(lc, 'cancel'), true);
@@ -212,7 +126,9 @@ test('SIT-05: TypeScript GPU client <-> real FastAPI auth/transcribe loopback, f
     const diagSnap = JSON.stringify(diag.getDiagnostics());
     assert.equal(diagSnap.includes(GPU_TOKEN), false);
     assert.equal(diagSnap.includes(GEMINI_KEY), false);
-    assert.ok(diagSnap.includes('local-whisper'), 'Diagnostic entry records local-whisper STT source');
+    assert.equal(diagSnap.includes(baseUrl), false);
+    assert.equal(diagSnap.includes('local-whisper'), false);
+    assert.ok(diagSnap.includes('"sttSource":"gemini"'));
   } finally {
     proc.kill();
     await quotaCleanupSafe();

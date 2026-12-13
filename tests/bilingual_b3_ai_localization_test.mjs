@@ -462,39 +462,34 @@ test('B3-01: All AI workflows capture localized instructions & prompts in vi and
         assert.ok(procCap[1].prompt.includes('Quy tắc phân tích đa ngữ'));
       }
 
-      // translateConversationTurn (STT + turn translation)
-      const convTurnCap = captureRequests((_e, n) => {
-        if (n === 1) {
-          return jsonRes({
-            candidates: [{ content: { parts: [{ text: JSON.stringify({ transcribed_text: 'Please check the API.' }) }] } }],
-          });
-        }
-        return jsonRes({
+      // translateAudioTurnOneCall (single-call bilingual Conversation audio prompt parity)
+      const convTurnCap = captureRequests(() =>
+        jsonRes({
           candidates: [{
             content: {
               parts: [{
                 text: JSON.stringify({
+                  spoken_text: 'Please check the API.',
+                  topic: 'work',
                   translation_tw: '請確認一下 API。',
                   pinyin: 'qǐng quèrèn yíxià API.',
                   translation_vi: 'Vui lòng kiểm tra giúp API.',
                   translation_en: 'Please check the API.',
                   chunks: ['請確認', '一下 API。'],
-                  terms: [],
                 }),
               }],
             },
           }],
-        });
-      });
-      const convTurn = await api.translateConversationTurn(dummyAudio, 'me', 'it', lang);
+        })
+      );
+      const convTurn = await api.translateAudioTurnOneCall(dummyAudio, 'me', 'it', { lang });
       assert.equal(convTurn.spoken_text, 'Please check the API.');
       assert.equal(convTurn.translation_tw, '請確認一下 API。');
+      assert.equal(convTurnCap.length, 1);
       if (lang === 'en') {
-        assert.ok(convTurnCap[0].prompt.includes('transcribe verbatim'));
-        assert.ok(convTurnCap[1].prompt.includes('Reference industry'));
+        assert.ok(convTurnCap[0].prompt.includes('Verbatim transcript'));
       } else {
-        assert.ok(convTurnCap[0].prompt.includes('Hãy nghe đoạn âm thanh'));
-        assert.ok(convTurnCap[1].prompt.includes('Nhiệm vụ:'));
+        assert.ok(convTurnCap[0].prompt.includes('Chép lại nguyên văn'));
       }
     }
   } finally {

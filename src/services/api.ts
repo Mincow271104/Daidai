@@ -1,4 +1,3 @@
-import { NativeModules } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import {
   AIAnalysisResult,
@@ -28,7 +27,7 @@ import {
   findOfflinePhraseChinese,
   getLegacySqlApiKeys,
   clearLegacySqlApiKeys,
-  getLocalGpuUrlSetting,
+  getAudioOneCallEnabled,
   getOtherVietnameseMeanings,
   getOtherSentences,
   getSentenceChunksPool,
@@ -40,7 +39,6 @@ import {
 import {
   loadAndMigrateGeminiKeys,
   getLastSecureStoreError,
-  getLocalGpuToken,
 } from './secureKeys';
 import {
   executeGeminiJsonPost,
@@ -71,6 +69,8 @@ import {
   CHINESE_SPEECH_SYSTEM_INSTRUCTION,
   buildTranscribeSpeechInstruction,
   buildProcessAudioSpeechPrompt,
+  buildProcessAudioOneCallPrompt,
+  buildConversationAudioOneCallPrompt,
   buildAnalyzeTextPrompt,
   buildAnalyzeChunksPrompt,
   buildWordContextPrompt,
@@ -85,8 +85,6 @@ import {
   buildAiChatReasoningPass2Prompt,
   buildInstantTranslationPrompt,
   buildBackgroundPass2Prompt,
-  buildConversationTurnSttPrompt,
-  buildConversationTurnPrompt,
   buildFullDialogueScenarioPrompt,
   buildDialogueTurnPrompt,
   buildDistractorsPrompt,
@@ -94,12 +92,12 @@ import {
 } from './aiPrompts';
 import { rankPhraseCorrections } from './feedbackRelevance';
 import { getAvailableModelsForKey, invalidateModelCapabilitiesCache } from './modelCapabilities';
-import { appendDiagnostic } from './diagnostics';
 import {
-  buildLocalGpuCandidates,
-  probeLocalGpuCandidates,
-  invalidateGpuDiscoveryCache,
-} from './gpuDiscovery';
+  appendDiagnostic,
+  DiagnosticStageSpans,
+  DiagnosticTaskLabel,
+  DiagnosticUsageMetadata,
+} from './diagnostics';
 import {
   shuffleReorderChunks,
   buildSelfCheckQuest,
@@ -132,7 +130,6 @@ export {
 // ─── Cấu hình API Keys & Xoay tua khi hết Quota (SecureStore BYOK) ───────────
 let customUserKeys: string[] = [];
 let keyInitPromise: Promise<void> | null = null;
-let cachedLocalGpuUrl = '';
 let geminiFetchOverrideForTest: typeof fetch | undefined = undefined;
 
 function snapshotLang(explicit?: AppLanguage): AppLanguage {
@@ -157,11 +154,6 @@ export function setCustomUserKeys(keys: string[]): void {
   console.log(`[Gemini] Đã nạp ${customUserKeys.length} API Key từ bộ nhớ an toàn`);
 }
 
-export function setLocalGpuUrlCache(url: string): void {
-  cachedLocalGpuUrl = url.trim().replace(/\/$/, '');
-  invalidateGpuDiscoveryCache();
-}
-
 export function ensureGeminiKeysInitialized(): Promise<void> {
   if (!keyInitPromise) {
     keyInitPromise = (async () => {
@@ -171,10 +163,6 @@ export function ensureGeminiKeysInitialized(): Promise<void> {
       });
       setCustomUserKeys(res.keys);
       await initializeQuotaLedger(res.keys).catch(() => {});
-      const savedGpuUrl = await getLocalGpuUrlSetting().catch(() => '');
-      if (savedGpuUrl) {
-        setLocalGpuUrlCache(savedGpuUrl);
-      }
     })().catch((err) => {
       console.warn('[Gemini] SecureStore initialization warning:', err?.message || err);
     });
@@ -276,33 +264,6 @@ export async function testGeminiApiKey(
   }
 }
 
-const LOCAL_AI_URL = (process.env.EXPO_PUBLIC_LOCAL_AI_URL ?? '').replace(/\/$/, '');
-
-let lastWorkingGpuUrl: string | null = null;
-
-// Lấy danh sách các địa chỉ GPU server có thể kết nối (không hardcode LAN IP riêng)
-export function getLocalGpuCandidates(): string[] {
-  let devHostIp: string | null = null;
-  try {
-    const scriptURL: string | undefined = NativeModules?.SourceCode?.scriptURL;
-    if (scriptURL) {
-      const match = scriptURL.match(/^https?:\/\/([^:/]+)/);
-      if (match && match[1] && match[1] !== 'localhost' && match[1] !== '127.0.0.1') {
-        devHostIp = match[1];
-      }
-    }
-  } catch {
-    // bỏ qua
-  }
-
-  return buildLocalGpuCandidates({
-    configuredUrl: cachedLocalGpuUrl,
-    lastWorkingUrl: lastWorkingGpuUrl,
-    devHostIp,
-    envUrl: LOCAL_AI_URL,
-  });
-}
-
 export interface GeminiModelCatalogEntry {
   id: string;
   lifecycle: 'ga' | 'alias' | 'preview' | 'experimental' | 'deprecated';
@@ -377,6 +338,137 @@ export const AI_CHAT_MODELS: string[] = selectAuthoritativeModelPool([
   'gemini-3.1-flash-lite',
   'gemini-3.8-flash',
 ]);
+
+export type ThinkingLevel = 'minimal' | 'low' | 'medium' | 'high';
+
+export interface GeminiTaskProfile {
+  name: 'AUDIO_STT' | 'AUDIO_TO_TRANSLATION' | 'TEXT_TRANSLATION' | 'BACKGROUND_ENRICHMENT' | 'AI_CHAT';
+  models: string[];
+  thinkingLevel?: ThinkingLevel;
+  timeoutMs: number;
+}
+
+/**
+ * Explicit task-specific Cloud routing profiles separating latency-sensitive audio/translation
+ * calls from general chat reasoning while keeping fallback chains short and audio-compatible.
+ */
+export const GEMINI_TASK_PROFILES: Record<GeminiTaskProfile['name'], GeminiTaskProfile> = {
+  AUDIO_STT: {
+    name: 'AUDIO_STT',
+    models: selectAuthoritativeModelPool([
+      ...(process.env.EXPO_PUBLIC_GEMINI_MODEL ? [process.env.EXPO_PUBLIC_GEMINI_MODEL] : []),
+      'gemini-3.5-flash-lite',
+      'gemini-3.6-flash',
+      'gemini-3.8-flash',
+    ]),
+    thinkingLevel: 'minimal',
+    timeoutMs: 12_000,
+  },
+  AUDIO_TO_TRANSLATION: {
+    name: 'AUDIO_TO_TRANSLATION',
+    models: selectAuthoritativeModelPool([
+      ...(process.env.EXPO_PUBLIC_GEMINI_MODEL ? [process.env.EXPO_PUBLIC_GEMINI_MODEL] : []),
+      'gemini-3.5-flash-lite',
+      'gemini-3.6-flash',
+      'gemini-3.8-flash',
+      'gemini-4-hydrogen',
+    ]),
+    thinkingLevel: 'minimal',
+    timeoutMs: 14_000,
+  },
+  TEXT_TRANSLATION: {
+    name: 'TEXT_TRANSLATION',
+    models: selectAuthoritativeModelPool([
+      ...(process.env.EXPO_PUBLIC_GEMINI_MODEL ? [process.env.EXPO_PUBLIC_GEMINI_MODEL] : []),
+      'gemini-3.5-flash-lite',
+      'gemini-3.6-flash',
+      'gemini-3.8-flash',
+    ]),
+    thinkingLevel: 'minimal',
+    timeoutMs: 11_000,
+  },
+  BACKGROUND_ENRICHMENT: {
+    name: 'BACKGROUND_ENRICHMENT',
+    models: selectAuthoritativeModelPool([
+      'gemini-3.5-flash-lite',
+      'gemini-3.6-flash',
+    ]),
+    thinkingLevel: 'minimal',
+    timeoutMs: 11_000,
+  },
+  AI_CHAT: {
+    name: 'AI_CHAT',
+    models: AI_CHAT_MODELS,
+    timeoutMs: 14_000,
+  },
+};
+
+/**
+ * Map requested thinking level to a value officially supported by the target model.
+ * Prevents HTTP 400 round-trips on models like gemini-3.8-flash / gemini-4-hydrogen
+ * that reject `minimal` (official docs: low/medium/high only) and omits thinking on
+ * dedicated transcribe models.
+ */
+export function resolveSupportedThinkingLevel(
+  model: string,
+  requested?: ThinkingLevel
+): ThinkingLevel | undefined {
+  if (!requested) return undefined;
+  const id = model.trim().toLowerCase();
+  if (id.includes('transcribe')) return undefined;
+  if (id.startsWith('gemini-3.8-flash') || id.startsWith('gemini-4-')) {
+    return requested === 'minimal' ? 'low' : requested;
+  }
+  if (
+    id.startsWith('gemini-3.5-flash-lite') ||
+    id.startsWith('gemini-3.6-flash') ||
+    id.startsWith('gemini-3.1-flash-lite') ||
+    id.startsWith('gemini-3-flash') ||
+    id.startsWith('gemini-flash-lite')
+  ) {
+    return requested;
+  }
+  return requested === 'minimal' ? 'low' : requested;
+}
+
+function shouldAttachDeprecatedTemperature(model: string): boolean {
+  const id = model.trim().toLowerCase();
+  // Sampling params (temperature/top_p/top_k) are deprecated starting Gemini 3.5 Flash-Lite / 3.6+ and Gemini 4
+  if (
+    id.startsWith('gemini-3.5-') ||
+    id.startsWith('gemini-3.6-') ||
+    id.startsWith('gemini-3.7-') ||
+    id.startsWith('gemini-3.8-') ||
+    id.startsWith('gemini-4-') ||
+    id.startsWith('gemini-flash-')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function extractUsageMetadata(data: any): DiagnosticUsageMetadata | undefined {
+  const u = data?.usageMetadata;
+  if (!u || typeof u !== 'object') return undefined;
+  const promptTokenCount = typeof u.promptTokenCount === 'number' ? u.promptTokenCount : undefined;
+  const candidatesTokenCount = typeof u.candidatesTokenCount === 'number' ? u.candidatesTokenCount : undefined;
+  const thoughtsTokenCount = typeof u.thoughtsTokenCount === 'number' ? u.thoughtsTokenCount : undefined;
+  const totalTokenCount = typeof u.totalTokenCount === 'number' ? u.totalTokenCount : undefined;
+  if (
+    promptTokenCount === undefined &&
+    candidatesTokenCount === undefined &&
+    thoughtsTokenCount === undefined &&
+    totalTokenCount === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    promptTokenCount,
+    candidatesTokenCount,
+    thoughtsTokenCount,
+    totalTokenCount,
+  };
+}
 
 const FALLBACK_OVERLOAD_STATUSES = new Set([404, 500, 502, 503, 504]);
 const MODEL_COOLDOWN_MS = 60_000;
@@ -550,18 +642,10 @@ const AUDIO_ANALYSIS_SCHEMA = {
   required: ['transcribed_text', 'items'],
 };
 
-const SPEECH_TRANSCRIBE_SCHEMA = {
-  type: 'OBJECT',
-  properties: {
-    transcribed_text: { type: 'STRING' },
-  },
-  required: ['transcribed_text'],
-};
-
 export interface TranscribeResult {
   text: string;
   pinyin?: string;
-  source: 'local' | 'gemini';
+  source: 'gemini';
   error?: string;
 }
 
@@ -603,17 +687,18 @@ const WORD_CONTEXT_SCHEMA = {
   required: ['word', 'pinyin', 'vi_in_context', 'en_in_context', 'general_meaning'],
 };
 
-const CONVERSATION_TURN_SCHEMA = {
+const CONVERSATION_AUDIO_ONE_CALL_SCHEMA = {
   type: 'OBJECT',
   properties: {
+    spoken_text: { type: 'STRING' },
+    topic: { type: 'STRING' },
     translation_tw: { type: 'STRING' },
     pinyin: { type: 'STRING' },
     translation_vi: { type: 'STRING' },
     translation_en: { type: 'STRING' },
     chunks: { type: 'ARRAY', items: { type: 'STRING' } },
-    terms: { type: 'ARRAY', items: TERM_ITEM_SCHEMA },
   },
-  required: ['translation_tw', 'pinyin', 'translation_vi', 'translation_en', 'chunks'],
+  required: ['spoken_text', 'topic', 'translation_tw', 'pinyin', 'translation_vi'],
 };
 
 const INSTANT_TRANSLATION_SCHEMA = {
@@ -821,8 +906,15 @@ function cleanAndParseJson<T>(raw: string): T {
 
 export interface GeminiCallOptions {
   overrideModels?: string[];
-  thinkingLevel?: 'minimal' | 'medium' | 'high';
+  thinkingLevel?: ThinkingLevel;
   lang?: AppLanguage;
+  taskProfile?: GeminiTaskProfile;
+  task?: DiagnosticTaskLabel;
+  timeoutMs?: number;
+  audioDurationMs?: number;
+  audioApproxBytes?: number;
+  externalStages?: DiagnosticStageSpans;
+  sttSource?: string;
 }
 
 // ─── Lõi gọi Gemini: Tự động đổi key & model khi lỗi hoặc hết quota ──────────
@@ -834,14 +926,29 @@ async function callGemini<T>(
   options?: GeminiCallOptions | string[]
 ): Promise<T> {
   let overrideModels: string[] | undefined;
-  let thinkingLevel: 'minimal' | 'medium' | 'high' | undefined;
+  let thinkingLevel: ThinkingLevel | undefined;
   let explicitLang: AppLanguage | undefined;
+  let taskProfile: GeminiTaskProfile | undefined;
+  let taskLabel: DiagnosticTaskLabel | undefined;
+  let requestTimeoutMs = 14000;
+  let audioDurationMs: number | undefined;
+  let audioApproxBytes: number | undefined;
+  let externalStages: DiagnosticStageSpans | undefined;
+  let sttSource: string | undefined;
+
   if (Array.isArray(options)) {
     overrideModels = options;
   } else if (options && typeof options === 'object') {
     overrideModels = options.overrideModels;
-    thinkingLevel = options.thinkingLevel;
+    taskProfile = options.taskProfile;
+    thinkingLevel = options.thinkingLevel ?? taskProfile?.thinkingLevel;
     explicitLang = options.lang;
+    taskLabel = options.task;
+    requestTimeoutMs = options.timeoutMs ?? taskProfile?.timeoutMs ?? 14000;
+    audioDurationMs = options.audioDurationMs;
+    audioApproxBytes = options.audioApproxBytes;
+    externalStages = options.externalStages;
+    sttSource = options.sttSource;
   }
   const reqLang = snapshotLang(explicitLang);
 
@@ -880,9 +987,15 @@ async function callGemini<T>(
   let logicalCallCount = 1;
   let httpAttemptCount = 0;
   let retryCount = 0;
+  let discoveryMsTotal = 0;
+  let priorAttemptMsTotal = 0;
   const callStartedAt = Date.now();
   const baseModels =
-    overrideModels && overrideModels.length > 0 ? [...overrideModels] : [...MODEL_POOL];
+    overrideModels && overrideModels.length > 0
+      ? [...overrideModels]
+      : taskProfile && taskProfile.models.length > 0
+        ? [...taskProfile.models]
+        : [...MODEL_POOL];
 
   const transportHooks = {
     recordAttempt: (key: string) => {
@@ -901,9 +1014,11 @@ async function callGemini<T>(
   for (let k = 0; k < totalKeysToTry; k++) {
     if (abortKeyRotation) break;
     const currentKey = getActiveGeminiKey();
+    const discStart = Date.now();
     const capResult = await getAvailableModelsForKey(currentKey, baseModels, {
       fetchImpl: geminiFetchOverrideForTest,
     });
+    discoveryMsTotal += Date.now() - discStart;
     if (!capResult.compatible || capResult.models.length === 0) {
       lastError = 'No compatible configured Gemini models available for this API key.';
       if (keys.length > 1 && k < totalKeysToTry - 1) {
@@ -924,27 +1039,30 @@ async function callGemini<T>(
       }
       attemptedModelsThisKey.add(model);
 
+      const resolvedThinking = resolveSupportedThinkingLevel(model, thinkingLevel);
       const generationConfig: any = {
         responseMimeType: 'application/json',
         responseSchema: schema,
-        temperature: 0.1,
         // Đặt tối thiểu 1024 token để đảm bảo JSON sinh ra không bao giờ bị cắt cụt
         maxOutputTokens: maxTokens > 0 ? Math.max(1024, maxTokens) : 2048,
       };
-
-      if (thinkingLevel) {
+      if (shouldAttachDeprecatedTemperature(model)) {
+        generationConfig.temperature = 0.1;
+      }
+      if (resolvedThinking) {
         generationConfig.thinkingConfig = {
-          thinkingLevel,
+          thinkingLevel: resolvedThinking,
         };
       }
 
+      const attemptStartedAt = Date.now();
       try {
         httpAttemptCount += 1;
         const res = await executeGeminiJsonPost(
           {
             model,
             apiKey: currentKey,
-            timeoutMs: 14000,
+            timeoutMs: requestTimeoutMs,
             isRetry: false,
             body: {
               system_instruction: { parts: [{ text: customSystem ?? getDefaultSystemInstruction(reqLang) }] },
@@ -954,21 +1072,24 @@ async function callGemini<T>(
           },
           transportHooks
         );
+        const attemptMs = Date.now() - attemptStartedAt;
 
         if (!res.ok) {
           const body = res.text;
           lastError = `${model} (HTTP ${res.status})`;
+          priorAttemptMsTotal += attemptMs;
 
           // Nếu lỗi 400 do model dự phòng không hỗ trợ thinkingConfig/thinkingLevel, thử lại riêng không có thinking
-          if (res.status === 400 && thinkingLevel && (body.includes('thinkingConfig') || body.includes('thinkingLevel') || body.includes('Unknown field'))) {
-            console.warn(`[Gemini] Model ${model} không hỗ trợ thinkingLevel="${thinkingLevel}". Tự động thử lại không kèm thinkingConfig...`);
+          if (res.status === 400 && resolvedThinking && (body.includes('thinkingConfig') || body.includes('thinkingLevel') || body.includes('Unknown field'))) {
+            console.warn(`[Gemini] Model ${model} không hỗ trợ thinkingLevel="${resolvedThinking}". Tự động thử lại không kèm thinkingConfig...`);
             httpAttemptCount += 1;
             retryCount += 1;
+            const retryStart = Date.now();
             const retryRes = await executeGeminiJsonPost(
               {
                 model,
                 apiKey: currentKey,
-                timeoutMs: 14000,
+                timeoutMs: requestTimeoutMs,
                 isRetry: true,
                 body: {
                   system_instruction: { parts: [{ text: customSystem ?? getDefaultSystemInstruction(reqLang) }] },
@@ -981,6 +1102,7 @@ async function callGemini<T>(
               },
               transportHooks
             );
+            const retryMs = Date.now() - retryStart;
             if (retryRes.ok) {
               const retryData: any = JSON.parse(retryRes.text);
               const retryRaw = retryData?.candidates?.[0]?.content?.parts?.[0]?.text;
@@ -1003,12 +1125,24 @@ async function callGemini<T>(
                   status: retryRes.status,
                   latencyMs: Date.now() - callStartedAt,
                   cacheHit: false,
+                  sttSource,
+                  task: taskLabel,
+                  audioDurationMs,
+                  audioApproxBytes,
+                  stages: {
+                    ...externalStages,
+                    model_capability_discovery_ms: discoveryMsTotal,
+                    gemini_request_ms: retryMs,
+                    gemini_fallback_or_retry_ms: priorAttemptMsTotal,
+                  },
+                  usageMetadata: extractUsageMetadata(retryData),
                   guardrailWarnings: warnings,
                 });
                 keySucceeded = true;
                 return parsed;
               }
             }
+            priorAttemptMsTotal += retryMs;
           }
 
           if (res.status === 401 || res.status === 403) {
@@ -1021,6 +1155,15 @@ async function callGemini<T>(
               status: res.status,
               latencyMs: Date.now() - callStartedAt,
               cacheHit: false,
+              sttSource,
+              task: taskLabel,
+              audioDurationMs,
+              audioApproxBytes,
+              stages: {
+                ...externalStages,
+                model_capability_discovery_ms: discoveryMsTotal,
+                gemini_fallback_or_retry_ms: priorAttemptMsTotal,
+              },
               errorCategory: `http_${res.status}`,
             });
             throw taggedError(
@@ -1040,6 +1183,15 @@ async function callGemini<T>(
               status: res.status,
               latencyMs: Date.now() - callStartedAt,
               cacheHit: false,
+              sttSource,
+              task: taskLabel,
+              audioDurationMs,
+              audioApproxBytes,
+              stages: {
+                ...externalStages,
+                model_capability_discovery_ms: discoveryMsTotal,
+                gemini_fallback_or_retry_ms: priorAttemptMsTotal,
+              },
               errorCategory: 'http_400',
             });
             throw taggedError(
@@ -1068,6 +1220,15 @@ async function callGemini<T>(
               status: res.status,
               latencyMs: Date.now() - callStartedAt,
               cacheHit: false,
+              sttSource,
+              task: taskLabel,
+              audioDurationMs,
+              audioApproxBytes,
+              stages: {
+                ...externalStages,
+                model_capability_discovery_ms: discoveryMsTotal,
+                gemini_fallback_or_retry_ms: priorAttemptMsTotal,
+              },
               errorCategory: `http_429_${classified429.scope}`,
             });
             if (classified429.scope === 'billing_or_tier') {
@@ -1112,6 +1273,15 @@ async function callGemini<T>(
               status: res.status,
               latencyMs: Date.now() - callStartedAt,
               cacheHit: false,
+              sttSource,
+              task: taskLabel,
+              audioDurationMs,
+              audioApproxBytes,
+              stages: {
+                ...externalStages,
+                model_capability_discovery_ms: discoveryMsTotal,
+                gemini_fallback_or_retry_ms: priorAttemptMsTotal,
+              },
               errorCategory: `http_${res.status}`,
             });
             console.warn(`[Gemini] Model ${model} gặp lỗi HTTP ${res.status}, chuyển model kế tiếp...`);
@@ -1126,6 +1296,15 @@ async function callGemini<T>(
             status: res.status,
             latencyMs: Date.now() - callStartedAt,
             cacheHit: false,
+            sttSource,
+            task: taskLabel,
+            audioDurationMs,
+            audioApproxBytes,
+            stages: {
+              ...externalStages,
+              model_capability_discovery_ms: discoveryMsTotal,
+              gemini_fallback_or_retry_ms: priorAttemptMsTotal,
+            },
             errorCategory: `http_${res.status}`,
           });
           throw taggedError(
@@ -1138,6 +1317,7 @@ async function callGemini<T>(
         const data: any = JSON.parse(res.text);
         const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (!raw) {
+          priorAttemptMsTotal += attemptMs;
           lastError = `${model}: phản hồi rỗng (${data?.candidates?.[0]?.finishReason ?? 'UNKNOWN'})`;
           console.warn(`[Gemini] ${lastError}, chuyển model...`);
           continue;
@@ -1162,6 +1342,17 @@ async function callGemini<T>(
             status: res.status,
             latencyMs: Date.now() - callStartedAt,
             cacheHit: false,
+            sttSource,
+            task: taskLabel,
+            audioDurationMs,
+            audioApproxBytes,
+            stages: {
+              ...externalStages,
+              model_capability_discovery_ms: discoveryMsTotal,
+              gemini_request_ms: attemptMs,
+              gemini_fallback_or_retry_ms: priorAttemptMsTotal,
+            },
+            usageMetadata: extractUsageMetadata(data),
             guardrailWarnings: warnings,
           });
           // Đưa model thành công lên đầu danh sách cục bộ
@@ -1172,6 +1363,7 @@ async function callGemini<T>(
           keySucceeded = true;
           return parsed;
         } catch (parseErr: any) {
+          priorAttemptMsTotal += attemptMs;
           lastError = `${model} parse error`;
           console.warn(`[Gemini] Model ${model} sinh JSON lỗi (${parseErr?.message}), chuyển model...`);
           continue;
@@ -1180,6 +1372,7 @@ async function callGemini<T>(
         if (e?.nonRetryableGeminiError) {
           throw e;
         }
+        priorAttemptMsTotal += Date.now() - attemptStartedAt;
         const msg = e?.message ?? String(e);
         lastError = `${model}: ${msg.slice(0, 80)}`;
         if (msg.includes('Network request failed') || msg.includes('Failed to fetch')) {
@@ -1192,6 +1385,15 @@ async function callGemini<T>(
             status: null,
             latencyMs: Date.now() - callStartedAt,
             cacheHit: false,
+            sttSource,
+            task: taskLabel,
+            audioDurationMs,
+            audioApproxBytes,
+            stages: {
+              ...externalStages,
+              model_capability_discovery_ms: discoveryMsTotal,
+              gemini_fallback_or_retry_ms: priorAttemptMsTotal,
+            },
             errorCategory: 'network_failure',
           });
           throw taggedError(
@@ -1226,30 +1428,7 @@ async function callGemini<T>(
   throw taggedError(translate(reqLang, 'services.apiModelsBusy'), 'MODELS_BUSY');
 }
 
-// ─── Local GPU Transcription (Whisper trên Laptop GPU) ─────────────────────
-
-/** Kiểm tra nhanh xem server GPU laptop có khả dụng không (timeout 1.2s) */
-async function pingServer(baseUrl: string, bearerToken?: string): Promise<boolean> {
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1200);
-    const headers: Record<string, string> = {};
-    if (bearerToken) {
-      headers.Authorization = `Bearer ${bearerToken}`;
-    }
-    const res = await fetch(`${baseUrl}/health`, {
-      method: 'GET',
-      headers,
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
-// ─── BỘ LỌC ẢO GIÁC YOUTUBE SUBTITLES CỦA WHISPER (CLIENT SIDE) ────────
+// ─── Bộ lọc ảo giác & Cloud Audio -> Base64 ─────────────────────────────
 const WHISPER_HALLUCINATIONS = [
   /hãy\s+subscribe\s+cho\s+kênh/i,
   /đăng\s+ký\s+kênh.*để\s+không\s+bỏ\s+lỡ/i,
@@ -1271,171 +1450,60 @@ export function isWhisperHallucination(text: string): boolean {
   return WHISPER_HALLUCINATIONS.some((re) => re.test(trimmed));
 }
 
-/** Phiên âm qua GPU máy tính, hỗ trợ tham số language và field (chuyên ngành để Whisper prompt) */
-export async function transcribeLocal(
-  uri: string,
-  language?: string,
-  field?: string,
-  durationMs?: number
-): Promise<{ text: string; language?: string; error?: string } | null> {
-  await ensureGeminiKeysInitialized();
-  const candidates = getLocalGpuCandidates();
-  if (candidates.length === 0) return null;
-  const gpuToken = await getLocalGpuToken();
-
-  // Probe candidate local GPU servers concurrently (~600ms budget, 30s negative cache)
-  const probe = await probeLocalGpuCandidates(candidates, gpuToken);
-  if (!probe.reachableUrl) {
-    return null;
-  }
-
-  const orderedTargets = [probe.reachableUrl, ...candidates.filter((c) => c !== probe.reachableUrl)];
-  for (const baseUrl of orderedTargets) {
-    try {
-      if (baseUrl !== probe.reachableUrl) {
-        const alive = await pingServer(baseUrl, gpuToken);
-        if (!alive) continue;
-      }
-
-      console.log(`[Local GPU] Gửi âm thanh tới: ${baseUrl}/transcribe (field: ${field ?? 'it'})`);
-      const params: Record<string, string> = {};
-      if (language) params.language = language;
-      if (field) params.field = field;
-      if (durationMs) params.duration_ms = String(durationMs);
-
-      const uploadHeaders: Record<string, string> = {};
-      if (gpuToken) {
-        uploadHeaders.Authorization = `Bearer ${gpuToken}`;
-      }
-
-      const ext = uri.split('.').pop()?.toLowerCase() ?? 'm4a';
-      const mimeMap: Record<string, string> = {
-        m4a: 'audio/m4a', mp4: 'audio/mp4', wav: 'audio/wav', aac: 'audio/aac', webm: 'audio/webm', ogg: 'audio/ogg',
-      };
-      const uploadRes = await FileSystem.uploadAsync(`${baseUrl}/transcribe`, uri, {
-        httpMethod: 'POST',
-        uploadType: FileSystem.FileSystemUploadType.MULTIPART,
-        fieldName: 'audio',
-        mimeType: mimeMap[ext] ?? 'audio/m4a',
-        headers: Object.keys(uploadHeaders).length > 0 ? uploadHeaders : undefined,
-        parameters: Object.keys(params).length > 0 ? params : undefined,
-      });
-
-      if (uploadRes.status === 200) {
-        const data = JSON.parse(uploadRes.body);
-        if (data?.error) {
-          console.log(`[Local GPU - ${baseUrl}] Server trả về lỗi:`, data.error);
-          return { text: '', language: data.language, error: data.error };
-        }
-        if (data?.text !== undefined) {
-          lastWorkingGpuUrl = baseUrl;
-          let textResult = String(data.text).trim();
-          if (isWhisperHallucination(textResult)) {
-            console.log(`[Local GPU - ${baseUrl}] 🛑 Đã chặn ảo giác YouTube Whisper: "${textResult}"`);
-            textResult = '';
-          }
-          console.log(
-            `[Local GPU - ${baseUrl}] Nhận diện thành công (${language ?? 'auto'}):`,
-            textResult
-          );
-          return {
-            text: textResult,
-            language: data.language,
-          };
-        }
-      } else {
-        console.log(`[Local GPU - ${baseUrl}] Phản hồi HTTP status: ${uploadRes.status}`);
-      }
-    } catch (e: any) {
-      console.log(`[Local GPU] uploadAsync thất bại trên ${baseUrl}:`, e?.message || e);
-    }
-  }
-
-  return null;
-}
-
-/** Tinh chỉnh câu văn bản (giữ nguyên khi không dùng Qwen) */
-export async function refineTextWithLocalQwen(text: string, _field: string = 'it'): Promise<string> {
-  return text;
-}
-
 // ─── Audio → base64 ─────────────────────────────────────────────────────────
-async function assertValidAudioFile(uri: string, reqLang: AppLanguage = 'vi'): Promise<void> {
+async function assertValidAudioFile(
+  uri: string,
+  reqLang: AppLanguage = 'vi'
+): Promise<{ approxBytes?: number; validationMs: number }> {
+  const start = Date.now();
   if (!uri || !uri.trim()) {
     throw taggedError(translate(reqLang, 'services.recorderFileMissing'), 'REC_FILE_MISSING');
   }
+  let approxBytes: number | undefined;
   if (typeof FileSystem.getInfoAsync === 'function') {
     const info = await FileSystem.getInfoAsync(uri);
     if (info && !info.exists) {
       throw taggedError(translate(reqLang, 'services.recorderFileMissing'), 'REC_FILE_MISSING');
     }
-    if (info && typeof (info as any).size === 'number' && (info as any).size <= 0) {
-      throw taggedError(translate(reqLang, 'services.recorderFileEmpty'), 'REC_FILE_EMPTY');
+    if (info && typeof (info as any).size === 'number') {
+      if ((info as any).size <= 0) {
+        throw taggedError(translate(reqLang, 'services.recorderFileEmpty'), 'REC_FILE_EMPTY');
+      }
+      approxBytes = (info as any).size;
     }
   }
+  return { approxBytes, validationMs: Math.max(0, Date.now() - start) };
 }
 
 async function audioUriToBase64(uri: string, reqLang: AppLanguage = 'vi') {
-  await assertValidAudioFile(uri, reqLang);
+  const { approxBytes: statBytes, validationMs } = await assertValidAudioFile(uri, reqLang);
+  const encStart = Date.now();
   const base64 = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+  const encodingMs = Math.max(0, Date.now() - encStart);
   const ext = uri.split('.').pop()?.toLowerCase() ?? 'm4a';
   const mimeMap: Record<string, string> = {
     m4a: 'audio/m4a', mp4: 'audio/mp4', wav: 'audio/wav', aac: 'audio/aac', webm: 'audio/webm', ogg: 'audio/ogg',
   };
-  return { base64, mimeType: mimeMap[ext] ?? 'audio/m4a' };
+  const approxBytes = statBytes ?? Math.floor((base64.length * 3) / 4);
+  return { base64, mimeType: mimeMap[ext] ?? 'audio/m4a', approxBytes, validationMs, encodingMs };
 }
 
 /**
- * Nhận diện giọng nói linh hoạt (hỗ trợ tiếng Trung Phồn thể Đài Loan, tiếng Việt, hoặc đa ngữ)
- * - Lớp 1: Thử Local GPU / CPU server trên laptop với auto-detection đa ngữ (timeout 7.5s)
- * - Lớp 2: Tự động fallback sang Gemini Cloud Multimodal Audio chuẩn xác, đa ngữ
+ * Nhận diện giọng nói thuần Gemini Cloud (không sử dụng Local GPU/Whisper).
+ * Hỗ trợ tiếng Trung Phồn thể Đài Loan, tiếng Việt, tiếng Anh và code-switching.
  */
 export async function transcribeSpeech(
   uri: string,
   targetLang?: string,
-  fieldKey?: string,
+  _fieldKey?: string,
   durationMs?: number,
   appLanguage?: AppLanguage
 ): Promise<TranscribeResult | null> {
   const reqLang = snapshotLang(appLanguage);
-  await assertValidAudioFile(uri, reqLang);
-  const sttStart = Date.now();
-  // Lớp 1: Thử Local GPU / CPU của laptop (timeout 7.5s)
-  try {
-    const localTimeout = new Promise<null>((_, reject) =>
-      setTimeout(() => reject(new Error('local_timeout')), 7500)
-    );
-    const localRes = await Promise.race([
-      transcribeLocal(uri, targetLang, fieldKey, durationMs),
-      localTimeout,
-    ]);
-    if (localRes && localRes.text && localRes.text.trim()) {
-      let t = localRes.text.trim();
-      if (targetLang === 'zh') {
-        t = cleanChineseText(t);
-      }
-      if (t) {
-        appendDiagnostic({
-          timestamp: Date.now(),
-          logicalCallCount: 1,
-          httpAttemptCount: 1,
-          retryCount: 0,
-          model: 'local-whisper',
-          status: 200,
-          latencyMs: Date.now() - sttStart,
-          cacheHit: false,
-          sttSource: 'local',
-        });
-        return { text: t, source: 'local' };
-      }
-    }
-  } catch {
-    // Local server tắt hoặc timeout -> tiếp tục sang Lớp 2
-  }
-
-  // Lớp 2: Fallback sang Gemini Cloud Multimodal Audio
+  await ensureGeminiKeysInitialized();
+  const { base64, mimeType, approxBytes, validationMs, encodingMs } = await audioUriToBase64(uri, reqLang);
   if (!getActiveGeminiKey()) return null;
-  const { base64, mimeType } = await audioUriToBase64(uri, reqLang);
+
   try {
     const isShortAudio = typeof durationMs === 'number' && durationMs > 0 && durationMs <= 1800;
     const customSystemToUse = targetLang === 'zh' ? CHINESE_SPEECH_SYSTEM_INSTRUCTION : undefined;
@@ -1458,7 +1526,18 @@ export async function transcribeSpeech(
       speechSchema,
       isShortAudio ? 180 : 250,
       customSystemToUse,
-      { lang: reqLang }
+      {
+        lang: reqLang,
+        taskProfile: GEMINI_TASK_PROFILES.AUDIO_STT,
+        task: targetLang === 'vi' ? 'ai_chat_voice_stt' : 'audio_stt_baseline',
+        audioDurationMs: durationMs,
+        audioApproxBytes: approxBytes,
+        sttSource: 'gemini',
+        externalStages: {
+          audio_file_validation_ms: validationMs,
+          audio_encoding_or_upload_preparation_ms: encodingMs,
+        },
+      }
     );
     let text = (res?.text || res?.transcribed_text || '').trim();
 
@@ -1552,7 +1631,7 @@ function validateAndCleanSentenceItem(item: any): AISentenceItem | null {
   if (!item?.sentence_tw || !item?.sentence_en) return null;
 
   const sentence_en = String(item.sentence_en).trim();
-  const sentence_tw = String(item.sentence_tw).trim();
+  const sentence_tw = normalizeSafeTraditionalCjk(String(item.sentence_tw).trim());
   const pinyin = String(item.pinyin || '').trim();
   const vi = String(item.vi || '').trim();
   const topic = getTopic(item.topic).key;
@@ -1560,7 +1639,9 @@ function validateAndCleanSentenceItem(item: any): AISentenceItem | null {
   // Kiểm tra chunks: ghép lại phải bằng sentence_tw đã làm sạch
   let chunks: string[] = [];
   if (Array.isArray(item.chunks) && item.chunks.length >= 2 && item.chunks.length <= 6) {
-    const validChunks = item.chunks.map((c: any) => String(c).trim()).filter(Boolean);
+    const validChunks = item.chunks
+      .map((c: any) => normalizeSafeTraditionalCjk(String(c).trim()))
+      .filter(Boolean);
     const joinedCleaned = cleanChineseText(validChunks.join(''));
     const targetCleaned = cleanChineseText(sentence_tw);
     if (joinedCleaned === targetCleaned) {
@@ -1575,7 +1656,7 @@ function validateAndCleanSentenceItem(item: any): AISentenceItem | null {
     for (const t of item.terms) {
       if (t?.original_term && t?.tw_traditional) {
         const orig = String(t.original_term).trim();
-        const tw = String(t.tw_traditional).trim();
+        const tw = normalizeSafeTraditionalCjk(String(t.tw_traditional).trim());
         const key = orig.toLowerCase();
         if (!seen.has(key)) {
           seen.add(key);
@@ -1608,7 +1689,8 @@ export async function analyzeText(
   text: string,
   fieldKey: string,
   spokenPinyin?: string,
-  appLanguage?: AppLanguage
+  appLanguage?: AppLanguage,
+  options?: { task?: DiagnosticTaskLabel }
 ): Promise<AIAnalysisResult> {
   const reqLang = snapshotLang(appLanguage);
   const normalized = text.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -1698,7 +1780,11 @@ export async function analyzeText(
     ANALYSIS_SCHEMA,
     tokenBudget,
     undefined,
-    { lang: reqLang }
+    {
+      lang: reqLang,
+      taskProfile: GEMINI_TASK_PROFILES.TEXT_TRANSLATION,
+      task: options?.task ?? 'text_analysis',
+    }
   );
 
   const cleanedItems: AISentenceItem[] = [];
@@ -1736,85 +1822,69 @@ export async function analyzeText(
   return finalResult;
 }
 
-/** Xử lý âm thanh ghi âm: GPU Whisper trước, fallback Gemini Multimodal */
-export async function processAudio(
+/**
+ * One-call Cloud multimodal audio learning analysis candidate (experimental feature flag).
+ * Sends audio once using AUDIO_ANALYSIS_SCHEMA to obtain both faithful source transcript
+ * (`transcribed_text`) and bilingual structured items in a single Gemini request.
+ */
+export async function processAudioOneCall(
   audioUri: string,
   fieldKey: string,
   durationMs?: number,
   appLanguage?: AppLanguage
 ): Promise<AIAnalysisResult> {
   const reqLang = snapshotLang(appLanguage);
-  await assertValidAudioFile(audioUri, reqLang);
+  const { base64, mimeType, approxBytes, validationMs, encodingMs } = await audioUriToBase64(audioUri, reqLang);
   const isShortAudio = typeof durationMs === 'number' && durationMs > 0 && durationMs <= 1800;
+  const field = getField(fieldKey, undefined, reqLang);
 
-  // 1. Thử nhận diện bằng GPU của laptop nếu server đang chạy (timeout tối đa 7.5s)
+  let topicsListDesc =
+    reqLang === 'en'
+      ? 'other (Other), work (Work), daily (Daily Life), food (Food), shopping (Shopping), travel (Travel), greeting (Greetings), feelings (Feelings), health (Health)'
+      : 'other (Khác), work (Công sở), daily (Đời sống), food (Ăn uống), shopping (Mua sắm), travel (Di chuyển), greeting (Chào hỏi), feelings (Cảm xúc), health (Sức khỏe)';
   try {
-    const localTimeout = new Promise<null>((_, reject) =>
-      setTimeout(() => reject(new Error('local_timeout')), 7500)
-    );
-    const localRes = await Promise.race([
-      transcribeLocal(audioUri, undefined, fieldKey, durationMs),
-      localTimeout,
-    ]);
-    if (localRes?.text && !isWhisperHallucination(localRes.text)) {
-      // 1.1: Kiểm tra Offline Phrasebook 2 chiều (0ms, 0 token)
-      try {
-        const hasChinese = /[\u4e00-\u9fa5]/.test(localRes.text);
-        const offline = hasChinese
-          ? await findOfflinePhraseChinese(localRes.text)
-          : await findOfflinePhraseFuzzy(localRes.text);
-        if (offline) {
-          console.log('[processAudio] ⚡ Khớp Offline Phrasebook 0 token:', offline.tw);
-          return {
-            transcribed_text: localRes.text,
-            items: [
-              {
-                sentence_en: offline.en || localRes.text,
-                sentence_tw: offline.tw,
-                pinyin: offline.pinyin,
-                vi: offline.vi,
-                topic: offline.category,
-                chunks: [offline.tw],
-                terms: [],
-              },
-            ],
-            terms: [],
-            source: 'local',
-          };
-        }
-      } catch {
-        // bỏ qua
-      }
-
-      const analysis = await analyzeText(localRes.text, fieldKey, undefined, reqLang);
-      return {
-        ...analysis,
-        transcribed_text: localRes.text,
-        source: 'local',
-      };
+    const userTopics = await getUserTopics();
+    if (userTopics && userTopics.length > 0) {
+      topicsListDesc = userTopics
+        .map((t) => `${t.key} (${t.is_default === false ? t.label : getTopic(t.key, reqLang).label})`)
+        .join(', ');
     }
-  } catch {
-    // Laptop tắt hoặc không phản hồi -> tiếp tục fallback Gemini
-  }
+  } catch {}
 
-  // 2. Fallback: gửi file âm thanh lên Gemini Multimodal
-  const { base64, mimeType } = await audioUriToBase64(audioUri, reqLang);
+  const promptText = buildProcessAudioOneCallPrompt({
+    lang: reqLang,
+    fieldKey,
+    fieldLabel: field.label,
+    fieldPrompt: field.prompt,
+    isShortAudio,
+    topicsListDesc,
+  });
 
-  // 2.1: Phiên âm lời nói qua Gemini (nhanh ~1.5s, hỗ trợ Việt, Anh, và Trung Phồn thể chêm Anh)
-  const speechRes = await callGemini<{ text: string; pinyin?: string }>(
+  const rawResult = await callGemini<{ transcribed_text?: string; items?: any[] }>(
     [
-      { text: buildProcessAudioSpeechPrompt(reqLang, isShortAudio) },
+      { text: promptText },
       { inlineData: { mimeType, data: base64 } },
     ],
-    { type: 'OBJECT', properties: { text: { type: 'STRING' }, pinyin: { type: 'STRING' } }, required: ['text'] },
-    isShortAudio ? 180 : 300,
+    AUDIO_ANALYSIS_SCHEMA,
+    isShortAudio ? 750 : 1400,
     undefined,
-    { lang: reqLang }
+    {
+      lang: reqLang,
+      taskProfile: GEMINI_TASK_PROFILES.AUDIO_TO_TRANSLATION,
+      task: 'audio_study_single_call',
+      audioDurationMs: durationMs,
+      audioApproxBytes: approxBytes,
+      sttSource: 'gemini',
+      externalStages: {
+        audio_file_validation_ms: validationMs,
+        audio_encoding_or_upload_preparation_ms: encodingMs,
+      },
+    }
   );
 
-  const spokenText = speechRes?.text?.trim() ?? '';
-  const spokenPinyin = speechRes?.pinyin?.trim();
-  if (!spokenText) {
+  const rawTranscript = typeof rawResult?.transcribed_text === 'string' ? rawResult.transcribed_text.trim() : '';
+  const spokenText = normalizeSafeTraditionalCjk(rawTranscript);
+  if (!spokenText || isWhisperHallucination(spokenText)) {
     return {
       transcribed_text: '',
       items: [],
@@ -1823,8 +1893,121 @@ export async function processAudio(
     };
   }
 
-  // 2.2: Phân tích ngữ nghĩa chuyên ngành bằng analyzeText (có cache SQLite, chuẩn hóa Phồn thể)
-  const analysis = await analyzeText(spokenText, fieldKey, spokenPinyin, reqLang);
+  const cleanedItems: AISentenceItem[] = [];
+  const allTerms: AITerm[] = [];
+  const seenTermKeys = new Set<string>();
+  for (const rawItem of rawResult?.items ?? []) {
+    const valid = validateAndCleanSentenceItem(rawItem);
+    if (valid) {
+      cleanedItems.push(valid);
+      for (const t of valid.terms) {
+        const k = t.original_term.toLowerCase();
+        if (!seenTermKeys.has(k)) {
+          seenTermKeys.add(k);
+          allTerms.push(t);
+        }
+      }
+    }
+  }
+
+  return {
+    transcribed_text: spokenText,
+    items: cleanedItems,
+    terms: allTerms,
+    source: 'gemini',
+  };
+}
+
+/**
+ * Xử lý âm thanh ghi âm thuần Cloud (Gemini Multimodal).
+ * Mặc định giữ tuyến 2 bước ổn định (`AUDIO_STT` + `TEXT_TRANSLATION` có cache/phrasebook);
+ * chuyển sang one-call (`processAudioOneCall`) khi bật feature flag thử nghiệm `audio_one_call_enabled`.
+ */
+export async function processAudio(
+  audioUri: string,
+  fieldKey: string,
+  durationMs?: number,
+  appLanguage?: AppLanguage,
+  options?: { oneCall?: boolean }
+): Promise<AIAnalysisResult> {
+  const reqLang = snapshotLang(appLanguage);
+  const useOneCall =
+    options?.oneCall !== undefined
+      ? options.oneCall
+      : await getAudioOneCallEnabled().catch(() => false);
+  if (useOneCall) {
+    return processAudioOneCall(audioUri, fieldKey, durationMs, reqLang);
+  }
+
+  const isShortAudio = typeof durationMs === 'number' && durationMs > 0 && durationMs <= 1800;
+  const { base64, mimeType, approxBytes, validationMs, encodingMs } = await audioUriToBase64(audioUri, reqLang);
+
+  // Bước 1: Phiên âm lời nói qua Gemini Cloud (`AUDIO_STT`)
+  const speechRes = await callGemini<{ text: string; pinyin?: string }>(
+    [
+      { text: buildProcessAudioSpeechPrompt(reqLang, isShortAudio) },
+      { inlineData: { mimeType, data: base64 } },
+    ],
+    { type: 'OBJECT', properties: { text: { type: 'STRING' }, pinyin: { type: 'STRING' } }, required: ['text'] },
+    isShortAudio ? 180 : 300,
+    undefined,
+    {
+      lang: reqLang,
+      taskProfile: GEMINI_TASK_PROFILES.AUDIO_STT,
+      task: 'audio_stt_baseline',
+      audioDurationMs: durationMs,
+      audioApproxBytes: approxBytes,
+      sttSource: 'gemini',
+      externalStages: {
+        audio_file_validation_ms: validationMs,
+        audio_encoding_or_upload_preparation_ms: encodingMs,
+      },
+    }
+  );
+
+  const spokenText = speechRes?.text?.trim() ?? '';
+  const spokenPinyin = speechRes?.pinyin?.trim();
+  if (!spokenText || isWhisperHallucination(spokenText)) {
+    return {
+      transcribed_text: '',
+      items: [],
+      terms: [],
+      source: 'gemini',
+    };
+  }
+
+  // Bước 2: Kiểm tra Offline Phrasebook 0-token trước khi gọi analyzeText
+  try {
+    const hasChinese = /[\u4e00-\u9fa5]/.test(spokenText);
+    const offline = hasChinese
+      ? await findOfflinePhraseChinese(spokenText)
+      : await findOfflinePhraseFuzzy(spokenText);
+    if (offline) {
+      return {
+        transcribed_text: spokenText,
+        items: [
+          {
+            sentence_en: offline.en || spokenText,
+            sentence_tw: offline.tw,
+            pinyin: offline.pinyin,
+            vi: offline.vi,
+            topic: offline.category,
+            chunks: [offline.tw],
+            terms: [],
+          },
+        ],
+        terms: [],
+        source: 'offline',
+      };
+    }
+  } catch {
+    // bỏ qua lỗi tra phrasebook
+  }
+
+  // Phân tích ngữ nghĩa chuyên ngành bằng analyzeText (có cache SQLite, chuẩn hóa Phồn thể)
+  const analysis = await analyzeText(spokenText, fieldKey, spokenPinyin, reqLang, {
+    task: 'audio_translation_baseline',
+  });
   return {
     ...analysis,
     transcribed_text: spokenText,
@@ -2646,7 +2829,11 @@ export async function translateInstantFirstPass(
     INSTANT_TRANSLATION_SCHEMA,
     800,
     undefined,
-    { lang: reqLang }
+    {
+      lang: reqLang,
+      taskProfile: GEMINI_TASK_PROFILES.TEXT_TRANSLATION,
+      task: 'audio_translation_baseline',
+    }
   );
 
   const validation = validateTranslationResponse(res);
@@ -2730,7 +2917,11 @@ export async function analyzeBackgroundSecondPass(
       BACKGROUND_ANALYSIS_SCHEMA,
       350,
       undefined,
-      { lang: reqLang }
+      {
+        lang: reqLang,
+        taskProfile: GEMINI_TASK_PROFILES.BACKGROUND_ENRICHMENT,
+        task: 'background_enrichment',
+      }
     );
 
     const safeChunks = Array.isArray(res?.chunks) ? res.chunks : [];
@@ -2753,198 +2944,129 @@ export async function analyzeBackgroundSecondPass(
   }
 }
 
-// ─── Dịch hội thoại 2 chiều thông minh (2-Way Conversation Turn) ──────────
-
-export interface ConversationTurnResult {
-  spoken_text: string;
-  translation_tw: string;
-  translation_vi: string;
-  translation_en: string;
-  pinyin: string;
-  natural_tw?: string;
-  natural_pinyin?: string;
-  natural_note?: string;
-  chunks?: string[];
-  terms?: AITerm[];
-  source: 'local' | 'gemini' | 'offline';
-}
-
-export async function translateConversationTurn(
+/**
+ * Experimental single-call Cloud audio Conversation turn (opt-in feature-flagged candidate).
+ * Sends recorded audio directly to Gemini once to capture verbatim `spoken_text` plus
+ * Taiwan Traditional Chinese translation, Pinyin, bilingual glosses, and validated chunks
+ * with zero local GPU probing and zero follow-up automatic enrichment call.
+ */
+export async function translateAudioTurnOneCall(
   audioUri: string,
   sender: 'me' | 'partner',
-  fieldKey: string,
-  appLanguage?: AppLanguage
-): Promise<ConversationTurnResult> {
-  const reqLang = snapshotLang(appLanguage);
-  let spokenText = '';
-  let source: 'local' | 'gemini' = 'local';
-
-  // 1. Thử nhận diện bằng Whisper Local trước (timeout 7.5s)
-  try {
-    const localTimeout = new Promise<null>((_, reject) =>
-      setTimeout(() => reject(new Error('local_timeout')), 7500)
-    );
-    const targetLang = sender === 'partner' ? 'zh' : undefined;
-    const localRes = await Promise.race([transcribeLocal(audioUri, targetLang, fieldKey), localTimeout]);
-    if (localRes?.text) {
-      spokenText = sender === 'partner' ? cleanChineseText(localRes.text) : localRes.text.trim();
-      source = 'local';
-    }
-  } catch {
-    // Local offline -> tiếp tục với Gemini
+  fieldKey: string = 'daily',
+  options?: {
+    durationMs?: number;
+    register?: SpeechRegister;
+    contextTurns?: ContextTurnInput[];
+    sessionId?: string;
+    nowMs?: number;
+    lang?: AppLanguage;
   }
+): Promise<InstantTranslationResult> {
+  const reqLang = snapshotLang(options?.lang);
+  const { base64, mimeType, approxBytes, validationMs, encodingMs } = await audioUriToBase64(audioUri, reqLang);
 
-  // 2. Fallback Gemini Multimodal STT
-  if (!spokenText) {
-    source = 'gemini';
-    const { base64, mimeType } = await audioUriToBase64(audioUri, reqLang);
-    const sttPrompt = buildConversationTurnSttPrompt(reqLang, sender);
+  const field = getField(fieldKey, undefined, reqLang);
+  const register: SpeechRegister = options?.register === 'casual' ? 'casual' : 'polite';
+  const nowMs = options?.nowMs ?? Date.now();
+  const eligibleContext = selectEligibleContextTurns(
+    options?.contextTurns ?? [],
+    options?.sessionId,
+    '',
+    nowMs
+  );
 
-    const res = await callGemini<{ transcribed_text: string }>(
-      [
-        { text: sttPrompt },
-        { inlineData: { mimeType, data: base64 } },
-      ],
-      SPEECH_TRANSCRIBE_SCHEMA,
-      250,
-      sender === 'partner' ? CHINESE_SPEECH_SYSTEM_INSTRUCTION : undefined,
-      { lang: reqLang }
-    );
-    spokenText = res?.transcribed_text?.trim() ?? '';
-  }
-
-  if (!spokenText) {
-    throw taggedError(translate(reqLang, 'services.noSpeechDetected'), 'NO_SPEECH_DETECTED');
-  }
-
-  // ─── Tối ưu 4A: Kiểm tra Offline Phrasebook chuẩn Đài (0ms, 0 token) ──────
-  if (sender === 'me') {
-    try {
-      const offlineMatch = await findOfflinePhraseFuzzy(spokenText.trim());
-      if (offlineMatch) {
-        console.log('[Conversation] ⚡ Khớp Offline Phrasebook 0 token (VI):', offlineMatch.tw);
-        return {
-          spoken_text: spokenText.trim(),
-          translation_tw: offlineMatch.tw,
-          pinyin: offlineMatch.pinyin,
-          translation_vi: offlineMatch.vi,
-          translation_en: offlineMatch.en || spokenText.trim(),
-          chunks: [offlineMatch.tw],
-          terms: [],
-          source: 'offline',
-        };
-      }
-    } catch {
-      // bỏ qua lỗi tra offline
-    }
-  } else {
-    try {
-      const offlineMatch = await findOfflinePhraseChinese(spokenText.trim());
-      if (offlineMatch) {
-        console.log('[Conversation] ⚡ Khớp Offline Phrasebook 0 token (TW):', offlineMatch.tw);
-        return {
-          spoken_text: spokenText.trim(),
-          translation_tw: offlineMatch.tw,
-          pinyin: offlineMatch.pinyin,
-          translation_vi: offlineMatch.vi,
-          translation_en: offlineMatch.en || '',
-          chunks: [offlineMatch.tw],
-          terms: [],
-          source: 'offline',
-        };
-      }
-    } catch {
-      // bỏ qua lỗi tra offline
-    }
-  }
-
-  // ─── Tối ưu 4B: Kiểm tra Exact Cache cách ly theo reqLang (0 token Gemini) ──────
-  const convExactKey = `b3:v1:${reqLang}:conv_turn_exact:${sender}:${fieldKey}:${spokenText.trim().toLowerCase().replace(/\s+/g, ' ')}`;
-  try {
-    const cachedStr = await getCache(convExactKey);
-    if (cachedStr) {
-      const cached = JSON.parse(cachedStr);
-      if (cached && typeof cached === 'object' && typeof cached.translation_tw === 'string' && cached.translation_tw.trim()) {
-        return {
-          ...cached,
-          source: 'local' as const,
-        };
-      }
-    }
-  } catch {
-    // ignore
-  }
-
-  // ─── Tối ưu 5: Lọc tối đa 5 góp ý liên quan nhất của người Đài ───────
   let corrections: Awaited<ReturnType<typeof getPhraseCorrections>> = [];
   try {
     const candidatePool = await getPhraseCorrections(25, fieldKey);
-    corrections = rankPhraseCorrections(spokenText, candidatePool, fieldKey, 5);
+    corrections = rankPhraseCorrections('', candidatePool, fieldKey, 3);
   } catch {
     // ignore
   }
 
-  // 3. Phân tích ngữ nghĩa & dịch 2 chiều với Gemini
-  const field = getField(fieldKey, undefined, reqLang);
-  const isShortTurn = spokenText.length <= 6 && !/[\n.?!,，。？！]/.test(spokenText) && spokenText.split(/\s+/).length <= 3;
-  const promptText = buildConversationTurnPrompt({
+  const promptText = buildConversationAudioOneCallPrompt({
     lang: reqLang,
     sender,
-    spokenText,
     fieldKey,
     fieldLabel: field.label,
     fieldPrompt: field.prompt,
-    isShortTurn,
+    eligibleContext,
+    register,
     corrections,
   });
 
-  const turnRes = await callGemini<any>(
-    [{ text: promptText }],
-    CONVERSATION_TURN_SCHEMA,
-    isShortTurn ? 350 : 500,
-    undefined,
-    { lang: reqLang }
+  const res = await callGemini<{
+    spoken_text?: string;
+    topic?: string;
+    translation_tw?: string;
+    pinyin?: string;
+    translation_vi?: string;
+    translation_en?: string;
+    chunks?: string[];
+  }>(
+    [
+      { text: promptText },
+      { inlineData: { mimeType, data: base64 } },
+    ],
+    CONVERSATION_AUDIO_ONE_CALL_SCHEMA,
+    900,
+    sender === 'partner' ? CHINESE_SPEECH_SYSTEM_INSTRUCTION : undefined,
+    {
+      lang: reqLang,
+      taskProfile: GEMINI_TASK_PROFILES.AUDIO_TO_TRANSLATION,
+      task: 'audio_conversation_single_call',
+      audioDurationMs: options?.durationMs,
+      audioApproxBytes: approxBytes,
+      sttSource: 'gemini',
+      externalStages: {
+        audio_file_validation_ms: validationMs,
+        audio_encoding_or_upload_preparation_ms: encodingMs,
+      },
+    }
   );
 
-  const rawTw = (turnRes?.translation_tw || spokenText).trim();
-  let chunks: string[] = [];
-  if (Array.isArray(turnRes?.chunks)) {
-    chunks = turnRes.chunks.map((c: any) => cleanChineseText(String(c).trim())).filter(Boolean);
+  const rawSpoken = typeof res?.spoken_text === 'string' ? res.spoken_text.trim() : '';
+  const spokenText = sender === 'partner' ? cleanChineseText(rawSpoken) : normalizeSafeTraditionalCjk(rawSpoken);
+  if (!spokenText || isWhisperHallucination(spokenText)) {
+    throw taggedError(translate(reqLang, 'services.noSpeechDetected'), 'NO_SPEECH_DETECTED');
+  }
+  if (sender === 'partner') {
+    const hasVietnamese = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i.test(rawSpoken);
+    if (hasVietnamese) {
+      throw taggedError(translate(reqLang, 'services.noSpeechDetected'), 'NO_SPEECH_DETECTED');
+    }
   }
 
-  const validTerms: AITerm[] = [];
-  if (Array.isArray(turnRes?.terms)) {
-    for (const t of turnRes.terms) {
-      if (t && typeof t === 'object' && t.tw_traditional && t.pinyin) {
-        validTerms.push({
-          original_term: String(t.original_term || t.tw_traditional).trim(),
-          tw_traditional: cleanChineseText(String(t.tw_traditional).trim()),
-          pinyin: String(t.pinyin || '').trim(),
-          vi: t.vi ? String(t.vi).trim() : undefined,
-        });
+  const validation = validateTranslationResponse(res);
+  if (!validation.valid) {
+    throw taggedError(
+      `${translate(reqLang, 'services.invalidTranslationResponse')} (${validation.errors.join(', ')})`,
+      'INVALID_TRANSLATION_RESPONSE'
+    );
+  }
+
+  const cleanTw = normalizeSafeTraditionalCjk((res?.translation_tw || spokenText).trim());
+  let validChunks: string[] = [];
+  if (Array.isArray(res?.chunks)) {
+    const rawChunks = res.chunks.map((c) => normalizeSafeTraditionalCjk(String(c).trim())).filter(Boolean);
+    if (rawChunks.length > 0) {
+      const joinedCleaned = cleanChineseText(rawChunks.join(''));
+      const targetCleaned = cleanChineseText(cleanTw);
+      if (joinedCleaned === targetCleaned) {
+        validChunks = rawChunks;
       }
     }
   }
 
-  const result = {
+  return {
     spoken_text: spokenText,
-    translation_tw: rawTw,
-    translation_vi: String(turnRes?.translation_vi || '').trim(),
-    translation_en: String(turnRes?.translation_en || '').trim(),
-    pinyin: String(turnRes?.pinyin || '').trim(),
-    chunks: chunks.length >= 2 ? chunks : undefined,
-    terms: validTerms.length > 0 ? validTerms : undefined,
-    source,
+    translation_tw: cleanTw,
+    pinyin: String(res?.pinyin || '').trim(),
+    translation_vi: String(res?.translation_vi || '').trim() || (sender === 'me' && reqLang === 'vi' ? spokenText : ''),
+    translation_en: String(res?.translation_en || '').trim() || (sender === 'me' && reqLang === 'en' ? spokenText : ''),
+    chunks: validChunks.length > 0 ? validChunks : [cleanTw],
+    source: 'gemini',
   };
-
-  // Lưu vào Exact cache để lần sau câu này không tốn quota
-  try {
-    await setCache(convExactKey, JSON.stringify(result));
-  } catch {
-    // ignore
-  }
-
-  return result;
 }
 
 // ─── Tối ưu 1: Gom kịch bản toàn bộ 3-4 lượt trong 1 lần gọi (Tiết kiệm 80% Quota) ──

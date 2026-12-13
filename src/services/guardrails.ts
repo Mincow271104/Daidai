@@ -6,7 +6,7 @@
  */
 
 const SIMPLIFIED_ONLY_PATTERN =
-  /[这们为么个说话请谢发电脑网页软件车门开关问题时间会对错没还经过进行业务系统数据库确认议资]/;
+  /[这们为么个说话请谢发电脑网页软件车门开关问题时间会对错没还经过进行业务系统数据库确认议资测试]/;
 
 const UNAMBIGUOUS_S2T_MAP: Record<string, string> = {
   这: '這',
@@ -52,6 +52,8 @@ const UNAMBIGUOUS_S2T_MAP: Record<string, string> = {
   据: '據',
   库: '庫',
   电: '電',
+  测: '測',
+  试: '試',
 };
 
 const MAINLAND_LEXICAL_WARNINGS: Array<{ pattern: RegExp; warning: string }> = [

@@ -430,17 +430,17 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
             {transcribeSource ? (
               <View style={styles.sourceTagRow}>
                 <Feather
-                  name={transcribeSource === 'local' ? 'cpu' : 'cloud'}
+                  name="cloud"
                   size={11}
-                  color={transcribeSource === 'local' ? '#10B981' : '#6366F1'}
+                  color="#6366F1"
                 />
                 <Text
                   style={[
                     styles.sourceTagText,
-                    { color: transcribeSource === 'local' ? '#10B981' : '#6366F1' },
+                    { color: '#6366F1' },
                   ]}
                 >
-                  {transcribeSource === 'local' ? t('components.speakSourceGpu') : t('components.speakSourceCloud')}
+                  {t('components.speakSourceCloud')}
                 </Text>
               </View>
             ) : null}

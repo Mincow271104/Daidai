@@ -3,6 +3,7 @@ name: Automated Tests & Static Checks
 on:
   push:
     branches:
+      - 'feat/**'
       - 'feature/**'
       - 'fix/**'
       - master
