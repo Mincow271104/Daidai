@@ -1,5 +1,7 @@
 # DaiDai 2.0 — Audio Benchmark Validation & Metrics Specification
 
+> **Status Headline:** **No live audio quality result is available yet.** All benchmark runs executed to date are `MOCKED_DEVELOPMENT_ONLY` plumbing checks; `audio_one_call_enabled` remains `'0'` (OFF).
+
 - **Code Commit SHA:** `0bf3b16efbf4c7ede0ccc3307bfea6b65bb20994`
 - **Primary Files:** `src/services/validators.ts`, `scripts/benchmark-audio-pipeline.ts`, `eval/HUMAN_REVIEW_RUBRIC_TEMPLATE.md`
 
@@ -12,14 +14,14 @@
 2. **Conversation Pipeline (`validateConversationTranslationContract`):**
    - Validates `spoken_text` presence/absence against `expectedSpeech`, `translation_tw` non-empty, `pinyin` free of CJK characters, required `translation_vi` / `translation_en` gloss for target `lang`, and `chunks` CJK concatenation parity with `translation_tw`.
 
-## 2. Reference-Based Metrics & Missing Data Rules
+## 2. Reference-Based Metrics, Plumbing vs. Quality, and Missing-Data Rules
 
 - `transcriptCer` & `transcriptTokenWer`: computed only when `sampleKind === 'speech'` and `referenceTranscript` is non-empty; otherwise `null` (`NOT_MEASURED`).
-- `translationTwCer`: character-level edit distance against `referenceTw` when supplied (`null` otherwise). **Explicitly labelled as character similarity only, not semantic correctness.**
+- `translationTwCer`: character-level edit distance against `referenceTw` when supplied (`null` otherwise). **This is a character-level similarity metric only, NOT a measure of semantic adequacy.**
 - `translationViWer` / `translationEnWer`: token WER against `referenceVi` / `referenceEn` when supplied (`null` otherwise).
-- `taiwanTraditionalValid` / `simplifiedLeaked` & `missingFields`: always recorded per run.
+- **Mocked Plumbing vs. Live Quality:** A mocked echo fixture producing `CER = 0` or `WER = 0` verifies runner plumbing and metric formulas only; it is **not** evidence of Gemini recognition or translation accuracy.
 
 ## 3. High-Risk Evaluation & Human Review Rubric
 
 - `highRiskTags` + `highRiskFacts` track `NONE | NOT_REVIEWED | PARTIAL | PASS | CRITICAL_FAIL`. Any `humanPassed === false` marks `CRITICAL_FAIL`.
-- `eval/HUMAN_REVIEW_RUBRIC_TEMPLATE.md` defines the 7-dimension 1–5 human rubric and zero-tolerance high-risk checklist. Absent reviews remain `NOT_REVIEWED`.
+- `eval/HUMAN_REVIEW_RUBRIC_TEMPLATE.md` provides a 7-dimension 1–5 human rubric (meaning, negation/modality, numbers/entities, natural Taiwanese phrasing, Pinyin alignment, VI/EN gloss quality, speaker direction) and zero-tolerance high-risk fact checklist. No human evaluation scores have been recorded (`NOT_REVIEWED`).

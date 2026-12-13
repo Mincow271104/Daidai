@@ -1,6 +1,8 @@
 # DaiDai 2.0 — Project Development Evidence
 
-This directory stores the academic development evidence, architecture blueprint, prompts, implementation reports, testing records, and decision logs for **DaiDai 2.0** (`https://github.com/Mincow271104/Daidai.git`).
+This directory stores the academic development evidence, architecture blueprint, prompts, implementation reports, testing records, and decision logs for **DaiDai 2.0** (`https://github.com/Mincow271104/Daidai.git`), an **academic course project / prototype** (not a publicly released or commercial product).
+
+> **Recommended Starting Point:** Start with [COURSE_PROJECT_SCOPE_AND_SUBMISSION_STATUS.md](./course-project-scope-and-submission-status/COURSE_PROJECT_SCOPE_AND_SUBMISSION_STATUS.md) for the authoritative 3-axis status (Academic Course Submission, Technical Validation, and Deferred Future Public-Release Considerations).
 
 ## Repository Branching Model
 
@@ -20,5 +22,6 @@ This directory stores the academic development evidence, architecture blueprint,
 - `bilingual-audit/` — Bilingual (`vi` + `en`) audit, architecture decisions, implementation/test reports, and hardening records (`B1`, `B2`, `B3`, and `B3 Final Hardening`).
 - `cloud-only-audio-optimization/` — Cloud-Only Gemini audio pipeline cutover audit, official Google API/model compatibility matrix, benchmark protocol/results (`BLOCKED` pending live key + human samples), implementation report, PO device QA checklist, issue register, and AI assistance disclosure.
 - `cloud-audio-acceptance-hardening/` — Cloud Audio Hardening (`fc11800`): Gemini API Terms/eligibility assessment (`BLOCKED — GOOGLE TERMS / PRODUCT ELIGIBILITY CLARIFICATION REQUIRED`), privacy/diagnostics review, executable A/B benchmark runbook & mocked results, end-to-end deadline design & 10-case fake-clock test report, PO device QA checklist, issue register, and AI assistance disclosure.
-- `cloud-audio-benchmark-and-privacy-corrections/` — Cloud Audio Benchmark, Privacy & Evidence Corrections (`0bf3b16`): strict allowlisted diagnostics security review, strict benchmark schema/metrics/cache isolation & human rubric specs, deadline/cancellation review, versioned disclosure review, re-verified Google Terms (`2026-12-13`), issue register, PO device QA checklist, AI contribution disclosure, and changelog.
+- `course-project-scope-and-submission-status/` — Authoritative course-prototype scope, 3-axis status (`COURSE_PROJECT_SCOPE_AND_SUBMISSION_STATUS.md`), submission checklist, and reframing report (`COURSE_PROJECT_EVIDENCE_REFRAMING_REPORT.md`).
+- `cloud-audio-benchmark-and-privacy-corrections/` — Cloud Audio Benchmark, Privacy & Evidence Corrections (`0bf3b16`): strict allowlisted diagnostics security review, strict benchmark schema/metrics/cache isolation & human rubric specs, deadline/cancellation review, versioned disclosure review, preliminary future public-distribution considerations (`2026-12-13`), 3-axis issue register, prototype device QA checklist, AI contribution disclosure, and changelog.
 - `final-submission/` — Central traceability index (`Project_Evidence_Index.md`) and English presentation evidence plan (`ENGLISH_PRESENTATION_EVIDENCE_PLAN.md`).

@@ -1,12 +1,13 @@
-# DaiDai 2.0 — Corrections Issue Register
+# DaiDai 2.0 — Reframed Issue Register
 
-| Issue ID | Severity | Finding | Resolution & Verification | Status |
-|---|---|---|---|---|
-| `CORR-01` | `P1` | `sanitizeErrorForLog()` kept arbitrary `Error.message` after regex redaction | Replaced with strict allowlist (`ALLOWLISTED_ERROR_CODES` / `NAMES` / `HTTP_NNN`), dropping arbitrary text (`UNKNOWN_ERROR`); sentinel tests pass (`10/10`) | `FIXED — AUTOMATED` |
-| `CORR-02` | `P1` | Home benchmark validator fell back to `items.length >= 0` & didn't score `referenceTw`/`highRiskTags` | Implemented `validateAnalysisResult()` & `validateConversationTranslationContract()`, reference metrics w/ `null` when absent, and high-risk critical-fail summary | `FIXED — AUTOMATED` (`MOCKED CONTRACT PASS`) |
-| `CORR-03` | `P1` | `executionOrder` ambiguous & `controlled_cloud` still hit `OFFLINE_PHRASES` | Replaced with `pairOrder` + `executionPosition`; added `cacheMode` + `bypassLocalShortcuts` for controlled isolation | `FIXED — AUTOMATED` (`MOCKED CONTRACT PASS`) |
-| `CORR-04` | `P1` | Unversioned boolean disclosure & unmount pending-promise risk | Added `CLOUD_AUDIO_DISCLOSURE_VERSION = '2026-12-13.v1'`, safe migration, and `createCloudAudioDisclosureController` unmount cleanup | `FIXED — AUTOMATED` |
-| `CORR-05` | `P1` | Post-audio-prep deadline check & session-switch abort gaps | Added `assertTurnNotExpiredOrAborted()` pre/post prep and session-switch abort in `ConversationScreen.tsx` | `FIXED — AUTOMATED` (`MOCKED CONTRACT PASS`) |
-| `CORR-06` | `P0` | Google Gemini API Terms consumer/18+/regional Paid restrictions | Re-verified `2026-12-13`; release gate remains blocked pending authoritative clarification | `BLOCKED` |
-| `CORR-07` | `P1` | Live 30+ sample human audio corpus & human rubric review | Waiting on Product Owner consented corpus + `GEMINI_API_KEY` | `BLOCKED` |
-| `CORR-08` | `P2` | Native builds & physical-device QA on `0bf3b16` | Not executed in this corrective pass | `NOT RUN` |
+| ID | Topic | Course Submission Impact | Technical Validation Impact | Future Public-Release Impact | Status | Evidence / Owner / Next Action |
+|---|---|---|---|---|---|---|
+| `CORR-01` | Strict allowlist diagnostics (`diagnostics.ts`, log audit) | Supports engineering-care explanation | `PASS — AUTOMATED / MOCKED` | Reduces telemetry leak risk; not external certification | `IMPLEMENTED` (`0bf3b16`) | Sentinel tests in `cloud_only_audio_optimization_test.mjs`; PO: optional device log spot-check |
+| `CORR-02` | Benchmark schema validators & reference metrics | Supports honest methodology slide | `PASS — AUTOMATED / MOCKED` | Needed before One-Call promotion | `IMPLEMENTED` (`0bf3b16`) | `validators.ts` + `benchmark-audio-pipeline.ts` mock contract pass |
+| `CORR-03` | A/B pair order & cache mode isolation (`audio_one_call_enabled = '0'`) | Supports fair experiment design | `PASS — AUTOMATED / MOCKED` | One-Call stays OFF until live corpus passes | `IMPLEMENTED` (`0bf3b16`) | `pairOrder`/`executionPosition` & `controlled_cloud` tested |
+| `CORR-04` | Versioned disclosure (`2026-12-13.v1`) & promise lifecycle | Supports transparency demonstration | `PASS — AUTOMATED / MOCKED` | Transparency control only; not terms clearance | `IMPLEMENTED` (`0bf3b16`) | `repository.ts` + `cloudAudioDisclosureController.ts` tests pass |
+| `CORR-05` | Pre/post-prep deadline checks & session-switch abort | Supports reliability explanation | `PASS — AUTOMATED / MOCKED` | Live network latency not yet tested | `IMPLEMENTED` (`0bf3b16`) | `api.ts` + `ConversationScreen.tsx` + 10 fake-clock tests |
+| `CORR-06` | Google Gemini API Terms (18+, professional/business, EEA/UK/CH Paid) | `NOT ESTABLISHED` *(not a course blocker unless public distribution required)* | N/A | `REQUIRES FURTHER REVIEW BEFORE PUBLIC DISTRIBUTION` | `OPEN QUESTION` | `NO AUTHORITATIVE CASE-SPECIFIC CLARIFICATION OBTAINED`; deferred unless public release pursued |
+| `CORR-07` | Live human-audio corpus (`>= 30` samples) & human rubric | Depends on official rubric (`NOT VERIFIED` as required) | Live model quality `NOT RUN` | Required before promoting One-Call | `NOT RUN` | PO: optional consented corpus + local `GEMINI_API_KEY` + rubric |
+| `CORR-08` | Native builds & physical-device QA on `0bf3b16` | Recommended for genuine demo screenshots/video | Latest-commit device runtime `NOT RUN` | Required before distribution | `NOT RUN` | PO: build `0bf3b16` & capture genuine screenshots/video |
+| `SUB-01` | Course deliverables (PDF, <= 3-min YouTube video, screenshots) | `PENDING SUBMISSION ASSET` | N/A | N/A | `PENDING` | PO: record video, capture screenshots, assemble PDF before Dec 21, 2026 23:59 Taipei |
