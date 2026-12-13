@@ -68,3 +68,9 @@ execFileSync(process.execPath, ['--test', 'tests/bilingual_b3_ai_localization_te
   cwd: root,
   stdio: 'inherit',
 });
+
+console.log('=== Running Bilingual B3 Final Hardening Suite (H1 & H2) ===');
+execFileSync(process.execPath, ['--test', 'tests/bilingual_b3_final_hardening_test.mjs'], {
+  cwd: root,
+  stdio: 'inherit',
+});

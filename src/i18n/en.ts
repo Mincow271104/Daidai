@@ -400,6 +400,7 @@ export const en: DeepStringRecord<typeof vi> = {
     wordContextSaveBtn: 'Save to vocabulary',
     wordContextTopicPickerTitle: 'Choose Topic for This Word',
     wordContextSavedNote: 'In-sentence meaning: {{meaning}}. General meaning: {{general}}',
+    wordContextLegacyNoEnglish: 'No English gloss is stored for this legacy entry yet.',
     confirmCardTitle: 'Review Before Saving',
     confirmCardSubtitle: 'Verify the sentence and choose which domain terms to save:',
     confirmCardSpeak: 'Listen',

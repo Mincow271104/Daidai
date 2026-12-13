@@ -100,7 +100,12 @@ import {
   probeLocalGpuCandidates,
   invalidateGpuDiscoveryCache,
 } from './gpuDiscovery';
-import { shuffleReorderChunks, buildSelfCheckQuest, isUsableEnglishPrompt } from './offlineQuiz';
+import {
+  shuffleReorderChunks,
+  buildSelfCheckQuest,
+  isUsableEnglishPrompt,
+  getTrustedLocalEnglishGloss,
+} from './offlineQuiz';
 import {
   initializeQuotaLedger,
   recordGeminiRequest,
@@ -1885,17 +1890,19 @@ export async function explainWordInContext(
     try {
       const localVocab = await lookupLocalVocabulary(normWord || word.trim());
       if (localVocab) {
-        const usableEn = isUsableEnglishPrompt(localVocab) ? localVocab.original_term.trim() : '';
+        const trustedEn = getTrustedLocalEnglishGloss(localVocab);
+        const viFallback = localVocab.vi || localVocab.original_term || '';
         return {
           word: localVocab.tw_traditional || normWord,
           pinyin: localVocab.pinyin || '',
-          vi_in_context: localVocab.vi || localVocab.original_term || '',
-          en_in_context: usableEn || localVocab.original_term || '',
-          general_meaning: reqLang === 'en' ? (usableEn || localVocab.vi || '') : (localVocab.vi || localVocab.original_term || ''),
-          general_meaning_vi: localVocab.vi || localVocab.original_term || '',
-          general_meaning_en: usableEn || undefined,
+          vi_in_context: viFallback,
+          en_in_context: trustedEn,
+          general_meaning: reqLang === 'en' ? trustedEn : viFallback,
+          general_meaning_vi: viFallback,
+          general_meaning_en: trustedEn || undefined,
           example_tw: localVocab.context_sentence || undefined,
           example_vi: localVocab.context_note || undefined,
+          example_en: undefined,
           is_local: true,
         };
       }
@@ -3254,6 +3261,7 @@ export async function generateQuests(
       tw_traditional: it.tw_traditional,
       tw_term: it.tw_traditional,
       vi: it.vi,
+      pinyin: it.pinyin,
     });
 
     let kind: 'en_to_tw' | 'tw_to_vi' | 'listen_to_tw' = 'en_to_tw';

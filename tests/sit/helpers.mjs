@@ -94,6 +94,7 @@ export function compileSitModules(extraFiles = []) {
     'src/utils/similarity.ts',
     'src/utils/recorderLifecycle.ts',
     'src/utils/dialogueSummary.ts',
+    'src/utils/wordContextUi.ts',
     'src/utils/aiChatUi.ts',
     'src/utils/shuffle.ts',
     'src/utils/pinyin.ts',

@@ -5,24 +5,93 @@ import { getRuntimeAppLanguage } from '../i18n/runtime';
 import { translate } from '../i18n';
 
 const VIETNAMESE_DIACRITIC_RE = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
-const CJK_CHAR_RE = /[\u4e00-\u9fff\u3400-\u4dbf]/;
+const COMBINING_DIACRITIC_RE = /[\u0300-\u036f]/;
+const CJK_CHAR_RE = /[\u4e00-\u9fff\u3400-\u4dbf\u3100-\u312f\uf900-\ufaff]/;
+const TRUSTED_ENGLISH_ORIGINAL_TERM_SOURCES = new Set(['suggestion', 'dialogue']);
+
+/**
+ * Normalize Latin strings across Unicode composition (NFD), combining tone/vowel
+ * marks, Vietnamese đ/Đ, case, punctuation, and whitespace for conservative comparison.
+ */
+export function normalizeLatinForComparison(input: string): string {
+  return (input || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 /**
  * Determine whether a vocabulary row's original_term is genuinely usable as an English prompt
- * rather than being a Vietnamese input, Traditional Chinese string, or duplicate of `.vi`.
+ * rather than being accented/unaccented Vietnamese, Traditional Chinese, Pinyin, or `.vi` copy.
  */
 export function isUsableEnglishPrompt(
-  vocab: Pick<VocabularyItem, 'original_term' | 'tw_traditional' | 'tw_term' | 'vi'>
+  vocab: Pick<VocabularyItem, 'original_term' | 'tw_traditional' | 'tw_term' | 'vi'> &
+    Partial<Pick<VocabularyItem, 'pinyin'>>
 ): boolean {
-  const orig = (vocab.original_term || '').trim();
-  if (!orig) return false;
-  if (VIETNAMESE_DIACRITIC_RE.test(orig)) return false;
-  if (CJK_CHAR_RE.test(orig)) return false;
+  const rawOrig = (vocab.original_term || '').trim();
+  if (!rawOrig) return false;
+  if (/^\(offline\)/i.test(rawOrig)) return false;
+
+  const origNfc = rawOrig.normalize('NFC');
+  if (VIETNAMESE_DIACRITIC_RE.test(origNfc) || COMBINING_DIACRITIC_RE.test(origNfc)) {
+    return false;
+  }
+  if (CJK_CHAR_RE.test(origNfc)) return false;
+
   const tw = (vocab.tw_traditional || vocab.tw_term || '').trim();
-  if (tw && orig === tw) return false;
+  if (tw && origNfc.toLowerCase() === tw.toLowerCase()) return false;
+
+  const normOrig = normalizeLatinForComparison(origNfc);
+  if (!normOrig || !/[A-Za-z]/.test(origNfc)) return false;
+
+  const pinyin = (vocab.pinyin || '').trim();
+  if (pinyin) {
+    const normPinyin = normalizeLatinForComparison(pinyin);
+    if (normPinyin && normOrig === normPinyin) return false;
+  }
+
   const vi = (vocab.vi || '').trim();
-  if (vi && orig.toLowerCase() === vi.toLowerCase()) return false;
-  return /[A-Za-z]/.test(orig);
+  if (vi) {
+    if (origNfc.toLowerCase() === vi.toLowerCase()) return false;
+    const normVi = normalizeLatinForComparison(vi);
+    if (normVi && normOrig === normVi) return false;
+
+    const viClauses = vi.split(/[/;|•]+/);
+    for (const clause of viClauses) {
+      const trimmedClause = clause.trim();
+      if (!trimmedClause) continue;
+      const clauseNfc = trimmedClause.normalize('NFC');
+      if (VIETNAMESE_DIACRITIC_RE.test(clauseNfc) || COMBINING_DIACRITIC_RE.test(clauseNfc)) {
+        const normClause = normalizeLatinForComparison(clauseNfc);
+        if (normClause && normOrig === normClause) return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Return a persisted local English gloss ONLY when the v3 schema/source contract
+ * guarantees `original_term` stores an English translation (`suggestion`, `dialogue`,
+ * or `voice`/`paste` sentences) AND it passes conservative non-Vietnamese/CJK/Pinyin checks.
+ */
+export function getTrustedLocalEnglishGloss(
+  vocab: Pick<VocabularyItem, 'original_term' | 'tw_traditional' | 'tw_term' | 'vi'> &
+    Partial<Pick<VocabularyItem, 'pinyin' | 'source' | 'kind'>>
+): string {
+  const source = (vocab.source || '').trim().toLowerCase();
+  const kind = (vocab.kind || '').trim().toLowerCase();
+  const hasTrustedContract =
+    TRUSTED_ENGLISH_ORIGINAL_TERM_SOURCES.has(source) ||
+    ((source === 'voice' || source === 'paste') && kind === 'sentence');
+  if (!hasTrustedContract) return '';
+  if (!isUsableEnglishPrompt(vocab)) return '';
+  return (vocab.original_term || '').trim();
 }
 
 export interface DistractorItem {

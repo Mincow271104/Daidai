@@ -18,6 +18,7 @@ import { getTopic } from '../constants/topics';
 import { TopicPickerModal } from './TopicPickerModal';
 import { useTranslation } from '../i18n';
 import { getRuntimeAppLanguage } from '../i18n/runtime';
+import { resolveWordContextDisplay } from '../utils/wordContextUi';
 
 interface WordContextModalProps {
   visible: boolean;
@@ -121,6 +122,10 @@ export function WordContextModal({
     }
   };
 
+  const display = data
+    ? resolveWordContextDisplay(data, appLanguage, t('components.wordContextLegacyNoEnglish'))
+    : null;
+
   const handleSaveToVocab = async () => {
     if (!data || isSaved) return;
     try {
@@ -134,10 +139,8 @@ export function WordContextModal({
         category: fieldKey || 'tra_cuu',
         context_sentence: fullSentence,
         context_note: t('components.wordContextSavedNote', {
-          meaning: appLanguage === 'en' ? (data.en_in_context || data.vi_in_context) : data.vi_in_context,
-          general: appLanguage === 'en'
-            ? (data.general_meaning_en || data.general_meaning)
-            : (data.general_meaning_vi || data.general_meaning),
+          meaning: appLanguage === 'en' ? (data.en_in_context || word) : data.vi_in_context,
+          general: display?.generalMeaning || '',
         }),
         source: 'selection_lookup',
         scope,
@@ -249,32 +252,23 @@ export function WordContextModal({
                       <Text style={styles.contextBadgeText}>{t('components.wordContextMeaningInSentence')}</Text>
                     </View>
                   </View>
-                  {appLanguage === 'en' ? (
-                    <>
-                      <Text style={styles.viContextText}>{data.en_in_context || data.vi_in_context}</Text>
-                      {data.vi_in_context && data.vi_in_context !== data.en_in_context ? (
-                        <Text style={styles.enContextText}>{data.vi_in_context}</Text>
-                      ) : null}
-                    </>
+                  {display?.isMissingEnglishGloss ? (
+                    <Text style={styles.unavailableText}>{display.unavailableMessage}</Text>
                   ) : (
                     <>
-                      <Text style={styles.viContextText}>{data.vi_in_context}</Text>
-                      {data.en_in_context ? (
-                        <Text style={styles.enContextText}>{data.en_in_context}</Text>
+                      <Text style={styles.viContextText}>{display?.inContextPrimary}</Text>
+                      {display?.inContextSecondary ? (
+                        <Text style={styles.enContextText}>{display.inContextSecondary}</Text>
                       ) : null}
                     </>
                   )}
                 </View>
 
                 {/* General Meaning */}
-                {(appLanguage === 'en' ? (data.general_meaning_en || data.general_meaning) : (data.general_meaning_vi || data.general_meaning)) ? (
+                {display?.generalMeaning ? (
                   <View style={styles.generalCard}>
                     <Text style={styles.sectionLabel}>{t('components.wordContextGeneralMeaning')}</Text>
-                    <Text style={styles.generalText}>
-                      {appLanguage === 'en'
-                        ? (data.general_meaning_en || data.general_meaning)
-                        : (data.general_meaning_vi || data.general_meaning)}
-                    </Text>
+                    <Text style={styles.generalText}>{display.generalMeaning}</Text>
                   </View>
                 ) : null}
 
@@ -294,12 +288,8 @@ export function WordContextModal({
                     {data.example_pinyin ? (
                       <Text style={styles.examplePinyin}>{data.example_pinyin}</Text>
                     ) : null}
-                    {appLanguage === 'en' ? (
-                      data.example_en ? (
-                        <Text style={styles.exampleVi}>{data.example_en}</Text>
-                      ) : null
-                    ) : data.example_vi ? (
-                      <Text style={styles.exampleVi}>{data.example_vi}</Text>
+                    {display?.exampleMeaning ? (
+                      <Text style={styles.exampleVi}>{display.exampleMeaning}</Text>
                     ) : null}
                   </View>
                 ) : null}
@@ -574,6 +564,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
     color: '#475569',
+  },
+  unavailableText: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#64748B',
+    fontStyle: 'italic',
   },
   generalCard: {
     backgroundColor: '#FFFFFF',

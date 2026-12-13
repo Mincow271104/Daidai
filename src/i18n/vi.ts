@@ -394,6 +394,7 @@ export const vi = {
     wordContextSaveBtn: 'Lưu từ / đoạn này vào kho từ',
     wordContextTopicPickerTitle: 'Chọn chủ đề cho từ này',
     wordContextSavedNote: 'Nghĩa trong câu: {{meaning}}. Nghĩa chung: {{general}}',
+    wordContextLegacyNoEnglish: 'Chưa lưu nghĩa tiếng Anh cho mục từ cũ này.',
     confirmCardTitle: 'Xác nhận nội dung trước khi lưu',
     confirmCardSubtitle: 'Kiểm tra câu và chọn thuật ngữ chuyên ngành bạn muốn lưu vào kho:',
     confirmCardSpeak: 'Phát âm',
