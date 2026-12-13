@@ -48,7 +48,13 @@ export function NativeFeedbackModal({
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordedAudioUri, setRecordedAudioUri] = useState<string | null>(null);
 
-  const recorder = useRecorder();
+  const recorder = useRecorder({
+    onError: ({ code, message }) => {
+      if (code !== 'REC_PERMISSION_DENIED') {
+        Alert.alert(t('common.error'), message);
+      }
+    },
+  });
 
   useEffect(() => {
     if (visible) {
@@ -56,6 +62,8 @@ export function NativeFeedbackModal({
       setSelectedReason(reasons[0]);
       setIsTranscribing(false);
       setRecordedAudioUri(null);
+    } else if (recorder.isRecording) {
+      void recorder.cancelRecording();
     }
   }, [visible]);
 
@@ -66,30 +74,40 @@ export function NativeFeedbackModal({
       // Dừng ghi âm và nhận diện
       setIsTranscribing(true);
       try {
-        const { uri } = await recorder.stopRecording();
+        const res = await recorder.stopRecording();
+        if (res.errorCode || !res.uri) {
+          Alert.alert(t('common.error'), res.errorMessage || t('services.recorderStopFailed'));
+          return;
+        }
+        if (res.durationMs < 500) {
+          await cleanupTransientAudioFile(res.uri, undefined, FileSystem.cacheDirectory);
+          Alert.alert(t('common.notice'), t('services.recorderTooShort'));
+          return;
+        }
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-        if (uri) {
-          let persistentUri = uri;
-          if (FileSystem.documentDirectory) {
-            const destUri = `${FileSystem.documentDirectory}native_feedback_${Date.now()}.m4a`;
-            try {
-              await FileSystem.copyAsync({ from: uri, to: destUri });
-              persistentUri = destUri;
-              await cleanupTransientAudioFile(uri, undefined, FileSystem.cacheDirectory);
-            } catch {
-              // Keep original URI if copy fails
-            }
+        let persistentUri = res.uri;
+        if (FileSystem.documentDirectory) {
+          const destUri = `${FileSystem.documentDirectory}native_feedback_${Date.now()}.m4a`;
+          try {
+            await FileSystem.copyAsync({ from: res.uri, to: destUri });
+            persistentUri = destUri;
+            await cleanupTransientAudioFile(res.uri, undefined, FileSystem.cacheDirectory);
+          } catch {
+            // Keep original URI if copy fails
           }
-          setRecordedAudioUri(persistentUri);
-          // Tự động chuyển giọng nói thành chữ bằng Whisper (0 token Gemini)
-          const res = await transcribeSpeech(persistentUri, 'zh', fieldKey, undefined, appLanguage);
-          if (res && res.text) {
-            setNativeSample(res.text.trim());
-          }
+        }
+        setRecordedAudioUri(persistentUri);
+        // Tự động chuyển giọng nói thành chữ bằng Whisper (0 token Gemini)
+        const tx = await transcribeSpeech(persistentUri, 'zh', fieldKey, res.durationMs, appLanguage);
+        if (tx && tx.text) {
+          setNativeSample(tx.text.trim());
+        } else {
+          Alert.alert(t('common.notice'), t('components.speakEmptySpeech'));
         }
       } catch (err: any) {
         console.warn('stopRecording error:', err);
+        Alert.alert(t('common.error'), err?.message || t('components.speakAudioProcessError'));
       } finally {
         setIsTranscribing(false);
       }

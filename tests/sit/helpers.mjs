@@ -93,6 +93,7 @@ export function compileSitModules(extraFiles = []) {
     'src/utils/vocabNormalize.ts',
     'src/utils/similarity.ts',
     'src/utils/recorderLifecycle.ts',
+    'src/utils/recorderController.ts',
     'src/utils/dialogueSummary.ts',
     'src/utils/wordContextUi.ts',
     'src/utils/aiChatUi.ts',

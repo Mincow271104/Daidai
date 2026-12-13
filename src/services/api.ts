@@ -1308,11 +1308,15 @@ export async function transcribeLocal(
         uploadHeaders.Authorization = `Bearer ${gpuToken}`;
       }
 
+      const ext = uri.split('.').pop()?.toLowerCase() ?? 'm4a';
+      const mimeMap: Record<string, string> = {
+        m4a: 'audio/m4a', mp4: 'audio/mp4', wav: 'audio/wav', aac: 'audio/aac', webm: 'audio/webm', ogg: 'audio/ogg',
+      };
       const uploadRes = await FileSystem.uploadAsync(`${baseUrl}/transcribe`, uri, {
         httpMethod: 'POST',
         uploadType: FileSystem.FileSystemUploadType.MULTIPART,
         fieldName: 'audio',
-        mimeType: 'audio/m4a',
+        mimeType: mimeMap[ext] ?? 'audio/m4a',
         headers: Object.keys(uploadHeaders).length > 0 ? uploadHeaders : undefined,
         parameters: Object.keys(params).length > 0 ? params : undefined,
       });
@@ -1356,7 +1360,23 @@ export async function refineTextWithLocalQwen(text: string, _field: string = 'it
 }
 
 // ─── Audio → base64 ─────────────────────────────────────────────────────────
-async function audioUriToBase64(uri: string) {
+async function assertValidAudioFile(uri: string, reqLang: AppLanguage = 'vi'): Promise<void> {
+  if (!uri || !uri.trim()) {
+    throw taggedError(translate(reqLang, 'services.recorderFileMissing'), 'REC_FILE_MISSING');
+  }
+  if (typeof FileSystem.getInfoAsync === 'function') {
+    const info = await FileSystem.getInfoAsync(uri);
+    if (info && !info.exists) {
+      throw taggedError(translate(reqLang, 'services.recorderFileMissing'), 'REC_FILE_MISSING');
+    }
+    if (info && typeof (info as any).size === 'number' && (info as any).size <= 0) {
+      throw taggedError(translate(reqLang, 'services.recorderFileEmpty'), 'REC_FILE_EMPTY');
+    }
+  }
+}
+
+async function audioUriToBase64(uri: string, reqLang: AppLanguage = 'vi') {
+  await assertValidAudioFile(uri, reqLang);
   const base64 = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
   const ext = uri.split('.').pop()?.toLowerCase() ?? 'm4a';
   const mimeMap: Record<string, string> = {
@@ -1378,6 +1398,7 @@ export async function transcribeSpeech(
   appLanguage?: AppLanguage
 ): Promise<TranscribeResult | null> {
   const reqLang = snapshotLang(appLanguage);
+  await assertValidAudioFile(uri, reqLang);
   const sttStart = Date.now();
   // Lớp 1: Thử Local GPU / CPU của laptop (timeout 7.5s)
   try {
@@ -1414,9 +1435,8 @@ export async function transcribeSpeech(
 
   // Lớp 2: Fallback sang Gemini Cloud Multimodal Audio
   if (!getActiveGeminiKey()) return null;
+  const { base64, mimeType } = await audioUriToBase64(uri, reqLang);
   try {
-    const { base64, mimeType } = await audioUriToBase64(uri);
-
     const isShortAudio = typeof durationMs === 'number' && durationMs > 0 && durationMs <= 1800;
     const customSystemToUse = targetLang === 'zh' ? CHINESE_SPEECH_SYSTEM_INSTRUCTION : undefined;
     const instruction = buildTranscribeSpeechInstruction(reqLang, targetLang, isShortAudio);
@@ -1458,6 +1478,9 @@ export async function transcribeSpeech(
     }
   } catch (err: any) {
     console.log('[Gemini Cloud STT] Lỗi nhận diện âm thanh:', err?.message || err);
+    if (err?.code || /API Key|quota|429|401|internet|timeout|REC_FILE/i.test(String(err?.message || ''))) {
+      throw err;
+    }
   }
 
   return null;
@@ -1721,6 +1744,7 @@ export async function processAudio(
   appLanguage?: AppLanguage
 ): Promise<AIAnalysisResult> {
   const reqLang = snapshotLang(appLanguage);
+  await assertValidAudioFile(audioUri, reqLang);
   const isShortAudio = typeof durationMs === 'number' && durationMs > 0 && durationMs <= 1800;
 
   // 1. Thử nhận diện bằng GPU của laptop nếu server đang chạy (timeout tối đa 7.5s)
@@ -1774,7 +1798,7 @@ export async function processAudio(
   }
 
   // 2. Fallback: gửi file âm thanh lên Gemini Multimodal
-  const { base64, mimeType } = await audioUriToBase64(audioUri);
+  const { base64, mimeType } = await audioUriToBase64(audioUri, reqLang);
 
   // 2.1: Phiên âm lời nói qua Gemini (nhanh ~1.5s, hỗ trợ Việt, Anh, và Trung Phồn thể chêm Anh)
   const speechRes = await callGemini<{ text: string; pinyin?: string }>(
@@ -2124,36 +2148,50 @@ export function cleanChineseSentence(text: string): string {
 }
 
 export interface AiChatReply {
-  content: string; // Nội dung hội thoại / giải thích tiếng Việt
+  content: string; // Nội dung hội thoại / giải thích theo appLanguage
   tw?: string; // Câu hoặc từ vựng Phồn thể chuẩn Đài Loan (nếu có)
   pinyin?: string; // Bính âm có dấu thanh
   vi?: string; // Nghĩa tiếng Việt của câu/từ
+  en?: string; // Nghĩa tiếng Anh của câu/từ
   explanation?: string; // Lưu ý ngữ pháp / văn hóa Đài súc tích
   phrase_role?: PhraseRole; // Vai trò: 'recommended' | 'quote' | 'analysis' | 'vocab'
-  metadata?: string; // JSON chuỗi của AiChatMetadata (dành cho chế độ Reasoning)
+  metadata?: string; // JSON chuỗi của AiChatMetadata (dành cho chế độ Reasoning & EN gloss)
 }
 
-export const AI_CHAT_RESPONSE_SCHEMA = {
-  type: 'OBJECT',
-  properties: {
-    tw: { type: 'STRING' },
-    pinyin: {
-      type: 'STRING',
-      description:
-        'Phiên âm chữ La-tinh Hanyu Pinyin có dấu thanh điệu chuẩn xác, tương ứng 1-1 với chính xác từng chữ Hán trong trường "tw" (ví dụ: "Qǐngwèn..."). Tuyệt đối KHÔNG ĐƯỢC điền chữ Hán vào trường này và KHÔNG ĐƯỢC lấy bính âm của câu đã sửa hay câu khác gán vào.',
+export function buildAiChatResponseSchema(lang: AppLanguage = 'vi') {
+  const isEn = lang === 'en';
+  return {
+    type: 'OBJECT',
+    properties: {
+      tw: { type: 'STRING' },
+      pinyin: {
+        type: 'STRING',
+        description: isEn
+          ? 'Accurate Latin Hanyu Pinyin with tone marks corresponding 1-for-1 to each Hanzi in "tw" (e.g., "Qǐngwèn..."). Never put Hanzi here or assign corrected-sentence Pinyin to an unedited string in "tw".'
+          : 'Phiên âm chữ La-tinh Hanyu Pinyin có dấu thanh điệu chuẩn xác, tương ứng 1-1 với chính xác từng chữ Hán trong trường "tw" (ví dụ: "Qǐngwèn..."). Tuyệt đối KHÔNG ĐƯỢC điền chữ Hán vào trường này và KHÔNG ĐƯỢC lấy bính âm của câu đã sửa hay câu khác gán vào.',
+      },
+      vi: { type: 'STRING' },
+      en: {
+        type: 'STRING',
+        description: isEn
+          ? 'Concise natural English translation of "tw" (or "" when "tw" is empty).'
+          : 'Nghĩa tiếng Anh ngắn gọn của "tw" (hoặc "" nếu "tw" rỗng).',
+      },
+      explanation: { type: 'STRING' },
+      content: { type: 'STRING' },
+      phrase_role: {
+        type: 'STRING',
+        enum: ['recommended', 'quote', 'analysis', 'vocab'],
+        description: isEn
+          ? "Role of 'tw': 'recommended' (suggested learner line), 'quote' (quoted line from colleague/partner), 'analysis' (learner sentence being analyzed), 'vocab' (single term or culture/theory Q&A)."
+          : "Vai trò của 'tw': 'recommended' (câu khuyên người học nói), 'quote' (câu trích dẫn lời đối tác/người khác), 'analysis' (câu đang mổ xẻ phân tích lỗi/ngữ pháp), 'vocab' (từ vựng đơn lẻ hoặc câu hỏi lý thuyết/văn hóa).",
+      },
     },
-    vi: { type: 'STRING' },
-    explanation: { type: 'STRING' },
-    content: { type: 'STRING' },
-    phrase_role: {
-      type: 'STRING',
-      enum: ['recommended', 'quote', 'analysis', 'vocab'],
-      description:
-        "Vai trò của 'tw': 'recommended' (câu khuyên người học nói), 'quote' (câu trích dẫn lời đối tác/người khác), 'analysis' (câu đang mổ xẻ phân tích lỗi/ngữ pháp), 'vocab' (từ vựng đơn lẻ hoặc câu hỏi lý thuyết/văn hóa).",
-    },
-  },
-  required: ['content'],
-};
+    required: ['content'],
+  };
+}
+
+export const AI_CHAT_RESPONSE_SCHEMA = buildAiChatResponseSchema('vi');
 
 /**
  * Gửi tin nhắn tới Trợ lý AI Chatbot chuyên tiếng Trung Phồn thể Đài Loan.
@@ -2191,7 +2229,7 @@ export async function sendAiChatMessage(
 
       const reply = await callGemini<AiChatReply>(
         [{ text: buildAiChatFlashUserPrompt(reqLang, historySection, query) }],
-        AI_CHAT_RESPONSE_SCHEMA,
+        buildAiChatResponseSchema(reqLang),
         1200,
         flashSystem,
         { overrideModels: AI_CHAT_MODELS, thinkingLevel: 'minimal', lang: reqLang }
@@ -2202,7 +2240,10 @@ export async function sendAiChatMessage(
         if (!reply.tw) {
           reply.pinyin = '';
           reply.vi = '';
+          reply.en = '';
           reply.explanation = '';
+        } else {
+          reply.en = typeof reply.en === 'string' ? reply.en.trim() : '';
         }
         if (typeof reply.pinyin === 'string') {
           if (/[\u4e00-\u9fa5]/.test(reply.pinyin)) {
@@ -2229,6 +2270,12 @@ export async function sendAiChatMessage(
       reply.phrase_role = validRole ?? (reply.tw
         ? resolvePhraseRole({ tw: reply.tw, content: reply.content })
         : 'vocab');
+      if (reply.en && !reply.metadata) {
+        reply.metadata = JSON.stringify({
+          en: reply.en,
+          phrase_role: reply.phrase_role,
+        });
+      }
       return reply;
     }
 
@@ -2255,16 +2302,21 @@ export async function sendAiChatMessage(
     // LƯỢT 2: Kiểm định độc lập, phát hiện lỗi và chỉnh sửa (Audit & Refine Pass - thinkingLevel: 'high')
     const pass2System = buildAiChatReasoningPass2System(reqLang);
 
+    const isEnLang = reqLang === 'en';
     const pass2Schema = {
       type: 'OBJECT',
       properties: {
         audit_notes: {
           type: 'STRING',
-          description: 'Nhật ký kiểm định kỹ thuật nội bộ (liệt kê các lỗi được phát hiện và đã sửa, hoặc xác nhận bản nháp đã chuẩn).',
+          description: isEnLang
+            ? 'Internal technical audit log (list issues detected and corrected, or confirm the draft meets standards).'
+            : 'Nhật ký kiểm định kỹ thuật nội bộ (liệt kê các lỗi được phát hiện và đã sửa, hoặc xác nhận bản nháp đã chuẩn).',
         },
         thought_summary: {
           type: 'STRING',
-          description: 'Giải thích sư phạm súc tích dành cho người học về lý do chọn cách diễn đạt hoặc lưu ý ngữ cảnh.',
+          description: isEnLang
+            ? 'Concise pedagogical note for the learner explaining expression choice or context nuances.'
+            : 'Giải thích sư phạm súc tích dành cho người học về lý do chọn cách diễn đạt hoặc lưu ý ngữ cảnh.',
         },
         content: { type: 'STRING' },
         primary_phrase: {
@@ -2273,16 +2325,19 @@ export async function sendAiChatMessage(
             tw: { type: 'STRING' },
             pinyin: {
               type: 'STRING',
-              description:
-                'Phiên âm chữ La-tinh Hanyu Pinyin có dấu thanh điệu chuẩn xác, tương ứng 1-1 với chính xác từng chữ Hán trong trường "tw" (ví dụ: "Qǐngwèn..."). Tuyệt đối KHÔNG ĐƯỢC điền chữ Hán vào trường này và KHÔNG ĐƯỢC lấy bính âm của câu đã sửa hay câu khác gán vào.',
+              description: isEnLang
+                ? 'Accurate Latin Hanyu Pinyin with tone marks corresponding 1-for-1 to each Hanzi in "tw" (e.g., "Qǐngwèn..."). Never put Hanzi here or assign corrected-sentence Pinyin to an unedited string in "tw".'
+                : 'Phiên âm chữ La-tinh Hanyu Pinyin có dấu thanh điệu chuẩn xác, tương ứng 1-1 với chính xác từng chữ Hán trong trường "tw" (ví dụ: "Qǐngwèn..."). Tuyệt đối KHÔNG ĐƯỢC điền chữ Hán vào trường này và KHÔNG ĐƯỢC lấy bính âm của câu đã sửa hay câu khác gán vào.',
             },
             vi: { type: 'STRING' },
+            en: { type: 'STRING' },
             explanation: { type: 'STRING' },
             role: {
               type: 'STRING',
               enum: ['recommended', 'quote', 'analysis', 'vocab'],
-              description:
-                "Vai trò của 'tw': 'recommended' (câu khuyên người học nói), 'quote' (câu trích dẫn lời đối tác/người khác), 'analysis' (câu đang mổ xẻ phân tích lỗi/ngữ pháp), 'vocab' (từ vựng đơn lẻ hoặc câu hỏi lý thuyết/văn hóa).",
+              description: isEnLang
+                ? "Role of 'tw': 'recommended' (suggested learner line), 'quote' (quoted line from colleague/partner), 'analysis' (learner sentence being analyzed), 'vocab' (single term or culture/theory Q&A)."
+                : "Vai trò của 'tw': 'recommended' (câu khuyên người học nói), 'quote' (câu trích dẫn lời đối tác/người khác), 'analysis' (câu đang mổ xẻ phân tích lỗi/ngữ pháp), 'vocab' (từ vựng đơn lẻ hoặc câu hỏi lý thuyết/văn hóa).",
             },
           },
           required: ['tw', 'pinyin', 'vi', 'explanation'],
@@ -2295,6 +2350,7 @@ export async function sendAiChatMessage(
               tw: { type: 'STRING' },
               pinyin: { type: 'STRING' },
               vi: { type: 'STRING' },
+              en: { type: 'STRING' },
               tag: { type: 'STRING' },
             },
             required: ['tw', 'pinyin', 'vi', 'tag'],
@@ -2340,12 +2396,14 @@ export async function sendAiChatMessage(
       primaryPinyin = '';
     }
     const primaryVi = (parsed?.primary_phrase?.vi || '').trim();
+    const primaryEn = (parsed?.primary_phrase?.en || '').trim();
     const primaryExp = (parsed?.primary_phrase?.explanation || '').trim();
 
     const variations = (parsed?.variations || []).map((v: any) => ({
       tw: normalizeSafeTraditionalCjk(cleanChineseSentence(v.tw || '')),
       pinyin: (v.pinyin || '').trim(),
       vi: (v.vi || '').trim(),
+      en: (v.en || '').trim(),
       tag: (v.tag || '').trim(),
     })).filter((v: any) => !!v.tw);
 
@@ -2367,10 +2425,11 @@ export async function sendAiChatMessage(
       );
     }
 
-    // Nếu primaryTw rỗng thì pinyin, vi, explanation cũng rỗng (ẩn hoàn toàn card trên giao diện)
+    // Nếu primaryTw rỗng thì pinyin, vi, en, explanation cũng rỗng (ẩn hoàn toàn card trên giao diện)
     const finalTw = primaryTw;
     const finalPinyin = finalTw ? primaryPinyin : '';
     const finalVi = finalTw ? primaryVi : '';
+    const finalEn = finalTw ? primaryEn : '';
     const finalExp = finalTw ? primaryExp : '';
 
     const primaryRole =
@@ -2379,6 +2438,7 @@ export async function sendAiChatMessage(
       }) || resolvePhraseRole({ tw: finalTw, content: parsed?.content });
 
     const metadata = JSON.stringify({
+      ...(finalEn ? { en: finalEn } : {}),
       thought_summary: parsed?.thought_summary || '',
       variations,
       key_words: keyWords,
@@ -2391,6 +2451,7 @@ export async function sendAiChatMessage(
       tw: finalTw,
       pinyin: finalPinyin,
       vi: finalVi,
+      en: finalEn,
       explanation: finalExp,
       phrase_role: primaryRole,
       metadata,
@@ -2736,7 +2797,7 @@ export async function translateConversationTurn(
   // 2. Fallback Gemini Multimodal STT
   if (!spokenText) {
     source = 'gemini';
-    const { base64, mimeType } = await audioUriToBase64(audioUri);
+    const { base64, mimeType } = await audioUriToBase64(audioUri, reqLang);
     const sttPrompt = buildConversationTurnSttPrompt(reqLang, sender);
 
     const res = await callGemini<{ transcribed_text: string }>(
@@ -2950,7 +3011,10 @@ export async function generateFullDialogueScenario(
       pinyin: 'hǎo de, méi wèn tí!',
       vi: 'Được rồi, không vấn đề gì!',
       en: 'Alright, no problem!',
-      explanation: 'Câu phản hồi lịch sự, tự nhiên trong giao tiếp Đài Loan.',
+      explanation:
+        reqLang === 'en'
+          ? 'A polite and natural response in Taiwanese conversation.'
+          : 'Câu phản hồi lịch sự, tự nhiên trong giao tiếp Đài Loan.',
       explanation_en: 'A polite and natural response in Taiwanese conversation.',
     };
     const cleaned = rawOpts.map((o) => {

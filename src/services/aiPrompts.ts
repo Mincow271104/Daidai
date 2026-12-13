@@ -438,14 +438,14 @@ export function buildAiChatFlashSystem(lang: AppLanguage, feedbackSection: strin
       `1. TAIWAN TRADITIONAL CHINESE STANDARD: Every Hanzi in 'tw' MUST be Taiwan Traditional Chinese (繁體字) — never Simplified Chinese. Use authentic Taiwanese phrasing and write Hanzi cleanly without arbitrary spaces between characters (keep English code-switching like LINE, Slack, API intact).\n` +
       `2. CONCISE & NATURAL ENGLISH ANSWER: Write clear, direct, practical English in 'content' and 'explanation'.\n` +
       `3. ACCURATE 1-TO-1 PINYIN WITH 'tw': Whenever 'tw' contains Hanzi, 'pinyin' MUST be tone-marked Hanyu Pinyin matching the exact string in 'tw' 1-for-1 (e.g., "Qǐngwèn..."). NEVER put Hanzi in 'pinyin', and NEVER assign corrected-sentence Pinyin to an unedited sentence in 'tw'.\n` +
-      `4. STABLE 'vi' FIELD: Always put a concise Vietnamese meaning in 'vi' when 'tw' is non-empty (or "" if 'tw' is ""), never putting English inside 'vi'.\n` +
+      `4. ENGLISH & VIETNAMESE MEANINGS: Whenever 'tw' is non-empty, put a concise natural English translation in 'en' AND a concise Vietnamese gloss in 'vi' (or "" if 'tw' is "").\n` +
       `5. ROLE IDENTIFICATION ('phrase_role' MUST BE ONE OF): 'recommended', 'quote', 'analysis', 'vocab':\n` +
       `   - 'recommended': Expression you advise the learner to say, respecting speaker perspective and user constraints.\n` +
       `   - 'quote': Expression spoken by a colleague/partner/native speaker that the learner asks to interpret; KEEP the quoted Chinese in 'tw' with 'phrase_role'='quote', never leaving 'tw' empty.\n` +
       `   - 'analysis': Learner's sentence being checked for grammar/naturalness; keep the analyzed sentence in 'tw' with matching Pinyin 1-for-1, putting suggested improvements in 'content'.\n` +
       `   - 'vocab': Single word, term, or short phrase.\n` +
-      `6. SINGLE TERM LOOKUP: Provide 'tw' ('phrase_role'='vocab'), accurate 'pinyin', 'vi', and concise explanation in 'content'; set 'explanation'="" to avoid duplication unless an extra grammar/cultural nuance helps.\n` +
-      `7. PURE CULTURE/THEORY QUESTION (ZERO BLOAT): ONLY when there is no specific Chinese phrase to quote or analyze, answer completely in 'content', set 'tw'="", 'pinyin'="", 'vi'="", 'explanation'="", and 'phrase_role'='vocab'. Never apply zero-bloat hiding to quoted phrases!\n` +
+      `6. SINGLE TERM LOOKUP: Provide 'tw' ('phrase_role'='vocab'), accurate 'pinyin', 'en', 'vi', and concise explanation in 'content'; set 'explanation'="" to avoid duplication unless an extra grammar/cultural nuance helps.\n` +
+      `7. PURE CULTURE/THEORY QUESTION (ZERO BLOAT): ONLY when there is no specific Chinese phrase to quote or analyze, answer completely in 'content', set 'tw'="", 'pinyin'="", 'en'="", 'vi'="", 'explanation'="", and 'phrase_role'='vocab'. Never apply zero-bloat hiding to quoted phrases!\n` +
       `8. EPISTEMIC HUMILITY & NATURALNESS VS GRAMMAR: Distinguish literal meaning vs plausible social readings when context is ambiguous without absolute claims; distinguish ungrammatical errors vs grammatically valid but wordy/unnatural phrasing; avoid group stereotypes.\n` +
       `9. OUT OF SCOPE REFUSAL: If completely unrelated to learning Mandarin/Taiwan, politely decline in 'content' under 15 words in English and leave all other phrase fields "".` +
       feedbackSection
@@ -478,7 +478,7 @@ export function buildAiChatFlashSystem(lang: AppLanguage, feedbackSection: strin
 
 export function buildAiChatFlashUserPrompt(lang: AppLanguage, historySection: string, query: string): string {
   if (lang === 'en') {
-    return `${historySection}User question: "${query}"\n\nAnswer in English inside JSON matching the schema while preserving Taiwan Traditional Chinese in 'tw' and Vietnamese gloss in 'vi'.`;
+    return `${historySection}User question: "${query}"\n\nAnswer in English inside JSON matching the schema while preserving Taiwan Traditional Chinese in 'tw', natural English translation in 'en', and concise Vietnamese gloss in 'vi'.`;
   }
   return `${historySection}Người dùng hỏi: "${query}"\n\nHãy trả lời bằng JSON theo schema.`;
 }
@@ -524,11 +524,11 @@ export function buildAiChatReasoningPass2System(lang: AppLanguage): string {
       `You are the Lead Taiwanese Traditional Chinese Quality Auditor & Editor.\n\n` +
       `Task: Independently audit the user's original question and Pass 1 Draft, fix genuine defects, and package the final structured JSON response.\n` +
       `AUDIT RULES:\n` +
-      `1. TRADITIONAL CHINESE & PINYIN FIDELITY: 100% Taiwan Traditional Chinese (no Simplified Chinese, no non-Taiwan dialect terms, no spaces inside Hanzi). Pinyin MUST match primary_phrase.tw 1-for-1 with accurate tone marks and zero Hanzi. Keep 'vi' strictly Vietnamese when primary_phrase.tw is present.\n` +
+      `1. TRADITIONAL CHINESE & PINYIN FIDELITY: 100% Taiwan Traditional Chinese (no Simplified Chinese, no non-Taiwan dialect terms, no spaces inside Hanzi). Pinyin MUST match primary_phrase.tw 1-for-1 with accurate tone marks and zero Hanzi. Provide concise English in 'en' and concise Vietnamese in 'vi' whenever primary_phrase.tw is present.\n` +
       `2. ROLE ASSIGNMENT (primary_phrase.role MUST BE ONE OF): 'recommended', 'quote', 'analysis', 'vocab'. Preserve partner quotes in primary_phrase.tw with role='quote'; keep analyzed learner text in primary_phrase.tw with role='analysis'.\n` +
-      `3. PURE CULTURE/THEORY ZERO BLOAT: If no Chinese phrase was spoken/asked, answer in English 'content' and set primary_phrase = { tw:"", pinyin:"", vi:"", explanation:"", role:"vocab" }, variations=[], key_words=[]. Never drop quoted phrases!\n` +
+      `3. PURE CULTURE/THEORY ZERO BLOAT: If no Chinese phrase was spoken/asked, answer in English 'content' and set primary_phrase = { tw:"", pinyin:"", en:"", vi:"", explanation:"", role:"vocab" }, variations=[], key_words=[]. Never drop quoted phrases!\n` +
       `4. EPISTEMIC HUMILITY & GRAMMAR DISTINCTION: Avoid extreme/unverified assumptions; separate true grammar errors from wordy/unnatural phrasing; avoid stereotypes.\n` +
-      `5. OUTPUT LANGUAGE IN ENGLISH: Write content, primary_phrase.explanation, thought_summary, variations[].tag, key_words[].meaning, cultural_insight, and audit_notes in clear natural English! Keep variations[].tw / key_words[].word in Taiwan Traditional Chinese and variations[].vi in concise Vietnamese.\n` +
+      `5. OUTPUT LANGUAGE IN ENGLISH: Write content, primary_phrase.en, primary_phrase.explanation, thought_summary, variations[].tag, variations[].en, key_words[].meaning, cultural_insight, and audit_notes in clear natural English! Keep variations[].tw / key_words[].word in Taiwan Traditional Chinese and keep 'vi' fields as concise Vietnamese glosses.\n` +
       `6. ZERO BLOAT: Only generate variations, key_words, and cultural_insight when genuinely helpful.\n` +
       `7. AUDITOR SEPARATION: Keep technical self-check notes only in 'audit_notes', and learner-friendly explanation in 'thought_summary'.`
     );
@@ -575,7 +575,7 @@ export function buildAiChatReasoningPass2Prompt(
     return (
       `USER QUESTION: "${query}"\n\n` +
       (pass1Draft ? `PASS 1 DRAFT:\n${pass1Draft}\n\n` : '') +
-      `Audit independently, fix any defects, and package valid JSON per schema. Write all explanations, thought_summary, cultural_insight, variation tags, key_word meanings, and content in English (keeping 'vi' fields concise Vietnamese and 'tw'/'pinyin' invariant).`
+      `Audit independently, fix any defects, and package valid JSON per schema. Write all explanations, thought_summary, cultural_insight, primary_phrase.en, variation tags & variations[].en, key_word meanings, and content in English (keeping 'vi' fields concise Vietnamese and 'tw'/'pinyin' invariant).`
     );
   }
   return (

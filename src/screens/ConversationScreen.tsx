@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   Modal,
   Platform,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
@@ -45,6 +46,7 @@ import { getField } from '../constants/fields';
 import { speakChinese } from '../utils/speak';
 import { cleanChineseText } from '../utils/similarity';
 import { cleanupTransientAudioFile } from '../utils/recorderLifecycle';
+import { RecorderStopResult } from '../utils/recorderController';
 import { SpeechRegister } from '../services/conversationContext';
 import { formatRelativeSessionTime, useTranslation } from '../i18n';
 import { getRuntimeAppLanguage } from '../i18n/runtime';
@@ -56,16 +58,40 @@ export function ConversationScreen() {
   const recordingSenderRef = useRef<'me' | 'partner' | null>(null);
   const processAndTranslateAudioRef = useRef<((uri: string, durationMs: number, sender: 'me' | 'partner') => Promise<void>) | null>(null);
 
+  const handleRecorderOutcome = async (
+    res: RecorderStopResult,
+    sender: 'me' | 'partner' | null
+  ) => {
+    if (res.stopReason === 'cancel' || res.stopReason === 'unmount') {
+      return;
+    }
+    if (res.errorCode || !res.uri) {
+      Alert.alert(t('common.error'), res.errorMessage || t('services.recorderStopFailed'));
+      return;
+    }
+    if (res.durationMs < 500) {
+      await cleanupTransientAudioFile(res.uri);
+      Alert.alert(t('common.notice'), t('services.recorderTooShort'));
+      return;
+    }
+    if (sender && processAndTranslateAudioRef.current) {
+      await processAndTranslateAudioRef.current(res.uri, res.durationMs, sender);
+    }
+  };
+
   const recorder = useRecorder({
     autoStopOnSilence: true,
     silenceTimeoutMs: 1500,
-    onAutoStop: async ({ uri, durationMs }) => {
+    onAutoStop: async (res) => {
       const sender = recordingSenderRef.current;
       recordingSenderRef.current = null;
       setRecordingSender(null);
-      if (uri && durationMs >= 500 && sender && processAndTranslateAudioRef.current) {
-        await processAndTranslateAudioRef.current(uri, durationMs, sender);
-      }
+      await handleRecorderOutcome(res, sender);
+    },
+    onError: ({ message }) => {
+      recordingSenderRef.current = null;
+      setRecordingSender(null);
+      Alert.alert(t('common.error'), message);
     },
   });
   const scrollViewRef = useRef<ScrollView>(null);
@@ -232,6 +258,9 @@ export function ConversationScreen() {
     if (!ok) {
       recordingSenderRef.current = null;
       setRecordingSender(null);
+      if (recorder.lastError) {
+        Alert.alert(t('common.error'), recorder.lastError);
+      }
     }
   };
 
@@ -242,11 +271,8 @@ export function ConversationScreen() {
     recordingSenderRef.current = null;
     setRecordingSender(null);
 
-    const { uri, durationMs } = await recorder.stopRecording();
-    if (!uri || durationMs < 500) {
-      return;
-    }
-    await processAndTranslateAudio(uri, durationMs, sender);
+    const res = await recorder.stopRecording();
+    await handleRecorderOutcome(res, sender);
   };
 
   // Hủy ghi âm khi nói sai hoặc muốn nói lại (không tốn quota)
@@ -265,7 +291,10 @@ export function ConversationScreen() {
   ) => {
     const requestLang = getRuntimeAppLanguage();
     const online = await ensureOnline(t('conversation.translateFeature'));
-    if (!online) return;
+    if (!online) {
+      await cleanupTransientAudioFile(uri);
+      return;
+    }
     setIsProcessing(true);
     try {
       // 1. Nhận diện giọng nói STT (Local GPU 16kHz VAD đa ngữ trước, tự động fallback Gemini Multimodal)
@@ -297,6 +326,8 @@ export function ConversationScreen() {
       });
       setSourceBadge(instant.source);
 
+      const targetSessionId = activeSessionIdRef.current;
+
       // Lưu tin nhắn vào DB & Cập nhật UI ngay lập tức
       const preview =
         (requestLang === 'en'
@@ -306,7 +337,7 @@ export function ConversationScreen() {
         instant.spoken_text;
       const newMsg = await insertConversationMessage(
         {
-          session_id: activeSessionId,
+          session_id: targetSessionId,
           sender,
           spoken_text: instant.spoken_text,
           translation_tw: instant.translation_tw,
@@ -321,7 +352,9 @@ export function ConversationScreen() {
         preview
       );
 
-      setMessages((prev) => [...prev, newMsg]);
+      if (activeSessionIdRef.current === targetSessionId) {
+        setMessages((prev) => [...prev, newMsg]);
+      }
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
       // Refresh danh sách phiên (insertConversationMessage đã tạo/cập nhật session 1 lần)
@@ -350,18 +383,20 @@ export function ConversationScreen() {
         analyzeBackgroundSecondPass(spokenText, instant.translation_tw, field, sender, requestLang)
           .then((bg) => {
             if (bg && (bg.terms.length > 0 || bg.chunks.length > 0 || bg.natural_note)) {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === newMsg.id
-                    ? {
-                        ...m,
-                        chunks: bg.chunks.length > 0 ? bg.chunks : m.chunks,
-                        terms: bg.terms.length > 0 ? bg.terms : m.terms,
-                        natural_note: bg.natural_note || m.natural_note,
-                      }
-                    : m
-                )
-              );
+              if (activeSessionIdRef.current === targetSessionId) {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === newMsg.id
+                      ? {
+                          ...m,
+                          chunks: bg.chunks.length > 0 ? bg.chunks : m.chunks,
+                          terms: bg.terms.length > 0 ? bg.terms : m.terms,
+                          natural_note: bg.natural_note || m.natural_note,
+                        }
+                      : m
+                  )
+                );
+              }
               updateConversationMessageAnalysis(newMsg.id, {
                 chunks: bg.chunks,
                 terms: bg.terms,
@@ -377,6 +412,7 @@ export function ConversationScreen() {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       console.warn('processAndTranslateAudio error:', err);
       setIsProcessing(false);
+      Alert.alert(t('common.error'), err?.message || t('conversation.noSpeechError'));
     } finally {
       await cleanupTransientAudioFile(uri);
     }
@@ -791,14 +827,34 @@ export function ConversationScreen() {
                   <Text style={styles.pinyinText}>{msg.pinyin}</Text>
                 </View>
 
-                {/* Translation Meaning (VI + EN) */}
+                {/* Translation Meaning (primary follows appLanguage; secondary VI clearly labeled in EN mode) */}
                 <View style={styles.meaningDivider} />
-                {!isMe || (msg.translation_vi && msg.translation_vi.trim().toLowerCase() !== msg.spoken_text.trim().toLowerCase()) ? (
-                  <Text style={styles.viMeaningText}>{msg.translation_vi}</Text>
-                ) : null}
-                {msg.translation_en ? (
-                  <Text style={styles.enMeaningText}>{msg.translation_en}</Text>
-                ) : null}
+                {appLanguage === 'en' ? (
+                  <>
+                    {msg.translation_en ? (
+                      <Text style={styles.viMeaningText}>{msg.translation_en}</Text>
+                    ) : null}
+                    {(!isMe ||
+                      (msg.translation_vi &&
+                        msg.translation_vi.trim().toLowerCase() !== msg.spoken_text.trim().toLowerCase())) &&
+                    msg.translation_vi ? (
+                      <Text style={msg.translation_en ? styles.enMeaningText : styles.viMeaningText}>
+                        {t('common.viGlossInline', { vi: msg.translation_vi })}
+                      </Text>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    {!isMe ||
+                    (msg.translation_vi &&
+                      msg.translation_vi.trim().toLowerCase() !== msg.spoken_text.trim().toLowerCase()) ? (
+                      <Text style={styles.viMeaningText}>{msg.translation_vi}</Text>
+                    ) : null}
+                    {msg.translation_en ? (
+                      <Text style={styles.enMeaningText}>{msg.translation_en}</Text>
+                    ) : null}
+                  </>
+                )}
 
                 {/* Thuật ngữ chuyên ngành phát hiện trong câu */}
                 {msg.terms && msg.terms.length > 0 && (
@@ -819,7 +875,10 @@ export function ConversationScreen() {
                               <Text style={styles.termItemPinyin}>({term.pinyin})</Text>
                             </View>
                             <Text style={styles.termItemEn} numberOfLines={2}>
-                              {term.original_term}{term.vi ? ` • ${term.vi}` : ''}
+                              {term.original_term}
+                              {term.vi
+                                ? ` • ${appLanguage === 'en' ? t('common.viGlossInline', { vi: term.vi }) : term.vi}`
+                                : ''}
                             </Text>
                           </View>
                           <Pressable
@@ -1043,7 +1102,9 @@ export function ConversationScreen() {
                             style={[styles.sessionTitle, isActive && styles.sessionTitleActive]}
                             numberOfLines={1}
                           >
-                            {s.title || t('conversation.sessionDefaultTitle')}
+                            {s.title === 'Cuộc đối thoại' || s.title === 'Conversation' || !s.title
+                              ? t('conversation.sessionDefaultTitle')
+                              : s.title}
                           </Text>
                           {isActive && (
                             <View style={styles.activeTag}>

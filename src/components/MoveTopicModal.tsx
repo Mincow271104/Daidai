@@ -137,7 +137,9 @@ export function MoveTopicModal({ visible, item, onClose, onSuccess }: MoveTopicM
               {item.tw_traditional}
             </Text>
             <Text style={styles.previewSub} numberOfLines={2}>
-              {item.vi || item.original_term}
+              {appLanguage === 'en'
+                ? item.original_term || (item.vi ? t('common.viGlossInline', { vi: item.vi }) : '')
+                : item.vi || item.original_term}
             </Text>
             <View style={styles.currentBadgeRow}>
               <Text style={styles.currentBadgeLabel}>{t('components.moveTopicCurrentLocation')}</Text>

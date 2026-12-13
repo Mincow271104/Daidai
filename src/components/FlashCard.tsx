@@ -95,7 +95,9 @@ export function FlashCard({ item, compact = false, footer, onItemUpdated }: Flas
 
       {/* Nghĩa tiếng Việt */}
       {item.vi ? (
-        <Text style={styles.viMeaning}>{item.vi}</Text>
+        <Text style={styles.viMeaning}>
+          {appLanguage === 'en' ? t('common.viGlossInline', { vi: item.vi }) : item.vi}
+        </Text>
       ) : null}
 
       {/* Ngữ cảnh cho từ chuyên ngành */}

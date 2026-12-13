@@ -23,6 +23,8 @@ import {
 } from './dueQueries';
 import { Topic, registerTopics, DEFAULT_TOPICS } from '../constants/topics';
 import { Field, setCustomFieldsCache } from '../constants/fields';
+import { translate } from '../i18n';
+import { getRuntimeAppLanguage } from '../i18n/runtime';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -726,7 +728,7 @@ export async function createOrUpdateConversationSession(
       [now, sessionId]
     );
   } else {
-    const title = previewText ? previewText.slice(0, 36) : 'Cuộc đối thoại';
+    const title = previewText ? previewText.slice(0, 36) : translate(getRuntimeAppLanguage(), 'services.repoDefaultConversationTitle');
     await db.runAsync(
       `INSERT INTO conversation_sessions (id, title, created_at, updated_at, turn_count) VALUES (?, ?, ?, ?, 1)`,
       [sessionId, title, now, now]
@@ -1208,7 +1210,7 @@ export async function createUserTopic(
 ): Promise<Topic> {
   const db = await getReadyDatabase();
   const cleanLabel = label.trim();
-  if (!cleanLabel) throw new Error('Tên chủ đề không được để trống');
+  if (!cleanLabel) throw new Error(translate(getRuntimeAppLanguage(), 'services.repoEmptyTopicError'));
 
   // Kiểm tra trùng tên trong cùng scope
   const existing = await db.getFirstAsync<any>(
@@ -1352,7 +1354,7 @@ export async function getUserCustomFields(): Promise<Field[]> {
 
 export async function addUserCustomField(label: string): Promise<Field> {
   const cleanLabel = label.trim();
-  if (!cleanLabel) throw new Error('Tên ngành không được để trống');
+  if (!cleanLabel) throw new Error(translate(getRuntimeAppLanguage(), 'services.repoEmptyFieldError'));
   const current = await getUserCustomFields();
 
   // Kiểm tra trùng
@@ -1421,13 +1423,14 @@ export async function createAiChatSession(title: string): Promise<AiChatSession>
   const db = await getReadyDatabase();
   const id = uuidv4();
   const now = Date.now();
+  const resolvedTitle = title.trim() || translate(getRuntimeAppLanguage(), 'services.repoDefaultAiChatTitle');
   await db.runAsync(
     `INSERT INTO ai_chat_sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`,
-    [id, title.trim() || 'Hội thoại mới', now, now]
+    [id, resolvedTitle, now, now]
   );
   // Đảm bảo chỉ giữ tối đa 5 phiên gần nhất
   await pruneAiChatSessions(5);
-  return { id, title: title.trim() || 'Hội thoại mới', created_at: now, updated_at: now };
+  return { id, title: resolvedTitle, created_at: now, updated_at: now };
 }
 
 export async function updateAiChatSessionTitle(sessionId: string, title: string): Promise<void> {

@@ -239,13 +239,13 @@ export function ConfirmCard({ items, onConfirm, onCancel, fieldKey }: ConfirmCar
               {item.terms.length > 0 && (
                 <View style={styles.termsSection}>
                   <Text style={styles.termsLabel}>{t('components.confirmCardTermsLabel')}</Text>
-                  {item.terms.map((t, tIdx) => {
-                    const isChecked = selectedTerms.has(t.original_term.toLowerCase());
+                  {item.terms.map((term, tIdx) => {
+                    const isChecked = selectedTerms.has(term.original_term.toLowerCase());
                     return (
                       <Pressable
                         key={tIdx}
                         style={[styles.termRow, isChecked && styles.termRowChecked]}
-                        onPress={() => handleToggleTerm(t.original_term)}
+                        onPress={() => handleToggleTerm(term.original_term)}
                       >
                         <Feather
                           name={isChecked ? 'check-square' : 'square'}
@@ -253,13 +253,13 @@ export function ConfirmCard({ items, onConfirm, onCancel, fieldKey }: ConfirmCar
                           color={isChecked ? '#6366F1' : '#94A3B8'}
                         />
                         <View style={styles.termInfo}>
-                          <Text style={styles.termEn}>{t.original_term}</Text>
+                          <Text style={styles.termEn}>{term.original_term}</Text>
                           <View style={styles.termTwRow}>
-                            <Text style={styles.termTw}>{t.tw_traditional} ({t.pinyin})</Text>
+                            <Text style={styles.termTw}>{term.tw_traditional} ({term.pinyin})</Text>
                             <Pressable
                               onPress={(e) => {
                                 e.stopPropagation();
-                                speakChinese(t.tw_traditional);
+                                speakChinese(term.tw_traditional);
                               }}
                               hitSlop={8}
                               style={styles.termSpeakerBtn}
@@ -267,7 +267,11 @@ export function ConfirmCard({ items, onConfirm, onCancel, fieldKey }: ConfirmCar
                               <Feather name="volume-2" size={13} color="#6366F1" />
                             </Pressable>
                           </View>
-                          {t.vi ? <Text style={styles.termVi}>{t.vi}</Text> : null}
+                          {term.vi ? (
+                            <Text style={styles.termVi}>
+                              {appLanguage === 'en' ? t('common.viGlossInline', { vi: term.vi }) : term.vi}
+                            </Text>
+                          ) : null}
                         </View>
                       </Pressable>
                     );
@@ -330,7 +334,7 @@ export function ConfirmCard({ items, onConfirm, onCancel, fieldKey }: ConfirmCar
             ? items[activeTopicPickerIndex]?.topic || 'other'
             : 'other'
         }
-        title="Chọn chủ đề cho câu"
+        title={t('components.confirmCardTopicPickerTitle')}
       />
     </View>
   );

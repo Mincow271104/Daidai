@@ -1,6 +1,7 @@
 import { getDatabase, initDatabase } from '../database/schema';
 import { sendQuotaWarningNotification } from './notifications';
-import { t } from '../i18n';
+import { AppLanguage, t, translate } from '../i18n';
+import { getRuntimeAppLanguage } from '../i18n/runtime';
 import { getKeyFingerprint, isKeyFingerprint } from '../utils/keyFingerprint';
 
 // ─── Advisory Local Quota Estimates (actual limits vary by model & Google AI Studio tier) ──
@@ -370,7 +371,10 @@ export function recordGemini429(key: string, errorBody?: string): void {
 
 // ─── Tính toán thông tin Quota & Thời gian hồi ────────────────────────────────
 
-export function getKeyQuotaInfo(key: string): KeyQuotaInfo {
+export function getKeyQuotaInfo(
+  key: string,
+  lang: AppLanguage = getRuntimeAppLanguage()
+): KeyQuotaInfo {
   const now = Date.now();
   const rec = getOrInitRecord(key);
 
@@ -401,33 +405,33 @@ export function getKeyQuotaInfo(key: string): KeyQuotaInfo {
 
   // Phân loại trạng thái
   let status: KeyQuotaInfo['status'] = 'ready';
-  let statusText = 'Khả dụng';
+  let statusText = translate(lang, 'services.quotaReady');
   let isCoolingDown = false;
 
   if (rec.exhaustedType === 'rpd' || rpdRemaining <= 0) {
     status = 'exhausted_daily';
-    statusText = `Hết hạn ngày (hồi ${pacificMidnight.timeString})`;
+    statusText = translate(lang, 'services.quotaExhaustedDaily', { time: pacificMidnight.timeString });
     isCoolingDown = true;
   } else if (rec.exhaustedType === 'rpm') {
     status = 'exhausted_rpm';
     const cooldownLeft = Math.max(1, Math.ceil((rec.exhaustedUntil - now) / 1000));
-    statusText = `Tạm dừng • Hồi sau ${cooldownLeft}s`;
+    statusText = translate(lang, 'services.quotaPausedRpm', { seconds: cooldownLeft });
     isCoolingDown = true;
     rpmResetSeconds = cooldownLeft;
   } else if (rpmRemaining === 0) {
     status = 'exhausted_rpm';
-    statusText = `Hết lượt phút • Hồi sau ${rpmResetSeconds}s`;
+    statusText = translate(lang, 'services.quotaExhaustedRpm', { seconds: rpmResetSeconds });
     isCoolingDown = true;
   } else if (rpmRemaining <= 2 || rpdRemaining <= 50) {
     status = 'warning';
     statusText = rpmResetSeconds > 0
-      ? `Sắp hết lượt • Hồi 1 lượt sau ${rpmResetSeconds}s`
-      : 'Sắp hết hạn mức';
+      ? translate(lang, 'services.quotaWarningCountdown', { seconds: rpmResetSeconds })
+      : translate(lang, 'services.quotaWarning');
   } else {
     status = 'ready';
     statusText = rpmResetSeconds > 0
-      ? `Hồi 1 lượt sau ${rpmResetSeconds}s`
-      : 'Sẵn sàng 100%';
+      ? translate(lang, 'services.quotaReadyCountdown', { seconds: rpmResetSeconds })
+      : translate(lang, 'services.quotaStatusReady');
   }
 
   return {

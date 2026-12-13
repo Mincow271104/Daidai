@@ -1,325 +1,217 @@
-import { useRef, useState, useCallback, useEffect } from 'react';
+import { useRef, useState, useCallback, useEffect, useMemo } from 'react';
 import { Alert } from 'react-native';
 import { t } from '../i18n';
 import { AudioModule, useAudioRecorder, RecordingPresets, RecordingStatus } from 'expo-audio';
+import * as Speech from 'expo-speech';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
+import { cleanupTransientAudioFile } from '../utils/recorderLifecycle';
 import {
-  DEFAULT_MAX_RECORDING_DURATION_MS,
-  createRecorderLifecycleState,
-  markRecordingStarted,
-  claimRecordingStop,
-  markRecordingStopped,
-} from '../utils/recorderLifecycle';
+  createRecorderController,
+  RecorderController,
+  RecorderErrorCode,
+  RecorderStopResult,
+} from '../utils/recorderController';
+import { appendDiagnostic } from '../services/diagnostics';
 
 export interface UseRecorderOptions {
-  autoStopOnSilence?: boolean; // Mặc định: true (tự dừng sau 1.5s im lặng)
-  silenceTimeoutMs?: number; // Mặc định: 1500ms
-  silenceThresholdDb?: number; // Ngưỡng âm thanh phát hiện tiếng nói (dB), mặc định: -38 dB
-  maxDurationMs?: number; // Giới hạn thời lượng ghi âm an toàn (mặc định: 60000ms)
-  onAutoStop?: (result: { uri: string | null; durationMs: number; hasSpoken: boolean }) => void;
+  autoStopOnSilence?: boolean; // Default: true (auto-stop after silence timeout)
+  silenceTimeoutMs?: number; // Default: 1500ms
+  silenceThresholdDb?: number; // Default: -45 dB
+  maxDurationMs?: number; // Safety cap (default: 60000ms)
+  onAutoStop?: (result: RecorderStopResult) => void;
+  onError?: (error: { code: RecorderErrorCode; message: string }) => void;
 }
 
 export interface RecorderHook {
   isRecording: boolean;
   duration: number;
   hasSpoken: boolean;
+  lastError: string | null;
   startRecording: () => Promise<boolean>;
-  stopRecording: () => Promise<{ uri: string | null; durationMs: number; hasSpoken: boolean }>;
+  stopRecording: () => Promise<RecorderStopResult>;
   cancelRecording: () => Promise<void>;
+}
+
+const RECORDER_PRESET_OPTIONS = {
+  ...RecordingPresets.HIGH_QUALITY,
+  isMeteringEnabled: true,
+};
+
+function translateRecorderError(code: RecorderErrorCode): string {
+  switch (code) {
+    case 'REC_PERMISSION_DENIED':
+      return t('services.recorderMicDenied');
+    case 'REC_AUDIO_MODE_FAILED':
+      return t('services.recorderAudioModeFailed');
+    case 'REC_PREPARE_FAILED':
+      return t('services.recorderPrepareFailed');
+    case 'REC_START_FAILED':
+      return t('services.recorderStartFailed');
+    case 'REC_STOP_FAILED':
+      return t('services.recorderStopFailed');
+    case 'REC_MEDIA_RESET':
+      return t('services.recorderMediaReset');
+    case 'REC_NATIVE_ERROR':
+      return t('services.recorderNativeError');
+    case 'REC_FILE_MISSING':
+      return t('services.recorderFileMissing');
+    case 'REC_FILE_EMPTY':
+      return t('services.recorderFileEmpty');
+    case 'REC_TOO_SHORT':
+      return t('services.recorderTooShort');
+  }
 }
 
 export function useRecorder(options?: UseRecorderOptions): RecorderHook {
   const [isRecording, setIsRecording] = useState(false);
   const [duration, setDuration] = useState(0);
   const [hasSpoken, setHasSpoken] = useState(false);
+  const [lastError, setLastError] = useState<string | null>(null);
 
-  const lifecycleRef = useRef(createRecorderLifecycleState());
   const recorderRef = useRef<any>(null);
-  const startTimeRef = useRef<number>(0);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const silenceIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const maxDurationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hasSpokenRef = useRef<boolean>(false);
-  const lastVoiceTimeRef = useRef<number>(0);
-
-  const autoStopOnSilence = options?.autoStopOnSilence ?? true;
-  const silenceTimeoutMs = options?.silenceTimeoutMs ?? 1500;
-  const silenceThresholdDb = options?.silenceThresholdDb ?? -38;
-  const maxDurationMs = Math.max(1000, options?.maxDurationMs ?? DEFAULT_MAX_RECORDING_DURATION_MS);
-
   const onAutoStopRef = useRef(options?.onAutoStop);
+  const onErrorRef = useRef(options?.onError);
+
   useEffect(() => {
     onAutoStopRef.current = options?.onAutoStop;
   }, [options?.onAutoStop]);
 
-  const clearTimers = useCallback(() => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    if (silenceIntervalRef.current) {
-      clearInterval(silenceIntervalRef.current);
-      silenceIntervalRef.current = null;
-    }
-    if (maxDurationTimerRef.current) {
-      clearTimeout(maxDurationTimerRef.current);
-      maxDurationTimerRef.current = null;
-    }
+  useEffect(() => {
+    onErrorRef.current = options?.onError;
+  }, [options?.onError]);
+
+  const controllerRef = useRef<RecorderController | null>(null);
+
+  const autoStopOnSilence = options?.autoStopOnSilence;
+  const silenceTimeoutMs = options?.silenceTimeoutMs;
+  const silenceThresholdDb = options?.silenceThresholdDb;
+  const maxDurationMs = options?.maxDurationMs;
+
+  if (!controllerRef.current) {
+    controllerRef.current = createRecorderController(
+      {
+        requestPermissions: () => AudioModule.requestRecordingPermissionsAsync(),
+        setAudioMode: (opts) => AudioModule.setAudioModeAsync(opts),
+        stopTts: async () => {
+          try {
+            await Speech.stop();
+          } catch {
+            // Non-blocking TTS stop
+          }
+        },
+        getRecorder: () => recorderRef.current,
+        getFileInfo: async (uri: string) => {
+          const info = await FileSystem.getInfoAsync(uri);
+          return {
+            exists: Boolean(info?.exists),
+            size: typeof (info as any)?.size === 'number' ? (info as any).size : undefined,
+          };
+        },
+        deleteTransientFile: (uri: string) =>
+          cleanupTransientAudioFile(uri, undefined, FileSystem.cacheDirectory),
+        recordOptions: RECORDER_PRESET_OPTIONS,
+        translateError: translateRecorderError,
+        onStateChange: (next) => {
+          setIsRecording(next.isRecording);
+          setDuration(next.duration);
+          setHasSpoken(next.hasSpoken);
+          setLastError(next.lastError);
+        },
+        onAutoStop: (result) => {
+          onAutoStopRef.current?.(result);
+        },
+        onError: ({ code, message }) => {
+          if (code === 'REC_PERMISSION_DENIED') {
+            Alert.alert(t('services.recorderMicTitle'), message);
+          }
+          onErrorRef.current?.({ code, message });
+        },
+        onHaptic: (kind) => {
+          if (kind === 'start') {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+          } else if (kind === 'success') {
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+          } else if (kind === 'warning') {
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+          } else {
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+          }
+        },
+        onDiagnostic: (event) => {
+          appendDiagnostic({
+            timestamp: event.timestamp,
+            logicalCallCount: 0,
+            httpAttemptCount: 0,
+            retryCount: 0,
+            model: 'expo-audio-recorder',
+            status: event.errorCode ? 0 : 200,
+            latencyMs: event.durationMs,
+            cacheHit: false,
+            errorCategory: event.errorCode,
+            guardrailWarnings: [
+              `session:${event.sessionId}`,
+              `phase:${event.phase}`,
+              event.stopReason ? `stop:${event.stopReason}` : '',
+              event.vadState ? `vad:${event.vadState}` : '',
+            ].filter(Boolean),
+          });
+        },
+      },
+      {
+        autoStopOnSilence,
+        silenceTimeoutMs,
+        silenceThresholdDb,
+        maxDurationMs,
+      }
+    );
+  }
+
+  const handleStatusUpdate = useCallback((status: RecordingStatus) => {
+    void controllerRef.current?.handleStatusUpdate(status);
   }, []);
 
-  const safeResetState = useCallback(() => {
-    if (lifecycleRef.current.isUnmounted) return;
-    setIsRecording(false);
-    setDuration(0);
-    setHasSpoken(false);
-  }, []);
-
-  const stopRecordingInternal = useCallback(async (): Promise<{ uri: string | null; durationMs: number; hasSpoken: boolean }> => {
-    clearTimers();
-    try {
-      await recorderRef.current?.stop();
-      const uri = recorderRef.current?.uri ?? null;
-      const durationMs = Date.now() - startTimeRef.current;
-      const spoken = hasSpokenRef.current;
-      hasSpokenRef.current = false;
-      markRecordingStopped(lifecycleRef.current);
-      safeResetState();
-
-      try {
-        await AudioModule.setAudioModeAsync({
-          allowsRecording: false,
-          playsInSilentMode: true,
-        });
-      } catch {
-        // ignore
-      }
-
-      if (!lifecycleRef.current.isUnmounted) {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      }
-      return { uri, durationMs, hasSpoken: spoken };
-    } catch (err) {
-      console.error('Recorder stop error:', err);
-      hasSpokenRef.current = false;
-      markRecordingStopped(lifecycleRef.current);
-      safeResetState();
-      try {
-        await AudioModule.setAudioModeAsync({
-          allowsRecording: false,
-          playsInSilentMode: true,
-        });
-      } catch {
-        // ignore
-      }
-      return { uri: null, durationMs: 0, hasSpoken: false };
-    }
-  }, [clearTimers, safeResetState]);
-
-  const handleStatusUpdate = useCallback(
-    (status: RecordingStatus) => {
-      if (lifecycleRef.current.isUnmounted) return;
-      if (status.mediaServicesDidReset || status.hasError) {
-        if (claimRecordingStop(lifecycleRef.current)) {
-          clearTimers();
-          hasSpokenRef.current = false;
-          markRecordingStopped(lifecycleRef.current);
-          safeResetState();
-          AudioModule.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
-        }
-        return;
-      }
-      if (status.isFinished && claimRecordingStop(lifecycleRef.current)) {
-        clearTimers();
-        const durationMs = Date.now() - startTimeRef.current;
-        const spoken = hasSpokenRef.current;
-        hasSpokenRef.current = false;
-        markRecordingStopped(lifecycleRef.current);
-        safeResetState();
-        AudioModule.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
-        if (onAutoStopRef.current) {
-          onAutoStopRef.current({ uri: status.url ?? recorderRef.current?.uri ?? null, durationMs, hasSpoken: spoken });
-        }
-      }
-    },
-    [clearTimers, safeResetState]
-  );
-
-  // Cấu hình ghi âm chuẩn HIGH_QUALITY chính thức của Expo Audio (44.1kHz, 128kbps AAC M4A)
-  const recorder = useAudioRecorder(
-    {
-      ...RecordingPresets.HIGH_QUALITY,
-      isMeteringEnabled: true,
-    },
-    handleStatusUpdate
-  );
+  const memoPreset = useMemo(() => RECORDER_PRESET_OPTIONS, []);
+  const recorder = useAudioRecorder(memoPreset, handleStatusUpdate);
   recorderRef.current = recorder;
 
   useEffect(() => {
-    const lifecycle = lifecycleRef.current;
-    lifecycle.isUnmounted = false;
+    const controller = controllerRef.current;
     return () => {
-      lifecycle.isUnmounted = true;
-      clearTimers();
-      if (claimRecordingStop(lifecycle)) {
-        markRecordingStopped(lifecycle);
-        Promise.resolve()
-          .then(() => recorder.stop())
-          .catch(() => {})
-          .finally(() => {
-            AudioModule.setAudioModeAsync({
-              allowsRecording: false,
-              playsInSilentMode: true,
-            }).catch(() => {});
-          });
-      }
+      controller?.unmount();
     };
-  }, [clearTimers, recorder]);
+  }, []);
 
   const startRecording = useCallback(async (): Promise<boolean> => {
-    if (lifecycleRef.current.isActive || lifecycleRef.current.isStopping) return false;
-    try {
-      const perm = await AudioModule.requestRecordingPermissionsAsync();
-      if (!perm.granted) {
-        Alert.alert(
-          t('services.recorderMicTitle'),
-          t('services.recorderMicDenied')
-        );
-        return false;
-      }
+    if (!controllerRef.current) return false;
+    return controllerRef.current.startRecording();
+  }, []);
 
-      await AudioModule.setAudioModeAsync({
-        allowsRecording: true,
-        playsInSilentMode: true,
-      });
-
-      try {
-        await recorder.prepareToRecordAsync();
-      } catch (prepErr) {
-        console.warn('prepareToRecordAsync info:', prepErr);
-      }
-      recorder.record({ forDuration: Math.max(1, Math.ceil(maxDurationMs / 1000)) });
-
-      const now = Date.now();
-      startTimeRef.current = now;
-      hasSpokenRef.current = false;
-      lastVoiceTimeRef.current = 0;
-      markRecordingStarted(lifecycleRef.current);
-
-      if (!lifecycleRef.current.isUnmounted) {
-        setIsRecording(true);
-        setDuration(0);
-        setHasSpoken(false);
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-      }
-
-      clearTimers();
-
-      timerRef.current = setInterval(() => {
-        if (!lifecycleRef.current.isUnmounted) {
-          setDuration(Math.floor((Date.now() - startTimeRef.current) / 1000));
-        }
-      }, 1000);
-
-      // JS safety guard for max recording duration (converges idempotently with native forDuration)
-      maxDurationTimerRef.current = setTimeout(async () => {
-        if (!claimRecordingStop(lifecycleRef.current)) return;
-        const result = await stopRecordingInternal();
-        if (!lifecycleRef.current.isUnmounted && onAutoStopRef.current) {
-          onAutoStopRef.current(result);
-        }
-      }, maxDurationMs);
-
-      if (autoStopOnSilence) {
-        silenceIntervalRef.current = setInterval(async () => {
-          if (!lifecycleRef.current.isActive || lifecycleRef.current.isStopping) return;
-          try {
-            const status = recorder.getStatus();
-            if (!status.isRecording) return;
-
-            const metering = status.metering;
-            if (typeof metering === 'number') {
-              if (metering > silenceThresholdDb) {
-                if (!hasSpokenRef.current) {
-                  hasSpokenRef.current = true;
-                  if (!lifecycleRef.current.isUnmounted) setHasSpoken(true);
-                }
-                lastVoiceTimeRef.current = Date.now();
-              } else if (hasSpokenRef.current) {
-                const silenceElapsed = Date.now() - lastVoiceTimeRef.current;
-                if (silenceElapsed >= silenceTimeoutMs && claimRecordingStop(lifecycleRef.current)) {
-                  clearTimers();
-                  const result = await stopRecordingInternal();
-                  if (!lifecycleRef.current.isUnmounted && onAutoStopRef.current) {
-                    onAutoStopRef.current(result);
-                  }
-                }
-              }
-            }
-          } catch {
-            // bỏ qua
-          }
-        }, 120);
-      }
-
-      return true;
-    } catch (err) {
-      console.error('Recorder start error:', err);
-      clearTimers();
-      hasSpokenRef.current = false;
-      markRecordingStopped(lifecycleRef.current);
-      safeResetState();
-      AudioModule.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
-      return false;
+  const stopRecording = useCallback(async (): Promise<RecorderStopResult> => {
+    if (!controllerRef.current) {
+      return {
+        uri: null,
+        durationMs: 0,
+        hasSpoken: false,
+        vadState: 'uncertain',
+        stopReason: 'error',
+        errorCode: 'REC_STOP_FAILED',
+        errorMessage: t('services.recorderStopFailed'),
+      };
     }
-  }, [
-    recorder,
-    clearTimers,
-    autoStopOnSilence,
-    silenceThresholdDb,
-    silenceTimeoutMs,
-    maxDurationMs,
-    stopRecordingInternal,
-    safeResetState,
-  ]);
+    return controllerRef.current.stopRecording();
+  }, []);
 
-  const stopRecording = useCallback(async (): Promise<{ uri: string | null; durationMs: number; hasSpoken: boolean }> => {
-    if (!claimRecordingStop(lifecycleRef.current)) {
-      return { uri: null, durationMs: 0, hasSpoken: false };
-    }
-    return await stopRecordingInternal();
-  }, [stopRecordingInternal]);
-
-  const cancelRecording = useCallback(async () => {
-    const claimed = claimRecordingStop(lifecycleRef.current);
-    clearTimers();
-    hasSpokenRef.current = false;
-
-    try {
-      if (claimed || isRecording) {
-        await recorder.stop();
-      }
-    } catch {
-      // ignore
-    }
-    markRecordingStopped(lifecycleRef.current);
-    safeResetState();
-    try {
-      await AudioModule.setAudioModeAsync({
-        allowsRecording: false,
-        playsInSilentMode: true,
-      });
-    } catch {
-      // ignore
-    }
-    if (!lifecycleRef.current.isUnmounted) {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-    }
-  }, [clearTimers, isRecording, recorder, safeResetState]);
+  const cancelRecording = useCallback(async (): Promise<void> => {
+    if (!controllerRef.current) return;
+    await controllerRef.current.cancelRecording();
+  }, []);
 
   return {
     isRecording,
     duration,
     hasSpoken,
+    lastError,
     startRecording,
     stopRecording,
     cancelRecording,

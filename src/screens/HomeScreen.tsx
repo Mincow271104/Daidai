@@ -21,6 +21,7 @@ import { useVocabularyStore } from '../store/vocabularyStore';
 import { useFieldStore } from '../store/fieldStore';
 import { useScrollLockStore } from '../store/scrollLockStore';
 import { processAudio, analyzeText } from '../services/api';
+import { cleanupTransientAudioFile } from '../utils/recorderLifecycle';
 import { insertVocabulary, termExists } from '../database/repository';
 import { scheduleEveningQuest, scheduleMorningPhrase } from '../services/notifications';
 import { ensureOnline } from '../services/network';
@@ -155,47 +156,51 @@ export function HomeScreen() {
 
   const handleRecordingComplete = useCallback(
     async (uri: string, durationMs: number) => {
-      if (durationMs < 500) {
-        setMascotState('confused', t('home.tooShort'));
-        return;
-      }
-      const requestLang = getRuntimeAppLanguage();
-      const online = await ensureOnline(t('home.voiceAnalyzeFeature'));
-      if (!online) {
-        setMascotState('idle', getRandomPhrase('idle', appLanguage));
-        return;
-      }
-      setIsProcessing(true);
-      setPendingItems(null);
-      setMascotState('processing', getRandomPhrase('processing', appLanguage));
       try {
-        const result = await processAudio(uri, field, durationMs, requestLang);
-        const spoken = result.transcribed_text?.trim() ?? '';
-        setTranscribedText(spoken);
-        setAudioSource(result.source ?? null);
-
-        if (result.items && result.items.length > 0) {
-          setPendingItems(result.items);
-          setMascotState('eureka', t('home.analyzedReady'));
-        } else {
-          setMascotState('confused', t('home.noSentenceRecognized'));
+        if (durationMs < 500) {
+          setMascotState('confused', t('home.tooShort'));
+          return;
         }
-      } catch (err: any) {
-        setMascotState('confused', t('home.genericErrorRetry'));
-        if (err.message && err.message.includes('API Key')) {
-          Alert.alert(
-            t('home.missingKeyTitle'),
-            t('home.missingKeyMsg'),
-            [
-              { text: t('home.laterBtn'), style: 'cancel' },
-              { text: t('home.openSettingsBtn'), onPress: () => setSettingsModalVisible(true) },
-            ]
-          );
-        } else {
-          Alert.alert(t('common.error'), err.message);
+        const requestLang = getRuntimeAppLanguage();
+        const online = await ensureOnline(t('home.voiceAnalyzeFeature'));
+        if (!online) {
+          setMascotState('idle', getRandomPhrase('idle', appLanguage));
+          return;
+        }
+        setIsProcessing(true);
+        setPendingItems(null);
+        setMascotState('processing', getRandomPhrase('processing', appLanguage));
+        try {
+          const result = await processAudio(uri, field, durationMs, requestLang);
+          const spoken = result.transcribed_text?.trim() ?? '';
+          setTranscribedText(spoken);
+          setAudioSource(result.source ?? null);
+
+          if (result.items && result.items.length > 0) {
+            setPendingItems(result.items);
+            setMascotState('eureka', t('home.analyzedReady'));
+          } else {
+            setMascotState('confused', t('home.noSentenceRecognized'));
+          }
+        } catch (err: any) {
+          setMascotState('confused', t('home.genericErrorRetry'));
+          if (err.message && err.message.includes('API Key')) {
+            Alert.alert(
+              t('home.missingKeyTitle'),
+              t('home.missingKeyMsg'),
+              [
+                { text: t('home.laterBtn'), style: 'cancel' },
+                { text: t('home.openSettingsBtn'), onPress: () => setSettingsModalVisible(true) },
+              ]
+            );
+          } else {
+            Alert.alert(t('common.error'), err.message);
+          }
+        } finally {
+          setIsProcessing(false);
         }
       } finally {
-        setIsProcessing(false);
+        await cleanupTransientAudioFile(uri);
       }
     },
     [appLanguage, field, setMascotState, t]
@@ -216,6 +221,13 @@ export function HomeScreen() {
     setPendingItems(null);
     setAudioSource(null);
   }, [setMascotState, t]);
+
+  const handleRecordingError = useCallback(
+    (msg: string) => {
+      setMascotState('confused', msg);
+    },
+    [setMascotState]
+  );
 
   const togglePaste = useCallback(async () => {
     const next = !showPasteInput;
@@ -364,6 +376,7 @@ export function HomeScreen() {
               onRecordingComplete={handleRecordingComplete}
               onRecordingStart={handleRecordingStart}
               onRecordingCancel={handleRecordingCancel}
+              onRecordingError={handleRecordingError}
               disabled={isProcessing}
             />
             {audioSource && !isProcessing && (

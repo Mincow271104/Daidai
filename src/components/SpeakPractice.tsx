@@ -3,7 +3,8 @@ import { View, Text, StyleSheet, Pressable, ActivityIndicator } from 'react-nati
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useRecorder } from '../hooks/useRecorder';
-import { transcribeSpeech } from '../services/api';
+import { getActiveGeminiKey, transcribeSpeech } from '../services/api';
+import { RecorderStopResult } from '../utils/recorderController';
 import {
   calculateSimilarity,
   SimilarityResult,
@@ -81,6 +82,7 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
   }, [targetSentence, targetPinyin]);
 
   const handlePlayTarget = () => {
+    if (isRecording) return;
     speakChinese(targetSentence);
   };
 
@@ -126,6 +128,11 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
       const res = await transcribeSpeech(uri, 'zh', undefined, isShort ? 1000 : 3000, appLanguage);
 
       if (!res || !res.text || !res.text.trim()) {
+        if (!res && !getActiveGeminiKey()) {
+          setErrorMessage(t('services.recorderSttUnavailable'));
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+          return;
+        }
         setErrorMessage(t('components.speakEmptySpeech'));
         setSpokenText('');
         setResult({
@@ -189,13 +196,37 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
     }
   }, [targetSentence, targetPinyin, previewChars, persistAttemptSafely]);
 
-  const { isRecording, duration, startRecording, stopRecording, cancelRecording } = useRecorder({
+  const handleCompletedRecording = useCallback(
+    async (recResult: RecorderStopResult) => {
+      if (recResult.stopReason === 'cancel' || recResult.stopReason === 'unmount') {
+        return;
+      }
+      if (recResult.errorCode || !recResult.uri) {
+        setErrorMessage(recResult.errorMessage || t('components.speakAudioProcessError'));
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        return;
+      }
+      if (recResult.durationMs < 500) {
+        await cleanupTransientAudioFile(recResult.uri);
+        setErrorMessage(t('services.recorderTooShort'));
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        return;
+      }
+      // Proceed to STT even if vadState === 'uncertain'; only short-circuit on reliable metered silence
+      const spokenHint = recResult.vadState !== 'silent';
+      await evaluateAudio(recResult.uri, spokenHint, recResult.durationMs);
+    },
+    [evaluateAudio, t]
+  );
+
+  const { isRecording, duration, lastError, startRecording, stopRecording, cancelRecording } = useRecorder({
     autoStopOnSilence: true,
     silenceTimeoutMs: 1500,
-    onAutoStop: ({ uri, durationMs, hasSpoken }) => {
-      if (uri && durationMs >= 500) {
-        evaluateAudio(uri, hasSpoken, durationMs);
-      }
+    onAutoStop: (recResult) => {
+      void handleCompletedRecording(recResult);
+    },
+    onError: ({ message }) => {
+      setErrorMessage(message);
     },
   });
 
@@ -208,14 +239,23 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
       setRadarResult(null); // Luôn reset kết quả radar cũ khi bắt đầu đọc mới
       setSpokenText('');
       setTranscribeSource(null);
-      await startRecording();
-    } else {
-      const { uri, durationMs, hasSpoken } = await stopRecording();
-      if (uri && durationMs >= 500) {
-        await evaluateAudio(uri, hasSpoken, durationMs);
+      const started = await startRecording();
+      if (!started) {
+        setErrorMessage((prev) => prev || lastError || t('services.recorderStartFailed'));
       }
+    } else {
+      const recResult = await stopRecording();
+      await handleCompletedRecording(recResult);
     }
-  }, [isProcessing, isRecording, startRecording, stopRecording, evaluateAudio]);
+  }, [
+    isProcessing,
+    isRecording,
+    startRecording,
+    lastError,
+    t,
+    stopRecording,
+    handleCompletedRecording,
+  ]);
 
   const handleCancelRecord = useCallback(async () => {
     await cancelRecording();
@@ -243,7 +283,12 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
       <View style={styles.targetBox}>
         <View style={styles.targetHeaderRow}>
           <Text style={styles.targetLabel}>{t('components.speakTargetLabel')}</Text>
-          <Pressable style={styles.speakerBtn} onPress={handlePlayTarget} hitSlop={8}>
+          <Pressable
+            style={[styles.speakerBtn, isRecording && { opacity: 0.45 }]}
+            onPress={handlePlayTarget}
+            disabled={isRecording}
+            hitSlop={8}
+          >
             <Feather name="volume-2" size={14} color="#6366F1" />
             <Text style={styles.speakerBtnText}>{t('components.speakListenModel')}</Text>
           </Pressable>

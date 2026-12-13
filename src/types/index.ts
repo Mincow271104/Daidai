@@ -245,6 +245,7 @@ export interface AiChatVariation {
   tw: string;
   pinyin: string;
   vi: string;
+  en?: string;
   tag: string;
 }
 
@@ -257,6 +258,7 @@ export interface AiChatKeyWord {
 export type PhraseRole = 'recommended' | 'quote' | 'analysis' | 'vocab';
 
 export interface AiChatMetadata {
+  en?: string;
   thought_summary?: string;
   variations?: AiChatVariation[];
   key_words?: AiChatKeyWord[];
@@ -272,6 +274,7 @@ export interface AiChatMessage {
   tw?: string;
   pinyin?: string;
   vi?: string;
+  en?: string;
   explanation?: string;
   phrase_role?: PhraseRole;
   metadata?: string; // JSON string của AiChatMetadata (dành cho chế độ Reasoning)

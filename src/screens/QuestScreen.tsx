@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Pressable } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Pressable, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
 import { Feather } from '@expo/vector-icons';
@@ -66,6 +66,7 @@ export function QuestScreen() {
   const [streak, setStreak] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const correctRef = useRef(0);
+  const isSubmittingAnswerRef = useRef(false);
   const [correctCount, setCorrectCount] = useState(0);
   const [isReviewingOld, setIsReviewingOld] = useState(false);
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
@@ -143,6 +144,7 @@ export function QuestScreen() {
         );
 
         setSessions(vocabs.map((vocab, i) => ({ vocab, quest: quests[i] })));
+        isSubmittingAnswerRef.current = false;
         setCurrentIndex(0);
         correctRef.current = 0;
         setCorrectCount(0);
@@ -202,6 +204,7 @@ export function QuestScreen() {
           requestLang
         );
         setSessions(vocabs.map((vocab, i) => ({ vocab, quest: quests[i] })));
+        isSubmittingAnswerRef.current = false;
         setCurrentIndex(0);
         correctRef.current = 0;
         setCorrectCount(0);
@@ -234,51 +237,59 @@ export function QuestScreen() {
 
   const handleAnswer = useCallback(
     async (selectedIndex: number, isCorrect: boolean, timeTakenMs: number, rating: UserFsrsRating) => {
+      if (isSubmittingAnswerRef.current) return;
       const current = sessions[currentIndex];
       if (!current) return;
 
-      await recordAnswer(current.vocab.id, isCorrect, timeTakenMs, rating);
+      isSubmittingAnswerRef.current = true;
+      try {
+        await recordAnswer(current.vocab.id, isCorrect, timeTakenMs, rating);
 
-      let questType: 'listening' | 'multiple_choice' | 'reorder' = 'multiple_choice';
-      if (current.quest.kind === 'listen_to_tw' || current.quest.kind === 'listen_to_vi') {
-        questType = 'listening';
-      } else if (current.quest.kind === 'reorder') {
-        questType = 'reorder';
-      }
-
-      await insertQuestHistory({
-        vocab_id: current.vocab.id,
-        quest_type: questType,
-        answer_given: selectedIndex,
-        correct_index: current.quest.correct_index,
-        is_correct: isCorrect,
-        time_taken_ms: timeTakenMs,
-      });
-
-      if (isCorrect) {
-        correctRef.current += 1;
-        setCorrectCount(correctRef.current);
-        setMascotState('eureka', getRandomPhrase('eureka', appLanguage));
-      } else {
-        setMascotState('confused', getRandomPhrase('confused', appLanguage));
-      }
-
-      if (currentIndex + 1 >= sessions.length) {
-        const newStreak = await recordQuestCompletion(correctRef.current > 0);
-        setStreak(newStreak);
-        await loadStats();
-        await loadVocabulary();
-        if (correctRef.current > 0) {
-          await cancelStreakSaverAlert();
+        let questType: 'listening' | 'multiple_choice' | 'reorder' = 'multiple_choice';
+        if (current.quest.kind === 'listen_to_tw' || current.quest.kind === 'listen_to_vi') {
+          questType = 'listening';
+        } else if (current.quest.kind === 'reorder') {
+          questType = 'reorder';
         }
-        setStatus('complete');
-        setMascotState(
-          'eureka',
-          t('quests.scoreMascot', { correct: correctRef.current, total: sessions.length })
-        );
-      } else {
-        setCurrentIndex((i) => i + 1);
-        setMascotState('teaching', getRandomPhrase('teaching', appLanguage));
+
+        await insertQuestHistory({
+          vocab_id: current.vocab.id,
+          quest_type: questType,
+          answer_given: selectedIndex,
+          correct_index: current.quest.correct_index,
+          is_correct: isCorrect,
+          time_taken_ms: timeTakenMs,
+        });
+
+        if (isCorrect) {
+          correctRef.current += 1;
+          setCorrectCount(correctRef.current);
+          setMascotState('eureka', getRandomPhrase('eureka', appLanguage));
+        } else {
+          setMascotState('confused', getRandomPhrase('confused', appLanguage));
+        }
+
+        if (currentIndex + 1 >= sessions.length) {
+          const newStreak = await recordQuestCompletion(correctRef.current > 0);
+          setStreak(newStreak);
+          await loadStats();
+          await loadVocabulary();
+          if (correctRef.current > 0) {
+            await cancelStreakSaverAlert();
+          }
+          setStatus('complete');
+          setMascotState(
+            'eureka',
+            t('quests.scoreMascot', { correct: correctRef.current, total: sessions.length })
+          );
+        } else {
+          setCurrentIndex((i) => i + 1);
+          setMascotState('teaching', getRandomPhrase('teaching', appLanguage));
+        }
+      } catch (err: any) {
+        Alert.alert(t('common.error'), err?.message || t('quests.topicLoadFail'));
+      } finally {
+        isSubmittingAnswerRef.current = false;
       }
     },
     [appLanguage, sessions, currentIndex, setMascotState, loadStats, loadVocabulary, t]

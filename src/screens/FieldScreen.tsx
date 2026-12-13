@@ -90,7 +90,8 @@ export function FieldScreen() {
     });
   }, [customFields, pinnedFieldKeys]);
 
-  const isLoadingRef = useRef(false);
+  const loadingFieldRef = useRef<string | null>(null);
+  const latestRequestedFieldRef = useRef<string>(field);
   const lastLoadedFieldRef = useRef<string | null>(null);
   const prevBatchTermsRef = useRef<string[]>([]);
 
@@ -99,11 +100,12 @@ export function FieldScreen() {
   }, [appLanguage, field, customFields]);
 
   const loadSuggestions = useCallback(async (fieldKey: string) => {
-    if (isLoadingRef.current) return;
+    if (loadingFieldRef.current === fieldKey) return;
     const requestLang = getRuntimeAppLanguage();
     const online = await ensureOnline(t('field.suggestFeature'));
     if (!online) return;
-    isLoadingRef.current = true;
+    latestRequestedFieldRef.current = fieldKey;
+    loadingFieldRef.current = fieldKey;
     setLoading(true);
     try {
       const fObj = getField(fieldKey, customFields, requestLang);
@@ -153,15 +155,24 @@ export function FieldScreen() {
       });
 
       const finalTerms = filtered.slice(0, 8);
+      if (latestRequestedFieldRef.current !== fieldKey) {
+        return;
+      }
       setSuggestions(finalTerms);
 
       // Cập nhật batch hiện tại để lần nhấn "Lấy từ khác" kế tiếp loại trừ đợt này
       prevBatchTermsRef.current = finalTerms.flatMap((t) => [t.original_term, t.tw_traditional]);
     } catch (e: any) {
-      Alert.alert(t('common.notice'), e?.message || t('field.loadFail'));
+      if (latestRequestedFieldRef.current === fieldKey) {
+        Alert.alert(t('common.notice'), e?.message || t('field.loadFail'));
+      }
     } finally {
-      setLoading(false);
-      isLoadingRef.current = false;
+      if (loadingFieldRef.current === fieldKey) {
+        loadingFieldRef.current = null;
+      }
+      if (latestRequestedFieldRef.current === fieldKey) {
+        setLoading(false);
+      }
     }
   }, [appLanguage, customFields, t]);
 
@@ -390,7 +401,11 @@ export function FieldScreen() {
                   <Text style={styles.termEn}>{item.original_term}</Text>
                   <Text style={styles.termTw}>{item.tw_traditional}</Text>
                   <Text style={styles.termPinyin}>{item.pinyin}</Text>
-                  {item.vi ? <Text style={styles.termVi}>{item.vi}</Text> : null}
+                  {item.vi ? (
+                    <Text style={styles.termVi}>
+                      {appLanguage === 'en' ? t('common.viGlossInline', { vi: item.vi }) : item.vi}
+                    </Text>
+                  ) : null}
                 </View>
 
                 <Pressable

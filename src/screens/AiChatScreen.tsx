@@ -16,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { cleanupTransientAudioFile } from '../utils/recorderLifecycle';
+import { RecorderStopResult } from '../utils/recorderController';
 import { rankAiChatFeedbacks } from '../services/feedbackRelevance';
 import {
   AiChatSession,
@@ -115,16 +116,35 @@ export function AiChatScreen() {
   const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const flatListRef = useRef<FlatList<AiChatMessage>>(null);
+  const activeSessionIdRef = useRef<string | null>(null);
+  const skipNextLoadSessionIdRef = useRef<string | null>(null);
 
   // Voice recording qua useRecorder
   const [isTranscribing, setIsTranscribing] = useState(false);
+  const handleRecorderOutcome = async (res: RecorderStopResult) => {
+    if (res.stopReason === 'cancel' || res.stopReason === 'unmount') {
+      return;
+    }
+    if (res.errorCode || !res.uri) {
+      showToast(res.errorMessage || t('services.recorderStopFailed'));
+      return;
+    }
+    if (res.durationMs < 500) {
+      await cleanupTransientAudioFile(res.uri);
+      showToast(t('services.recorderTooShort'));
+      return;
+    }
+    await handleVoiceTranscribe(res.uri, res.durationMs);
+  };
+
   const recorder = useRecorder({
     autoStopOnSilence: true,
     silenceTimeoutMs: 1600,
-    onAutoStop: async ({ uri }) => {
-      if (uri) {
-        await handleVoiceTranscribe(uri);
-      }
+    onAutoStop: async (res) => {
+      await handleRecorderOutcome(res);
+    },
+    onError: ({ message }) => {
+      showToast(message);
     },
   });
 
@@ -153,7 +173,9 @@ export function AiChatScreen() {
   const loadMessages = useCallback(async (sessionId: string) => {
     try {
       const msgs = await getAiChatMessages(sessionId);
-      setMessages(msgs);
+      if (activeSessionIdRef.current === sessionId) {
+        setMessages(msgs);
+      }
     } catch (e) {
       console.warn('loadMessages error:', e);
     }
@@ -164,7 +186,12 @@ export function AiChatScreen() {
   }, [loadSessions]);
 
   useEffect(() => {
+    activeSessionIdRef.current = currentSession?.id ?? null;
     if (currentSession) {
+      if (skipNextLoadSessionIdRef.current === currentSession.id) {
+        skipNextLoadSessionIdRef.current = null;
+        return;
+      }
       loadMessages(currentSession.id);
     } else {
       setMessages([]);
@@ -222,7 +249,7 @@ export function AiChatScreen() {
     }
   };
 
-  const handleVoiceTranscribe = async (audioUri: string) => {
+  const handleVoiceTranscribe = async (audioUri: string, durationMs?: number) => {
     const requestLang = getRuntimeAppLanguage();
     setIsTranscribing(true);
     try {
@@ -231,15 +258,18 @@ export function AiChatScreen() {
         audioUri,
         requestLang === 'en' ? undefined : 'vi',
         undefined,
-        undefined,
+        durationMs,
         requestLang
       );
       const text = res?.text?.trim() || '';
       if (text) {
         setInputText((prev) => (prev ? `${prev} ${text}` : text));
+      } else {
+        showToast(t('components.speakEmptySpeech'));
       }
     } catch (e: any) {
       console.warn('Transcribe error:', e);
+      showToast(e?.message || t('services.recorderSttUnavailable'));
     } finally {
       setIsTranscribing(false);
       await cleanupTransientAudioFile(audioUri);
@@ -249,12 +279,13 @@ export function AiChatScreen() {
   const toggleRecording = async () => {
     if (recorder.isRecording) {
       const res = await recorder.stopRecording();
-      if (res.uri) {
-        await handleVoiceTranscribe(res.uri);
-      }
+      await handleRecorderOutcome(res);
     } else {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      await recorder.startRecording();
+      const ok = await recorder.startRecording();
+      if (!ok && recorder.lastError) {
+        showToast(recorder.lastError);
+      }
     }
   };
 
@@ -278,10 +309,14 @@ export function AiChatScreen() {
       if (!session) {
         const title = text.slice(0, 30);
         session = await createAiChatSession(title);
+        activeSessionIdRef.current = session.id;
+        skipNextLoadSessionIdRef.current = session.id;
         setCurrentSession(session);
         isFirstMessageInSession = true;
       } else if (
-        (session.title === 'Hội thoại mới' || session.title === t('aiChat.newSessionTitle')) &&
+        (session.title === 'Hội thoại mới' ||
+          session.title === 'New Conversation' ||
+          session.title === t('aiChat.newSessionTitle')) &&
         messages.length === 0
       ) {
         const newTitle = text.slice(0, 30);
@@ -289,15 +324,18 @@ export function AiChatScreen() {
         session.title = newTitle;
       }
 
+      const targetSessionId = session.id;
+
       // Lưu tin nhắn của người dùng
       const userMsg = await insertAiChatMessage({
-        session_id: session.id,
+        session_id: targetSessionId,
         role: 'user',
         content: text,
       });
 
-      const updatedMessages = [...messages, userMsg];
-      setMessages(updatedMessages);
+      if (activeSessionIdRef.current === targetSessionId) {
+        setMessages((prev) => [...prev, userMsg]);
+      }
 
       // Chuẩn bị rolling history (tối đa 4 tin nhắn gần nhất trước câu này)
       const rollingHistory = messages.slice(-4).map((m) => ({
@@ -316,7 +354,7 @@ export function AiChatScreen() {
 
       // Lưu câu trả lời của trợ lý
       const botMsg = await insertAiChatMessage({
-        session_id: session.id,
+        session_id: targetSessionId,
         role: 'assistant',
         content: reply.content || '...',
         tw: reply.tw,
@@ -327,7 +365,9 @@ export function AiChatScreen() {
         metadata: reply.metadata,
       });
 
-      setMessages((prev) => [...prev, botMsg]);
+      if (activeSessionIdRef.current === targetSessionId) {
+        setMessages((prev) => [...prev, botMsg]);
+      }
       await loadSessions();
 
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -414,7 +454,17 @@ export function AiChatScreen() {
     try {
       const kind: 'term' | 'sentence' =
         tw.length <= 4 && !/[，。！？,?!]/.test(tw) ? 'term' : 'sentence';
-      const originalTerm = msg.vi?.trim() || tw;
+      let metaEn = msg.en?.trim() || '';
+      if (!metaEn && msg.metadata) {
+        try {
+          const parsedMeta = JSON.parse(msg.metadata);
+          if (typeof parsedMeta?.en === 'string') metaEn = parsedMeta.en.trim();
+        } catch {}
+      }
+      const originalTerm =
+        appLanguage === 'en'
+          ? metaEn || tw
+          : msg.vi?.trim() || metaEn || tw;
 
       const exists = await termExists(originalTerm, kind, tw, 'communication');
       if (exists) {
@@ -519,10 +569,18 @@ export function AiChatScreen() {
             const badgeStyle = (styles as any)[badgeInfo.badgeStyleKey] || styles.phraseBadge;
             const textStyle = (styles as any)[badgeInfo.textStyleKey] || styles.phraseBadgeText;
 
+            const enMeaning = (item.en || metadataObj?.en || '').trim();
+            const viMeaning = (item.vi || '').trim();
+            const displayGloss =
+              appLanguage === 'en'
+                ? enMeaning || (viMeaning ? t('common.viGlossInline', { vi: viMeaning }) : '')
+                : viMeaning || enMeaning;
+
             const isExplanationDuplicate =
               !item.explanation ||
               item.explanation.trim() === item.content.trim() ||
-              item.explanation.trim() === item.vi?.trim();
+              item.explanation.trim() === item.vi?.trim() ||
+              (!!enMeaning && item.explanation.trim() === enMeaning);
 
             return (
               <View style={styles.phraseCard}>
@@ -565,7 +623,7 @@ export function AiChatScreen() {
 
                 {!!item.pinyin && item.pinyin.trim().length > 0 && <Text style={styles.phrasePinyinText}>{item.pinyin}</Text>}
 
-                {!!item.vi && item.vi.trim().length > 0 && <Text style={styles.phraseViText}>{item.vi}</Text>}
+                {!!displayGloss && <Text style={styles.phraseViText}>{displayGloss}</Text>}
 
                 {!!item.explanation && item.explanation.trim().length > 0 && !isExplanationDuplicate && (
                   <View style={styles.explanationBox}>
@@ -644,7 +702,15 @@ export function AiChatScreen() {
                         highlightColor="#EEF2FF"
                       />
                       {!!v.pinyin && v.pinyin.trim().length > 0 && <Text style={styles.variationPinyinText}>{v.pinyin}</Text>}
-                      {!!v.vi && v.vi.trim().length > 0 && <Text style={styles.variationViText}>{v.vi}</Text>}
+                      {(() => {
+                        const vEn = (v.en || '').trim();
+                        const vVi = (v.vi || '').trim();
+                        const vGloss =
+                          appLanguage === 'en'
+                            ? vEn || (vVi ? t('common.viGlossInline', { vi: vVi }) : '')
+                            : vVi || vEn;
+                        return vGloss ? <Text style={styles.variationViText}>{vGloss}</Text> : null;
+                      })()}
                     </View>
                   ))}
                 </View>
@@ -1011,7 +1077,11 @@ export function AiChatScreen() {
                         ]}
                         numberOfLines={1}
                       >
-                        {s.title || t('aiChat.sessionFallback', { index: idx + 1 })}
+                        {s.title && s.title !== 'Hội thoại mới' && s.title !== 'New Conversation'
+                          ? s.title
+                          : s.title === 'Hội thoại mới' || s.title === 'New Conversation'
+                            ? t('aiChat.newSessionTitle')
+                            : t('aiChat.sessionFallback', { index: idx + 1 })}
                       </Text>
                       <Text style={styles.sessionDate}>{dateStr}</Text>
                     </Pressable>

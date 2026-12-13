@@ -74,3 +74,9 @@ execFileSync(process.execPath, ['--test', 'tests/bilingual_b3_final_hardening_te
   cwd: root,
   stdio: 'inherit',
 });
+
+console.log('=== Running Consolidated Bilingual & Core Functionality Audit Suite (REC-01..18, LOC-01..10, AI-LOC-01..08) ===');
+execFileSync(process.execPath, ['--test', 'tests/bilingual_core_functionality_audit_test.mjs'], {
+  cwd: root,
+  stdio: 'inherit',
+});

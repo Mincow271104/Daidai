@@ -309,7 +309,9 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
         scope: 'communication',
         kind: 'sentence',
         topic: activeScenario.topic,
-        context_sentence: `Hội thoại: ${activeScenario.title}`,
+        context_sentence: t('components.dialogueContextPrefix', {
+          title: getScenarioTitle(activeScenario, appLanguage),
+        }),
         source: 'dialogue',
       });
 

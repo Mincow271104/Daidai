@@ -1,15 +1,18 @@
-import React, { useRef, useCallback } from 'react';
+import React, { useRef, useCallback, useState } from 'react';
 import {
   View, Text, StyleSheet, Animated, Pressable, Easing,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useRecorder } from '../hooks/useRecorder';
+import { RecorderStopResult } from '../utils/recorderController';
+import { cleanupTransientAudioFile } from '../utils/recorderLifecycle';
 import { useTranslation } from '../i18n';
 
 interface VoiceButtonProps {
   onRecordingComplete: (uri: string, durationMs: number) => void;
   onRecordingStart?: () => void;
   onRecordingCancel?: () => void;
+  onRecordingError?: (message: string) => void;
   disabled?: boolean;
 }
 
@@ -17,9 +20,11 @@ export function VoiceButton({
   onRecordingComplete,
   onRecordingStart,
   onRecordingCancel,
+  onRecordingError,
   disabled,
 }: VoiceButtonProps) {
   const { t } = useTranslation();
+  const [inlineError, setInlineError] = useState<string | null>(null);
   const scaleAnim = useRef(new Animated.Value(1)).current;
   const pulseAnim = useRef(new Animated.Value(0)).current;
   const pulseLoopRef = useRef<Animated.CompositeAnimation | null>(null);
@@ -49,20 +54,46 @@ export function VoiceButton({
     pulseAnim.setValue(0);
   }, [pulseAnim]);
 
+  const handleStopped = useCallback(
+    (res: RecorderStopResult) => {
+      stopPulse();
+      if (res.stopReason === 'cancel' || res.stopReason === 'unmount') {
+        return;
+      }
+      if (res.errorCode || !res.uri) {
+        const msg = res.errorMessage || t('services.recorderStopFailed');
+        setInlineError(msg);
+        onRecordingError?.(msg);
+        return;
+      }
+      if (res.durationMs < 500) {
+        void cleanupTransientAudioFile(res.uri);
+        const msg = t('services.recorderTooShort');
+        setInlineError(msg);
+        onRecordingError?.(msg);
+        return;
+      }
+      setInlineError(null);
+      onRecordingComplete(res.uri, res.durationMs);
+    },
+    [stopPulse, onRecordingComplete, onRecordingError, t]
+  );
+
   const {
     isRecording,
     duration,
+    lastError,
     startRecording,
     stopRecording,
     cancelRecording,
   } = useRecorder({
     autoStopOnSilence: true,
     silenceTimeoutMs: 1500,
-    onAutoStop: ({ uri, durationMs }) => {
+    onAutoStop: handleStopped,
+    onError: ({ message }) => {
       stopPulse();
-      if (uri && durationMs >= 500) {
-        onRecordingComplete(uri, durationMs);
-      }
+      setInlineError(message);
+      onRecordingError?.(message);
     },
   });
 
@@ -71,6 +102,7 @@ export function VoiceButton({
     if (disabled) return;
 
     if (!isRecording) {
+      setInlineError(null);
       const ok = await startRecording();
       if (ok) {
         onRecordingStart?.();
@@ -79,6 +111,10 @@ export function VoiceButton({
           Animated.timing(scaleAnim, { toValue: 0.92, duration: 90, useNativeDriver: true }),
           Animated.timing(scaleAnim, { toValue: 1, duration: 110, useNativeDriver: true }),
         ]).start();
+      } else {
+        const msg = lastError || t('services.recorderStartFailed');
+        setInlineError(msg);
+        onRecordingError?.(msg);
       }
     } else {
       stopPulse();
@@ -86,12 +122,23 @@ export function VoiceButton({
         Animated.timing(scaleAnim, { toValue: 0.92, duration: 90, useNativeDriver: true }),
         Animated.timing(scaleAnim, { toValue: 1, duration: 110, useNativeDriver: true }),
       ]).start();
-      const { uri, durationMs } = await stopRecording();
-      if (uri && durationMs >= 500) {
-        onRecordingComplete(uri, durationMs);
-      }
+      const res = await stopRecording();
+      handleStopped(res);
     }
-  }, [disabled, isRecording, startRecording, onRecordingStart, startPulse, scaleAnim, stopPulse, stopRecording, onRecordingComplete]);
+  }, [
+    disabled,
+    isRecording,
+    startRecording,
+    lastError,
+    t,
+    onRecordingError,
+    onRecordingStart,
+    startPulse,
+    scaleAnim,
+    stopPulse,
+    stopRecording,
+    handleStopped,
+  ]);
 
   const handleCancel = useCallback(async () => {
     stopPulse();
@@ -151,7 +198,10 @@ export function VoiceButton({
           </Pressable>
         </View>
       ) : (
-        <Text style={styles.idleHint}>{t('components.voiceTapToSpeak')}</Text>
+        <>
+          <Text style={styles.idleHint}>{t('components.voiceTapToSpeak')}</Text>
+          {inlineError ? <Text style={styles.errorHint}>{inlineError}</Text> : null}
+        </>
       )}
     </View>
   );
@@ -211,6 +261,14 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginTop: 12,
     textAlign: 'center',
+  },
+  errorHint: {
+    color: '#DC2626',
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 6,
+    textAlign: 'center',
+    paddingHorizontal: 16,
   },
   recordingInfo: {
     alignItems: 'center',
