@@ -1,0 +1,5 @@
+# DaiDai 2.0 — AI Assistance & Student Contribution Disclosure (Cloud Audio Hardening)
+
+- **Student / Project Owner Responsibilities:** Defined hardening requirements (`DaiDai_2.0_Cloud_Audio_Hardening_Privacy_Benchmark_and_Deadline_Prompt.md`), approved keeping `audio_one_call_enabled` OFF by default, owns Google Terms eligibility clarification, live human audio corpus recording, and physical-device QA.
+- **AI Assistance Scope:** Audited official Gemini API Terms & Regions documentation, implemented `CloudAudioDisclosureModal` + 5-surface wiring, `sanitizeErrorForLog()` + opaque `turnId` telemetry, executable `benchmark-audio-pipeline.ts` harness, end-to-end deadline propagation + cancellation, and automated fake-clock/sentinel/mock-harness tests on `fix/cloud-audio-acceptance-hardening` (`fc11800`).
+- **Verification Integrity:** All automated results (`tsc`, `npm test`, Python suites, `expo-doctor`, `expo install --check`, `expo config`) were executed directly against commit `fc11800`; no live Gemini audio, human corpus metrics, or physical-device screenshots were fabricated.
