@@ -17,7 +17,7 @@
 | `T-B3-04` | `node --test tests/bilingual_b1_foundation_test.mjs` | `0` | **`7/7` PASS** | Option D resolver, `localeStore`, P1 startup isolation, P2 post-restore sync & warning |
 | `T-B3-05` | `npm run test:sit:01` | `0` | **`1/1` PASS** | Startup hydration & notification route regression |
 | `T-B3-06` | `npm run test:sit:06` | `0` | **`2/2` PASS** | `SIT-06` & `SIT-06B` backup/restore settings allowlist & streak validation |
-| `T-B3-07` | `npm test` (`tests/run_all_tests.mjs`) | `0` | **ALL PASS** | Package 2 (`8/8`), Package 3 (`7/7`), Package 4 (`4/4`), Package 5 (`4/4`), Stage E SIT (`9/9`), UX-P1 (`3/3`), Gemini Fallback (`7/7`), Bilingual B1 (`7/7`), Bilingual B2 (`9/9`), Bilingual B2 Final Hardening (`5/5`), Bilingual B3 (`8/8`) |
+| `T-B3-07` | `npm test` (`tests/run_all_tests.mjs`) | `0` | **ALL PASS** | Package 2 (`8/8`), Package 3 (`7/7`), Package 4 (`4/4`), Package 5 (`4/4`), Stage E SIT (`9/9`), UX-P1 (`3/3`), Gemini Fallback (`7/7`), Bilingual B1 (`7/7`), Bilingual B2 (`9/9`), Bilingual B2 Final Hardening (`5/5`), Bilingual B3 (`8/8`), and `tests/bilingual_b3_final_hardening_test.mjs` (`H1-01` through `H2-02`, `5/5 PASS`, verified at hardening commit `d27d47ad9cecb9d8209dff7cab937058d4866849` & CI `49082709519`) |
 | `T-B3-08` | `python tests/test_gpu_auth.py` | `0` | **`7/7` PASS** | Local GPU Bearer authentication regression |
 | `T-B3-09` | `python tests/test_gpu_server_concurrency.py` | `0` | **`4/4` PASS** | Local GPU concurrency & cleanup regression |
 | `T-B3-10` | `npx tsc --noEmit` | `0` | **PASS (`0` errors)** | Full TypeScript strict compilation across `vi`/`en` parity, `aiPrompts.ts`, `api.ts`, screens, components & quiz modules |
