@@ -29,15 +29,32 @@ export interface DiagnosticUsageMetadata {
   totalTokenCount?: number;
 }
 
+export type DiagnosticCacheSource = 'offline_phrasebook' | 'exact_cache' | 'none';
+export type DiagnosticBackgroundPassState =
+  | 'off'
+  | 'skipped_one_call'
+  | 'scheduled'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
 export interface DiagnosticEntry {
   timestamp: number;
+  turnId?: string;
   logicalCallCount: number;
   httpAttemptCount: number;
+  generateContentAttempts?: number;
+  discoveryRequests?: number;
   retryCount: number;
+  fallbackCount?: number;
   model: string;
   status: number | null;
   latencyMs: number;
   cacheHit: boolean;
+  cacheSource?: DiagnosticCacheSource;
+  backgroundPass?: DiagnosticBackgroundPassState;
+  deadlineBudgetMs?: number;
+  deadlineRemainingMs?: number;
   sttSource?: string;
   task?: DiagnosticTaskLabel;
   audioDurationMs?: number;
@@ -49,6 +66,57 @@ export interface DiagnosticEntry {
 }
 
 const ringBuffer: DiagnosticEntry[] = [];
+let turnCounter = 0;
+
+/**
+ * Generate an opaque random per-turn identifier (never derived from user speech,
+ * transcript text, file paths, or API keys).
+ */
+export function generateOpaqueTurnId(): string {
+  turnCounter = (turnCounter + 1) % 1_000_000;
+  try {
+    const g = globalThis as { crypto?: { getRandomValues?: (arr: Uint8Array) => Uint8Array } };
+    if (g?.crypto?.getRandomValues) {
+      const bytes = new Uint8Array(6);
+      g.crypto.getRandomValues(bytes);
+      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      return `turn_${hex}`;
+    }
+  } catch {
+    // fallback below
+  }
+  const rand = Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, '0');
+  return `turn_${Date.now().toString(36)}_${turnCounter.toString(36)}_${rand}`;
+}
+
+/**
+ * Redact API keys, Bearer tokens, URLs, local file URIs, and overly long text
+ * from error messages before logging or diagnostics display.
+ */
+export function sanitizeErrorForLog(err: unknown, maxLen: number = 96): string {
+  let raw = '';
+  if (err && typeof err === 'object') {
+    const e = err as { code?: unknown; name?: unknown; status?: unknown; message?: unknown };
+    const code = typeof e.code === 'string' ? e.code.trim() : '';
+    const status = typeof e.status === 'number' ? `HTTP_${e.status}` : '';
+    const name = typeof e.name === 'string' && e.name !== 'Error' ? e.name.trim() : '';
+    const msg = typeof e.message === 'string' ? e.message : '';
+    raw = [code || name, status, msg].filter(Boolean).join(': ') || 'UNKNOWN_ERROR';
+  } else if (typeof err === 'string') {
+    raw = err;
+  } else {
+    raw = 'UNKNOWN_ERROR';
+  }
+
+  return raw
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/Bearer\s+[A-Za-z0-9._~+/-]{6,}/gi, 'Bearer [REDACTED]')
+    .replace(/([?&](?:key|token|auth|api_key)=)[^&\s]+/gi, '$1[REDACTED]')
+    .replace(/(?:file|content|https?):\/\/[^\s"'<>]+/gi, '[REDACTED_URI]')
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, maxLen) || 'UNKNOWN_ERROR';
+}
 
 const ALLOWED_STAGE_KEYS: (keyof DiagnosticStageSpans)[] = [
   'audio_file_validation_ms',
@@ -111,13 +179,23 @@ function sanitizeUsage(raw?: DiagnosticUsageMetadata): DiagnosticUsageMetadata |
 export function appendDiagnostic(entry: DiagnosticEntry): void {
   const sanitized: DiagnosticEntry = {
     timestamp: Number(entry.timestamp) || Date.now(),
+    turnId: entry.turnId ? boundSafeCode(entry.turnId, 36) : undefined,
     logicalCallCount: Number(entry.logicalCallCount) || 0,
     httpAttemptCount: Number(entry.httpAttemptCount) || 0,
+    generateContentAttempts: nonNegInt(entry.generateContentAttempts),
+    discoveryRequests: nonNegInt(entry.discoveryRequests),
     retryCount: Number(entry.retryCount) || 0,
+    fallbackCount: nonNegInt(entry.fallbackCount),
     model: boundSafeCode(entry.model || 'unknown', 64),
     status: entry.status ?? null,
     latencyMs: Math.max(0, Math.round(Number(entry.latencyMs) || 0)),
     cacheHit: Boolean(entry.cacheHit),
+    cacheSource: entry.cacheSource ? (boundSafeCode(entry.cacheSource, 24) as DiagnosticCacheSource) : undefined,
+    backgroundPass: entry.backgroundPass
+      ? (boundSafeCode(entry.backgroundPass, 24) as DiagnosticBackgroundPassState)
+      : undefined,
+    deadlineBudgetMs: nonNegInt(entry.deadlineBudgetMs),
+    deadlineRemainingMs: nonNegInt(entry.deadlineRemainingMs),
     sttSource: entry.sttSource ? boundSafeCode(entry.sttSource, 32) : undefined,
     task: entry.task ? (boundSafeCode(entry.task, 40) as DiagnosticTaskLabel) : undefined,
     audioDurationMs: nonNegInt(entry.audioDurationMs),
@@ -127,7 +205,7 @@ export function appendDiagnostic(entry: DiagnosticEntry): void {
     guardrailWarnings: Array.isArray(entry.guardrailWarnings)
       ? entry.guardrailWarnings.slice(0, 10).map((w) => boundSafeCode(w, 64)).filter(Boolean)
       : undefined,
-    errorCategory: entry.errorCategory ? boundSafeCode(entry.errorCategory, 64) : undefined,
+    errorCategory: entry.errorCategory ? sanitizeErrorForLog(entry.errorCategory, 64) : undefined,
   };
 
   ringBuffer.push(sanitized);
@@ -149,27 +227,50 @@ export function clearDiagnostics(): void {
   ringBuffer.length = 0;
 }
 
+export interface DiagnosticsReportMeta {
+  platformOs?: string;
+  appVersion?: string;
+}
+
 /**
  * Format a strictly sanitized plain-text report from in-memory diagnostics.
  * Never includes API keys, Bearer tokens, URLs, file URIs, prompts, or user speech.
  */
-export function formatDiagnosticsReport(entries: DiagnosticEntry[] = getDiagnostics()): string {
+export function formatDiagnosticsReport(
+  entries: DiagnosticEntry[] = getDiagnostics(),
+  meta?: DiagnosticsReportMeta
+): string {
+  const headerMeta = [
+    meta?.platformOs ? `os=${boundSafeCode(meta.platformOs, 16)}` : null,
+    meta?.appVersion ? `app=${boundSafeCode(meta.appVersion, 24)}` : null,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const metaSuffix = headerMeta ? ` [${headerMeta}]` : '';
   if (!entries || entries.length === 0) {
-    return 'DaiDai Cloud-Only Diagnostics Report: no events recorded.';
+    return `DaiDai Cloud-Only Diagnostics Report${metaSuffix}: no events recorded.`;
   }
-  const lines = [`DaiDai Cloud-Only Diagnostics Report (${entries.length} events)`];
+  const lines = [`DaiDai Cloud-Only Diagnostics Report (${entries.length} events)${metaSuffix}`];
   for (const d of entries.slice(-25).reverse()) {
     const iso = new Date(d.timestamp).toISOString();
     const parts = [
       iso,
+      d.turnId ? `turn=${d.turnId}` : null,
       d.task || 'other',
       `model=${d.model}`,
       `status=${d.status ?? '-'}`,
       `latencyMs=${d.latencyMs}`,
       `calls=${d.logicalCallCount}/${d.httpAttemptCount}`,
+      d.generateContentAttempts !== undefined ? `genCalls=${d.generateContentAttempts}` : null,
+      d.discoveryRequests !== undefined ? `discovery=${d.discoveryRequests}` : null,
       `retry=${d.retryCount}`,
-    ];
+      d.fallbackCount !== undefined ? `fallback=${d.fallbackCount}` : null,
+    ].filter((p): p is string => Boolean(p));
     if (d.cacheHit) parts.push('cacheHit=true');
+    if (d.cacheSource) parts.push(`cacheSource=${d.cacheSource}`);
+    if (d.backgroundPass) parts.push(`bgPass=${d.backgroundPass}`);
+    if (d.deadlineBudgetMs !== undefined) parts.push(`budgetMs=${d.deadlineBudgetMs}`);
+    if (d.deadlineRemainingMs !== undefined) parts.push(`remMs=${d.deadlineRemainingMs}`);
     if (d.sttSource) parts.push(`sttSource=${d.sttSource}`);
     if (d.audioDurationMs !== undefined) parts.push(`audioMs=${d.audioDurationMs}`);
     if (d.audioApproxBytes !== undefined) parts.push(`audioBytes=${d.audioApproxBytes}`);

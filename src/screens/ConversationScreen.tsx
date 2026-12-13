@@ -19,9 +19,12 @@ import { WordContextModal } from '../components/WordContextModal';
 import { FieldPickerModal } from '../components/FieldPickerModal';
 import { NativeFeedbackModal } from '../components/NativeFeedbackModal';
 import { ApiKeySettingsModal } from '../components/ApiKeySettingsModal';
+import { CloudAudioDisclosureModal } from '../components/CloudAudioDisclosureModal';
+import { useCloudAudioDisclosure } from '../hooks/useCloudAudioDisclosure';
 import { ensureOnline } from '../services/network';
 import { ConversationMessage, ConversationSession, AITerm } from '../types';
 import {
+  GEMINI_TASK_PROFILES,
   translateInstantFirstPass,
   translateAudioTurnOneCall,
   analyzeBackgroundSecondPass,
@@ -29,6 +32,7 @@ import {
   classifyTopicForContent,
   InstantTranslationResult,
 } from '../services/api';
+import { generateOpaqueTurnId, sanitizeErrorForLog } from '../services/diagnostics';
 import {
   insertConversationMessage,
   updateConversationMessageAnalysis,
@@ -57,10 +61,25 @@ import { getRuntimeAppLanguage } from '../i18n/runtime';
 
 export function ConversationScreen() {
   const { appLanguage, t, tPlural } = useTranslation();
+  const {
+    ensureCloudAudioDisclosure,
+    disclosureVisible,
+    acceptDisclosure,
+    cancelDisclosure,
+  } = useCloudAudioDisclosure();
   const isScrollLocked = useScrollLockStore((s) => s.isScrollLocked);
   const field = useFieldStore((s) => s.field);
   const recordingSenderRef = useRef<'me' | 'partner' | null>(null);
+  const activeTurnAbortRef = useRef<AbortController | null>(null);
+  const activePass2AbortRef = useRef<AbortController | null>(null);
   const processAndTranslateAudioRef = useRef<((uri: string, durationMs: number, sender: 'me' | 'partner') => Promise<void>) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeTurnAbortRef.current?.abort();
+      activePass2AbortRef.current?.abort();
+    };
+  }, []);
 
   const handleRecorderOutcome = async (
     res: RecorderStopResult,
@@ -256,6 +275,7 @@ export function ConversationScreen() {
   // Bắt đầu ghi âm
   const handleStartRecording = async (sender: 'me' | 'partner') => {
     if (recorder.isRecording || isProcessing) return;
+    if (!(await ensureCloudAudioDisclosure())) return;
     recordingSenderRef.current = sender;
     setRecordingSender(sender);
     const ok = await recorder.startRecording();
@@ -299,6 +319,14 @@ export function ConversationScreen() {
       await cleanupTransientAudioFile(uri);
       return;
     }
+    activeTurnAbortRef.current?.abort();
+    activePass2AbortRef.current?.abort();
+    const turnController = new AbortController();
+    activeTurnAbortRef.current = turnController;
+    const turnId = generateOpaqueTurnId();
+    const totalBudgetMs = GEMINI_TASK_PROFILES.AUDIO_TO_TRANSLATION.totalBudgetMs;
+    const deadlineAtMs = Date.now() + totalBudgetMs;
+
     setIsProcessing(true);
     try {
       const [useOneCall, bgEnrichEnabled] = await Promise.all([
@@ -315,10 +343,19 @@ export function ConversationScreen() {
           sessionId: activeSessionIdRef.current,
           nowMs: Date.now(),
           lang: requestLang,
+          turnId,
+          deadlineAtMs,
+          totalBudgetMs,
+          signal: turnController.signal,
         });
       } else {
         // 1. Nhận diện giọng nói thuần Gemini Cloud STT
-        const transcribeRes = await transcribeSpeech(uri, undefined, field, durationMs, requestLang);
+        const transcribeRes = await transcribeSpeech(uri, undefined, field, durationMs, requestLang, {
+          turnId,
+          deadlineAtMs,
+          totalBudgetMs,
+          signal: turnController.signal,
+        });
         const spokenText = transcribeRes?.text?.trim() ?? '';
         if (!spokenText) {
           throw new Error(t('conversation.noSpeechError'));
@@ -331,7 +368,15 @@ export function ConversationScreen() {
           sessionId: activeSessionIdRef.current,
           nowMs: Date.now(),
           lang: requestLang,
+          turnId,
+          deadlineAtMs,
+          totalBudgetMs,
+          signal: turnController.signal,
+          backgroundPass: bgEnrichEnabled ? 'scheduled' : 'off',
         });
+      }
+      if (turnController.signal.aborted) {
+        return;
       }
       setSourceBadge(instant.source);
 
@@ -394,40 +439,53 @@ export function ConversationScreen() {
         !isShortText;
 
       if (shouldRunPass2) {
-        analyzeBackgroundSecondPass(spokenText, instant.translation_tw, field, sender, requestLang)
+        const pass2Controller = new AbortController();
+        activePass2AbortRef.current = pass2Controller;
+        analyzeBackgroundSecondPass(spokenText, instant.translation_tw, field, sender, requestLang, {
+          turnId,
+          signal: pass2Controller.signal,
+        })
           .then((bg) => {
+            if (pass2Controller.signal.aborted || activeSessionIdRef.current !== targetSessionId) {
+              return;
+            }
             if (bg && (bg.terms.length > 0 || bg.chunks.length > 0 || bg.natural_note)) {
-              if (activeSessionIdRef.current === targetSessionId) {
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === newMsg.id
-                      ? {
-                          ...m,
-                          chunks: bg.chunks.length > 0 ? bg.chunks : m.chunks,
-                          terms: bg.terms.length > 0 ? bg.terms : m.terms,
-                          natural_note: bg.natural_note || m.natural_note,
-                        }
-                      : m
-                  )
-                );
-              }
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === newMsg.id
+                    ? {
+                        ...m,
+                        chunks: bg.chunks.length > 0 ? bg.chunks : m.chunks,
+                        terms: bg.terms.length > 0 ? bg.terms : m.terms,
+                        natural_note: bg.natural_note || m.natural_note,
+                      }
+                    : m
+                )
+              );
               updateConversationMessageAnalysis(newMsg.id, {
                 chunks: bg.chunks,
                 terms: bg.terms,
                 natural_note: bg.natural_note,
               }).catch((err) => {
-                console.warn('Persist Pass 2 analysis error:', err);
+                console.warn('Persist Pass 2 analysis error:', sanitizeErrorForLog(err));
               });
             }
           })
           .catch(() => {});
       }
     } catch (err: any) {
+      if (err?.code === 'REQUEST_ABORTED' || turnController.signal.aborted) {
+        setIsProcessing(false);
+        return;
+      }
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      console.warn('processAndTranslateAudio error:', err);
+      console.warn('processAndTranslateAudio error:', sanitizeErrorForLog(err));
       setIsProcessing(false);
       Alert.alert(t('common.error'), err?.message || t('conversation.noSpeechError'));
     } finally {
+      if (activeTurnAbortRef.current === turnController) {
+        activeTurnAbortRef.current = null;
+      }
       await cleanupTransientAudioFile(uri);
     }
   };
@@ -1183,6 +1241,12 @@ export function ConversationScreen() {
       <ApiKeySettingsModal
         visible={settingsModalVisible}
         onClose={() => setSettingsModalVisible(false)}
+      />
+
+      <CloudAudioDisclosureModal
+        visible={disclosureVisible}
+        onAccept={acceptDisclosure}
+        onCancel={cancelDisclosure}
       />
     </SafeAreaView>
   );

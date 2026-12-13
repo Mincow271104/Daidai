@@ -56,6 +56,8 @@ import { ensureOnline } from '../services/network';
 import { AppLanguage, SUPPORTED_APP_LANGUAGES, useTranslation } from '../i18n';
 import { useLocaleStore } from '../store/localeStore';
 import { getLanguageChangeAlert, selectAppLanguageWithSync } from '../utils/localeSettingsFlow';
+import { CloudAudioDisclosureModal } from './CloudAudioDisclosureModal';
+import { useCloudAudioDisclosure } from '../hooks/useCloudAudioDisclosure';
 
 interface ApiKeySettingsModalProps {
   visible: boolean;
@@ -69,6 +71,12 @@ export function ApiKeySettingsModal({
   onSettingsChanged,
 }: ApiKeySettingsModalProps) {
   const { appLanguage, t } = useTranslation();
+  const {
+    disclosureVisible,
+    openDisclosureReview,
+    acceptDisclosure,
+    cancelDisclosure,
+  } = useCloudAudioDisclosure();
   const [switchingLang, setSwitchingLang] = useState(false);
   const [keysInput, setKeysInput] = useState('');
   const [activeKeys, setActiveKeys] = useState<string[]>([]);
@@ -331,7 +339,9 @@ export function ApiKeySettingsModal({
 
   const handleCopyDiagnostics = async () => {
     try {
-      await Clipboard.setStringAsync(formatDiagnosticsReport(diagnostics));
+      await Clipboard.setStringAsync(
+        formatDiagnosticsReport(diagnostics, { platformOs: Platform.OS, appVersion: '1.0.0' })
+      );
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       Alert.alert(t('common.notice'), t('settings.diagCopied'));
     } catch {
@@ -375,7 +385,8 @@ export function ApiKeySettingsModal({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <>
+      <Modal visible={visible && !disclosureVisible} transparent animationType="fade" onRequestClose={onClose}>
       <KeyboardAvoidingView
         style={styles.overlay}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -736,6 +747,29 @@ export function ApiKeySettingsModal({
               </View>
             </View>
 
+            {/* Quyền riêng tư & Điều khoản âm thanh đám mây */}
+            <View style={styles.card}>
+              <View style={styles.cardHeader}>
+                <View style={styles.cardIconBox}>
+                  <Feather name="shield" size={18} color="#4F46E5" />
+                </View>
+                <View style={styles.cardInfo}>
+                  <Text style={styles.cardTitle}>
+                    {t('settings.cloudAudioPrivacyTitle')}
+                  </Text>
+                  <Text style={styles.cardSub}>
+                    {t('settings.cloudAudioPrivacyNote')}
+                  </Text>
+                </View>
+              </View>
+              <Pressable
+                style={styles.diagBtn}
+                onPress={openDisclosureReview}
+              >
+                <Text style={styles.diagBtnText}>{t('settings.cloudAudioDisclosureModalTitle')}</Text>
+              </Pressable>
+            </View>
+
             {/* Chẩn đoán bộ nhớ tạm (tối đa 50 sự kiện, không chứa API key/token/prompt) */}
             <View style={styles.card}>
               <View style={styles.cardHeader}>
@@ -796,7 +830,13 @@ export function ApiKeySettingsModal({
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
-    </Modal>
+      </Modal>
+      <CloudAudioDisclosureModal
+        visible={disclosureVisible}
+        onAccept={acceptDisclosure}
+        onCancel={cancelDisclosure}
+      />
+    </>
   );
 }
 

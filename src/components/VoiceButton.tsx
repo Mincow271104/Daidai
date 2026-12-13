@@ -13,6 +13,7 @@ interface VoiceButtonProps {
   onRecordingStart?: () => void;
   onRecordingCancel?: () => void;
   onRecordingError?: (message: string) => void;
+  onBeforeStart?: () => Promise<boolean>;
   disabled?: boolean;
 }
 
@@ -21,6 +22,7 @@ export function VoiceButton({
   onRecordingStart,
   onRecordingCancel,
   onRecordingError,
+  onBeforeStart,
   disabled,
 }: VoiceButtonProps) {
   const { t } = useTranslation();
@@ -102,6 +104,10 @@ export function VoiceButton({
     if (disabled) return;
 
     if (!isRecording) {
+      if (onBeforeStart) {
+        const allowed = await onBeforeStart();
+        if (!allowed) return;
+      }
       setInlineError(null);
       const ok = await startRecording();
       if (ok) {
@@ -128,6 +134,7 @@ export function VoiceButton({
   }, [
     disabled,
     isRecording,
+    onBeforeStart,
     startRecording,
     lastError,
     t,

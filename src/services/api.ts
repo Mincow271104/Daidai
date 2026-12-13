@@ -94,9 +94,12 @@ import { rankPhraseCorrections } from './feedbackRelevance';
 import { getAvailableModelsForKey, invalidateModelCapabilitiesCache } from './modelCapabilities';
 import {
   appendDiagnostic,
+  DiagnosticBackgroundPassState,
   DiagnosticStageSpans,
   DiagnosticTaskLabel,
   DiagnosticUsageMetadata,
+  generateOpaqueTurnId,
+  sanitizeErrorForLog,
 } from './diagnostics';
 import {
   shuffleReorderChunks,
@@ -346,6 +349,8 @@ export interface GeminiTaskProfile {
   models: string[];
   thinkingLevel?: ThinkingLevel;
   timeoutMs: number;
+  totalBudgetMs: number;
+  maxAttempts: number;
 }
 
 /**
@@ -363,6 +368,8 @@ export const GEMINI_TASK_PROFILES: Record<GeminiTaskProfile['name'], GeminiTaskP
     ]),
     thinkingLevel: 'minimal',
     timeoutMs: 12_000,
+    totalBudgetMs: 18_000,
+    maxAttempts: 4,
   },
   AUDIO_TO_TRANSLATION: {
     name: 'AUDIO_TO_TRANSLATION',
@@ -375,6 +382,8 @@ export const GEMINI_TASK_PROFILES: Record<GeminiTaskProfile['name'], GeminiTaskP
     ]),
     thinkingLevel: 'minimal',
     timeoutMs: 14_000,
+    totalBudgetMs: 22_000,
+    maxAttempts: 4,
   },
   TEXT_TRANSLATION: {
     name: 'TEXT_TRANSLATION',
@@ -386,6 +395,8 @@ export const GEMINI_TASK_PROFILES: Record<GeminiTaskProfile['name'], GeminiTaskP
     ]),
     thinkingLevel: 'minimal',
     timeoutMs: 11_000,
+    totalBudgetMs: 16_000,
+    maxAttempts: 4,
   },
   BACKGROUND_ENRICHMENT: {
     name: 'BACKGROUND_ENRICHMENT',
@@ -395,11 +406,15 @@ export const GEMINI_TASK_PROFILES: Record<GeminiTaskProfile['name'], GeminiTaskP
     ]),
     thinkingLevel: 'minimal',
     timeoutMs: 11_000,
+    totalBudgetMs: 14_000,
+    maxAttempts: 3,
   },
   AI_CHAT: {
     name: 'AI_CHAT',
     models: AI_CHAT_MODELS,
     timeoutMs: 14_000,
+    totalBudgetMs: 25_000,
+    maxAttempts: 5,
   },
 };
 
@@ -911,6 +926,13 @@ export interface GeminiCallOptions {
   taskProfile?: GeminiTaskProfile;
   task?: DiagnosticTaskLabel;
   timeoutMs?: number;
+  totalBudgetMs?: number;
+  deadlineAtMs?: number;
+  maxAttempts?: number;
+  nowFn?: () => number;
+  signal?: AbortSignal;
+  turnId?: string;
+  backgroundPass?: DiagnosticBackgroundPassState;
   audioDurationMs?: number;
   audioApproxBytes?: number;
   externalStages?: DiagnosticStageSpans;
@@ -931,6 +953,13 @@ async function callGemini<T>(
   let taskProfile: GeminiTaskProfile | undefined;
   let taskLabel: DiagnosticTaskLabel | undefined;
   let requestTimeoutMs = 14000;
+  let totalBudgetMs = 25000;
+  let explicitDeadlineAtMs: number | undefined;
+  let maxAttempts = 6;
+  let nowFn: () => number = Date.now;
+  let signal: AbortSignal | undefined;
+  let turnId: string | undefined;
+  let backgroundPass: DiagnosticBackgroundPassState | undefined;
   let audioDurationMs: number | undefined;
   let audioApproxBytes: number | undefined;
   let externalStages: DiagnosticStageSpans | undefined;
@@ -945,12 +974,23 @@ async function callGemini<T>(
     explicitLang = options.lang;
     taskLabel = options.task;
     requestTimeoutMs = options.timeoutMs ?? taskProfile?.timeoutMs ?? 14000;
+    totalBudgetMs = options.totalBudgetMs ?? taskProfile?.totalBudgetMs ?? 25000;
+    explicitDeadlineAtMs = options.deadlineAtMs;
+    maxAttempts = options.maxAttempts ?? taskProfile?.maxAttempts ?? 6;
+    nowFn = options.nowFn ?? Date.now;
+    signal = options.signal;
+    turnId = options.turnId;
+    backgroundPass = options.backgroundPass;
     audioDurationMs = options.audioDurationMs;
     audioApproxBytes = options.audioApproxBytes;
     externalStages = options.externalStages;
     sttSource = options.sttSource;
   }
   const reqLang = snapshotLang(explicitLang);
+  const resolvedTurnId = turnId ?? generateOpaqueTurnId();
+  const callStartedAt = nowFn();
+  const deadlineAtMs = explicitDeadlineAtMs ?? (callStartedAt + Math.max(1, totalBudgetMs));
+  const remainingBudgetMs = () => deadlineAtMs - nowFn();
 
   await ensureGeminiKeysInitialized();
   const secureErr = getLastSecureStoreError();
@@ -986,16 +1026,78 @@ async function callGemini<T>(
   let lastRetryAfterSec: number | null = null;
   let logicalCallCount = 1;
   let httpAttemptCount = 0;
+  let discoveryRequests = 0;
   let retryCount = 0;
+  let fallbackCount = 0;
   let discoveryMsTotal = 0;
   let priorAttemptMsTotal = 0;
-  const callStartedAt = Date.now();
   const baseModels =
     overrideModels && overrideModels.length > 0
       ? [...overrideModels]
       : taskProfile && taskProfile.models.length > 0
         ? [...taskProfile.models]
         : [...MODEL_POOL];
+
+  const diagBase = () => ({
+    timestamp: nowFn(),
+    turnId: resolvedTurnId,
+    logicalCallCount,
+    httpAttemptCount,
+    generateContentAttempts: httpAttemptCount,
+    discoveryRequests,
+    retryCount,
+    fallbackCount,
+    cacheHit: false,
+    cacheSource: 'none' as const,
+    backgroundPass,
+    deadlineBudgetMs: totalBudgetMs,
+    deadlineRemainingMs: Math.max(0, remainingBudgetMs()),
+    sttSource,
+    task: taskLabel,
+    audioDurationMs,
+    audioApproxBytes,
+  });
+
+  const throwIfAbortedOrExpired = (currentModel: string = 'none'): void => {
+    if (signal?.aborted) {
+      appendDiagnostic({
+        ...diagBase(),
+        model: currentModel,
+        status: null,
+        latencyMs: nowFn() - callStartedAt,
+        stages: {
+          ...externalStages,
+          model_capability_discovery_ms: discoveryMsTotal,
+          gemini_fallback_or_retry_ms: priorAttemptMsTotal,
+        },
+        errorCategory: 'aborted',
+      });
+      throw taggedError(
+        translate(reqLang, 'services.apiDeadlineExceeded'),
+        'REQUEST_ABORTED',
+        { nonRetryableGeminiError: true }
+      );
+    }
+    if (remainingBudgetMs() <= 0) {
+      appendDiagnostic({
+        ...diagBase(),
+        model: currentModel,
+        status: null,
+        latencyMs: nowFn() - callStartedAt,
+        stages: {
+          ...externalStages,
+          model_capability_discovery_ms: discoveryMsTotal,
+          gemini_fallback_or_retry_ms: priorAttemptMsTotal,
+        },
+        errorCategory: 'deadline_exceeded',
+      });
+      throw taggedError(
+        translate(reqLang, 'services.apiDeadlineExceeded'),
+        'DEADLINE_EXCEEDED',
+        { nonRetryableGeminiError: true }
+      );
+    }
+  };
 
   const transportHooks = {
     recordAttempt: (key: string) => {
@@ -1013,15 +1115,23 @@ async function callGemini<T>(
   let abortKeyRotation = false;
   for (let k = 0; k < totalKeysToTry; k++) {
     if (abortKeyRotation) break;
+    if (httpAttemptCount >= maxAttempts) break;
+    throwIfAbortedOrExpired('discovery');
     const currentKey = getActiveGeminiKey();
-    const discStart = Date.now();
+    const discStart = nowFn();
     const capResult = await getAvailableModelsForKey(currentKey, baseModels, {
       fetchImpl: geminiFetchOverrideForTest,
+      nowMs: nowFn(),
+      timeoutMs: Math.min(2500, remainingBudgetMs()),
+      signal,
     });
-    discoveryMsTotal += Date.now() - discStart;
+    discoveryRequests += capResult.discoveryRequests;
+    discoveryMsTotal += nowFn() - discStart;
+    throwIfAbortedOrExpired('discovery');
     if (!capResult.compatible || capResult.models.length === 0) {
       lastError = 'No compatible configured Gemini models available for this API key.';
       if (keys.length > 1 && k < totalKeysToTry - 1) {
+        fallbackCount += 1;
         rotateGeminiKey();
         continue;
       }
@@ -1033,11 +1143,16 @@ async function callGemini<T>(
     let quotaHitOnThisKey = false;
 
     for (let i = 0; i < activeModels.length; i++) {
+      if (httpAttemptCount >= maxAttempts) break;
       const model = activeModels[i];
       if (attemptedModelsThisKey.has(model)) {
         continue;
       }
+      throwIfAbortedOrExpired(model);
       attemptedModelsThisKey.add(model);
+      if (i > 0 || k > 0) {
+        fallbackCount += 1;
+      }
 
       const resolvedThinking = resolveSupportedThinkingLevel(model, thinkingLevel);
       const generationConfig: any = {
@@ -1055,15 +1170,18 @@ async function callGemini<T>(
         };
       }
 
-      const attemptStartedAt = Date.now();
+      const attemptStartedAt = nowFn();
       try {
+        const attemptTimeoutMs = Math.max(1, Math.min(requestTimeoutMs, remainingBudgetMs()));
         httpAttemptCount += 1;
         const res = await executeGeminiJsonPost(
           {
             model,
             apiKey: currentKey,
-            timeoutMs: requestTimeoutMs,
+            timeoutMs: attemptTimeoutMs,
             isRetry: false,
+            signal,
+            nowMs: nowFn(),
             body: {
               system_instruction: { parts: [{ text: customSystem ?? getDefaultSystemInstruction(reqLang) }] },
               contents: [{ role: 'user', parts: normalizedParts }],
@@ -1072,7 +1190,7 @@ async function callGemini<T>(
           },
           transportHooks
         );
-        const attemptMs = Date.now() - attemptStartedAt;
+        const attemptMs = nowFn() - attemptStartedAt;
 
         if (!res.ok) {
           const body = res.text;
@@ -1080,17 +1198,27 @@ async function callGemini<T>(
           priorAttemptMsTotal += attemptMs;
 
           // Nếu lỗi 400 do model dự phòng không hỗ trợ thinkingConfig/thinkingLevel, thử lại riêng không có thinking
-          if (res.status === 400 && resolvedThinking && (body.includes('thinkingConfig') || body.includes('thinkingLevel') || body.includes('Unknown field'))) {
+          if (
+            res.status === 400 &&
+            resolvedThinking &&
+            (body.includes('thinkingConfig') || body.includes('thinkingLevel') || body.includes('Unknown field')) &&
+            httpAttemptCount < maxAttempts &&
+            remainingBudgetMs() > 0 &&
+            !signal?.aborted
+          ) {
             console.warn(`[Gemini] Model ${model} không hỗ trợ thinkingLevel="${resolvedThinking}". Tự động thử lại không kèm thinkingConfig...`);
             httpAttemptCount += 1;
             retryCount += 1;
-            const retryStart = Date.now();
+            const retryStart = nowFn();
+            const retryTimeoutMs = Math.max(1, Math.min(requestTimeoutMs, remainingBudgetMs()));
             const retryRes = await executeGeminiJsonPost(
               {
                 model,
                 apiKey: currentKey,
-                timeoutMs: requestTimeoutMs,
+                timeoutMs: retryTimeoutMs,
                 isRetry: true,
+                signal,
+                nowMs: nowFn(),
                 body: {
                   system_instruction: { parts: [{ text: customSystem ?? getDefaultSystemInstruction(reqLang) }] },
                   contents: [{ role: 'user', parts: normalizedParts }],
@@ -1102,7 +1230,7 @@ async function callGemini<T>(
               },
               transportHooks
             );
-            const retryMs = Date.now() - retryStart;
+            const retryMs = nowFn() - retryStart;
             if (retryRes.ok) {
               const retryData: any = JSON.parse(retryRes.text);
               const retryRaw = retryData?.candidates?.[0]?.content?.parts?.[0]?.text;
@@ -1117,18 +1245,10 @@ async function callGemini<T>(
                   }
                 }
                 appendDiagnostic({
-                  timestamp: Date.now(),
-                  logicalCallCount,
-                  httpAttemptCount,
-                  retryCount,
+                  ...diagBase(),
                   model,
                   status: retryRes.status,
-                  latencyMs: Date.now() - callStartedAt,
-                  cacheHit: false,
-                  sttSource,
-                  task: taskLabel,
-                  audioDurationMs,
-                  audioApproxBytes,
+                  latencyMs: nowFn() - callStartedAt,
                   stages: {
                     ...externalStages,
                     model_capability_discovery_ms: discoveryMsTotal,
@@ -1147,18 +1267,10 @@ async function callGemini<T>(
 
           if (res.status === 401 || res.status === 403) {
             appendDiagnostic({
-              timestamp: Date.now(),
-              logicalCallCount,
-              httpAttemptCount,
-              retryCount,
+              ...diagBase(),
               model,
               status: res.status,
-              latencyMs: Date.now() - callStartedAt,
-              cacheHit: false,
-              sttSource,
-              task: taskLabel,
-              audioDurationMs,
-              audioApproxBytes,
+              latencyMs: nowFn() - callStartedAt,
               stages: {
                 ...externalStages,
                 model_capability_discovery_ms: discoveryMsTotal,
@@ -1175,18 +1287,10 @@ async function callGemini<T>(
 
           if (res.status === 400) {
             appendDiagnostic({
-              timestamp: Date.now(),
-              logicalCallCount,
-              httpAttemptCount,
-              retryCount,
+              ...diagBase(),
               model,
               status: res.status,
-              latencyMs: Date.now() - callStartedAt,
-              cacheHit: false,
-              sttSource,
-              task: taskLabel,
-              audioDurationMs,
-              audioApproxBytes,
+              latencyMs: nowFn() - callStartedAt,
               stages: {
                 ...externalStages,
                 model_capability_discovery_ms: discoveryMsTotal,
@@ -1212,18 +1316,10 @@ async function callGemini<T>(
             markModelCooldown(model, effectiveRetryMs ?? MODEL_COOLDOWN_MS);
             checkAndNotifyLastKeyQuota(keys, currentKey);
             appendDiagnostic({
-              timestamp: Date.now(),
-              logicalCallCount,
-              httpAttemptCount,
-              retryCount,
+              ...diagBase(),
               model,
               status: res.status,
-              latencyMs: Date.now() - callStartedAt,
-              cacheHit: false,
-              sttSource,
-              task: taskLabel,
-              audioDurationMs,
-              audioApproxBytes,
+              latencyMs: nowFn() - callStartedAt,
               stages: {
                 ...externalStages,
                 model_capability_discovery_ms: discoveryMsTotal,
@@ -1243,6 +1339,7 @@ async function callGemini<T>(
               abortKeyRotation = true;
               break;
             }
+            throwIfAbortedOrExpired(model);
             if (classified429.scope === 'short_lived_rpm') {
               if (keys.length > 1) {
                 console.warn(`[Gemini] Key #${(currentKeyIndex % keys.length) + 1} chạm RPM (429) trên ${model}. Đổi sang key tiếp theo...`);
@@ -1255,7 +1352,36 @@ async function callGemini<T>(
               }
             }
             if (effectiveRetryMs !== null && effectiveRetryMs > 0 && effectiveRetryMs <= 2000) {
-              await new Promise((r) => setTimeout(r, effectiveRetryMs));
+              if (effectiveRetryMs >= remainingBudgetMs()) {
+                appendDiagnostic({
+                  ...diagBase(),
+                  model,
+                  status: null,
+                  latencyMs: nowFn() - callStartedAt,
+                  stages: {
+                    ...externalStages,
+                    model_capability_discovery_ms: discoveryMsTotal,
+                    gemini_fallback_or_retry_ms: priorAttemptMsTotal,
+                  },
+                  errorCategory: 'deadline_exceeded',
+                });
+                throw taggedError(
+                  translate(reqLang, 'services.apiDeadlineExceeded'),
+                  'DEADLINE_EXCEEDED',
+                  { nonRetryableGeminiError: true }
+                );
+              }
+              await new Promise<void>((resolve) => {
+                const t = setTimeout(resolve, effectiveRetryMs);
+                if (signal) {
+                  const onAbort = () => {
+                    clearTimeout(t);
+                    resolve();
+                  };
+                  signal.addEventListener('abort', onAbort, { once: true });
+                }
+              });
+              throwIfAbortedOrExpired(model);
             }
             continue;
           }
@@ -1265,18 +1391,10 @@ async function callGemini<T>(
               markModelCooldown(model, res.retryAfterMs ?? MODEL_COOLDOWN_MS);
             }
             appendDiagnostic({
-              timestamp: Date.now(),
-              logicalCallCount,
-              httpAttemptCount,
-              retryCount,
+              ...diagBase(),
               model,
               status: res.status,
-              latencyMs: Date.now() - callStartedAt,
-              cacheHit: false,
-              sttSource,
-              task: taskLabel,
-              audioDurationMs,
-              audioApproxBytes,
+              latencyMs: nowFn() - callStartedAt,
               stages: {
                 ...externalStages,
                 model_capability_discovery_ms: discoveryMsTotal,
@@ -1288,18 +1406,10 @@ async function callGemini<T>(
             continue;
           }
           appendDiagnostic({
-            timestamp: Date.now(),
-            logicalCallCount,
-            httpAttemptCount,
-            retryCount,
+            ...diagBase(),
             model,
             status: res.status,
-            latencyMs: Date.now() - callStartedAt,
-            cacheHit: false,
-            sttSource,
-            task: taskLabel,
-            audioDurationMs,
-            audioApproxBytes,
+            latencyMs: nowFn() - callStartedAt,
             stages: {
               ...externalStages,
               model_capability_discovery_ms: discoveryMsTotal,
@@ -1334,18 +1444,10 @@ async function callGemini<T>(
             }
           }
           appendDiagnostic({
-            timestamp: Date.now(),
-            logicalCallCount,
-            httpAttemptCount,
-            retryCount,
+            ...diagBase(),
             model,
             status: res.status,
-            latencyMs: Date.now() - callStartedAt,
-            cacheHit: false,
-            sttSource,
-            task: taskLabel,
-            audioDurationMs,
-            audioApproxBytes,
+            latencyMs: nowFn() - callStartedAt,
             stages: {
               ...externalStages,
               model_capability_discovery_ms: discoveryMsTotal,
@@ -1365,30 +1467,23 @@ async function callGemini<T>(
         } catch (parseErr: any) {
           priorAttemptMsTotal += attemptMs;
           lastError = `${model} parse error`;
-          console.warn(`[Gemini] Model ${model} sinh JSON lỗi (${parseErr?.message}), chuyển model...`);
+          console.warn(`[Gemini] Model ${model} sinh JSON lỗi (${sanitizeErrorForLog(parseErr)}), chuyển model...`);
           continue;
         }
       } catch (e: any) {
         if (e?.nonRetryableGeminiError) {
           throw e;
         }
-        priorAttemptMsTotal += Date.now() - attemptStartedAt;
-        const msg = e?.message ?? String(e);
+        priorAttemptMsTotal += nowFn() - attemptStartedAt;
+        throwIfAbortedOrExpired(model);
+        const msg = sanitizeErrorForLog(e);
         lastError = `${model}: ${msg.slice(0, 80)}`;
         if (msg.includes('Network request failed') || msg.includes('Failed to fetch')) {
           appendDiagnostic({
-            timestamp: Date.now(),
-            logicalCallCount,
-            httpAttemptCount,
-            retryCount,
+            ...diagBase(),
             model,
             status: null,
-            latencyMs: Date.now() - callStartedAt,
-            cacheHit: false,
-            sttSource,
-            task: taskLabel,
-            audioDurationMs,
-            audioApproxBytes,
+            latencyMs: nowFn() - callStartedAt,
             stages: {
               ...externalStages,
               model_capability_discovery_ms: discoveryMsTotal,
@@ -1414,6 +1509,8 @@ async function callGemini<T>(
       rotateGeminiKey();
     }
   }
+
+  throwIfAbortedOrExpired('exhausted');
 
   if (hadQuotaExceeded) {
     throw taggedError(
@@ -1497,7 +1594,14 @@ export async function transcribeSpeech(
   targetLang?: string,
   _fieldKey?: string,
   durationMs?: number,
-  appLanguage?: AppLanguage
+  appLanguage?: AppLanguage,
+  options?: {
+    turnId?: string;
+    deadlineAtMs?: number;
+    totalBudgetMs?: number;
+    signal?: AbortSignal;
+    nowFn?: () => number;
+  }
 ): Promise<TranscribeResult | null> {
   const reqLang = snapshotLang(appLanguage);
   await ensureGeminiKeysInitialized();
@@ -1530,6 +1634,11 @@ export async function transcribeSpeech(
         lang: reqLang,
         taskProfile: GEMINI_TASK_PROFILES.AUDIO_STT,
         task: targetLang === 'vi' ? 'ai_chat_voice_stt' : 'audio_stt_baseline',
+        turnId: options?.turnId,
+        deadlineAtMs: options?.deadlineAtMs,
+        totalBudgetMs: options?.totalBudgetMs,
+        signal: options?.signal,
+        nowFn: options?.nowFn,
         audioDurationMs: durationMs,
         audioApproxBytes: approxBytes,
         sttSource: 'gemini',
@@ -1545,7 +1654,7 @@ export async function transcribeSpeech(
     if (targetLang === 'zh') {
       const hasVietnamese = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i.test(text);
       if (hasVietnamese) {
-        console.warn(`[Gemini Cloud STT] 🛑 Đã chặn ảo giác tiếng Việt: "${text}"`);
+        console.warn('[Gemini Cloud STT] Blocked non-Mandarin hallucination output.');
         return null;
       }
       text = cleanChineseText(text);
@@ -1556,8 +1665,8 @@ export async function transcribeSpeech(
       return { text, pinyin: pinyinResult, source: 'gemini' };
     }
   } catch (err: any) {
-    console.log('[Gemini Cloud STT] Lỗi nhận diện âm thanh:', err?.message || err);
-    if (err?.code || /API Key|quota|429|401|internet|timeout|REC_FILE/i.test(String(err?.message || ''))) {
+    console.warn('[Gemini Cloud STT] Audio transcription error:', sanitizeErrorForLog(err));
+    if (err?.code || /API Key|quota|429|401|internet|timeout|REC_FILE|DEADLINE/i.test(String(err?.message || ''))) {
       throw err;
     }
   }
@@ -1690,7 +1799,15 @@ export async function analyzeText(
   fieldKey: string,
   spokenPinyin?: string,
   appLanguage?: AppLanguage,
-  options?: { task?: DiagnosticTaskLabel }
+  options?: {
+    task?: DiagnosticTaskLabel;
+    turnId?: string;
+    deadlineAtMs?: number;
+    totalBudgetMs?: number;
+    signal?: AbortSignal;
+    nowFn?: () => number;
+    backgroundPass?: DiagnosticBackgroundPassState;
+  }
 ): Promise<AIAnalysisResult> {
   const reqLang = snapshotLang(appLanguage);
   const normalized = text.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -1784,6 +1901,12 @@ export async function analyzeText(
       lang: reqLang,
       taskProfile: GEMINI_TASK_PROFILES.TEXT_TRANSLATION,
       task: options?.task ?? 'text_analysis',
+      turnId: options?.turnId,
+      deadlineAtMs: options?.deadlineAtMs,
+      totalBudgetMs: options?.totalBudgetMs,
+      signal: options?.signal,
+      nowFn: options?.nowFn,
+      backgroundPass: options?.backgroundPass,
     }
   );
 
@@ -1831,7 +1954,14 @@ export async function processAudioOneCall(
   audioUri: string,
   fieldKey: string,
   durationMs?: number,
-  appLanguage?: AppLanguage
+  appLanguage?: AppLanguage,
+  options?: {
+    turnId?: string;
+    deadlineAtMs?: number;
+    totalBudgetMs?: number;
+    signal?: AbortSignal;
+    nowFn?: () => number;
+  }
 ): Promise<AIAnalysisResult> {
   const reqLang = snapshotLang(appLanguage);
   const { base64, mimeType, approxBytes, validationMs, encodingMs } = await audioUriToBase64(audioUri, reqLang);
@@ -1872,6 +2002,12 @@ export async function processAudioOneCall(
       lang: reqLang,
       taskProfile: GEMINI_TASK_PROFILES.AUDIO_TO_TRANSLATION,
       task: 'audio_study_single_call',
+      turnId: options?.turnId,
+      deadlineAtMs: options?.deadlineAtMs,
+      totalBudgetMs: options?.totalBudgetMs,
+      signal: options?.signal,
+      nowFn: options?.nowFn,
+      backgroundPass: 'skipped_one_call',
       audioDurationMs: durationMs,
       audioApproxBytes: approxBytes,
       sttSource: 'gemini',
@@ -1928,15 +2064,32 @@ export async function processAudio(
   fieldKey: string,
   durationMs?: number,
   appLanguage?: AppLanguage,
-  options?: { oneCall?: boolean }
+  options?: {
+    oneCall?: boolean;
+    turnId?: string;
+    deadlineAtMs?: number;
+    totalBudgetMs?: number;
+    signal?: AbortSignal;
+    nowFn?: () => number;
+  }
 ): Promise<AIAnalysisResult> {
   const reqLang = snapshotLang(appLanguage);
+  const nowFn = options?.nowFn ?? Date.now;
+  const turnId = options?.turnId ?? generateOpaqueTurnId();
+  const totalBudgetMs = options?.totalBudgetMs ?? GEMINI_TASK_PROFILES.AUDIO_TO_TRANSLATION.totalBudgetMs;
+  const deadlineAtMs = options?.deadlineAtMs ?? (nowFn() + totalBudgetMs);
   const useOneCall =
     options?.oneCall !== undefined
       ? options.oneCall
       : await getAudioOneCallEnabled().catch(() => false);
   if (useOneCall) {
-    return processAudioOneCall(audioUri, fieldKey, durationMs, reqLang);
+    return processAudioOneCall(audioUri, fieldKey, durationMs, reqLang, {
+      turnId,
+      deadlineAtMs,
+      totalBudgetMs,
+      signal: options?.signal,
+      nowFn,
+    });
   }
 
   const isShortAudio = typeof durationMs === 'number' && durationMs > 0 && durationMs <= 1800;
@@ -1955,6 +2108,11 @@ export async function processAudio(
       lang: reqLang,
       taskProfile: GEMINI_TASK_PROFILES.AUDIO_STT,
       task: 'audio_stt_baseline',
+      turnId,
+      deadlineAtMs,
+      totalBudgetMs,
+      signal: options?.signal,
+      nowFn,
       audioDurationMs: durationMs,
       audioApproxBytes: approxBytes,
       sttSource: 'gemini',
@@ -2007,6 +2165,11 @@ export async function processAudio(
   // Phân tích ngữ nghĩa chuyên ngành bằng analyzeText (có cache SQLite, chuẩn hóa Phồn thể)
   const analysis = await analyzeText(spokenText, fieldKey, spokenPinyin, reqLang, {
     task: 'audio_translation_baseline',
+    turnId,
+    deadlineAtMs,
+    totalBudgetMs,
+    signal: options?.signal,
+    nowFn,
   });
   return {
     ...analysis,
@@ -2251,7 +2414,7 @@ export async function classifyTopicForContent(
     await setCache(cacheKey, finalTopic);
     return finalTopic;
   } catch (err) {
-    console.warn('classifyTopicForContent error, fallback to other:', err);
+    console.warn('classifyTopicForContent error, fallback to other:', sanitizeErrorForLog(err));
     return 'other';
   }
 }
@@ -2479,7 +2642,7 @@ export async function sendAiChatMessage(
       );
       pass1Draft = typeof p1Res === 'string' ? p1Res : (p1Res as any)?.draft || '';
     } catch (p1Err) {
-      console.warn('[Reasoning] Pass 1 notice:', p1Err);
+      console.warn('[Reasoning] Pass 1 notice:', sanitizeErrorForLog(p1Err));
     }
 
     // LƯỢT 2: Kiểm định độc lập, phát hiện lỗi và chỉnh sửa (Audit & Refine Pass - thinkingLevel: 'high')
@@ -2566,9 +2729,9 @@ export async function sendAiChatMessage(
       { overrideModels: AI_CHAT_MODELS, thinkingLevel: 'high', lang: reqLang }
     );
 
-    // Chỉ ghi audit_notes vào console log khi ở chế độ phát triển (__DEV__), không lưu vào DB hay gửi lên UI
+    // Không ghi audit_notes chứa nội dung người dùng vào console log kể cả ở chế độ phát triển
     if (typeof __DEV__ !== 'undefined' && __DEV__ && parsed?.audit_notes) {
-      console.log('[Reasoning Audit Delta]:', parsed.audit_notes);
+      console.log('[Reasoning Audit Delta] Audit pass completed.');
     }
 
     // LƯỢT 3: Phễu lọc an toàn bằng Code (Programmatic Sanitizer + Safe S2T + Schema Validation)
@@ -2640,7 +2803,7 @@ export async function sendAiChatMessage(
       metadata,
     };
   } catch (err: any) {
-    console.error('sendAiChatMessage error:', err);
+    console.error('sendAiChatMessage error:', sanitizeErrorForLog(err));
     throw taggedError(
       translate(reqLang, 'services.aiChatReplyError', {
         detail: err?.message || translate(reqLang, 'services.aiChatConnectionError'),
@@ -2707,6 +2870,12 @@ export async function translateInstantFirstPass(
     sessionId?: string;
     nowMs?: number;
     lang?: AppLanguage;
+    turnId?: string;
+    deadlineAtMs?: number;
+    totalBudgetMs?: number;
+    signal?: AbortSignal;
+    nowFn?: () => number;
+    backgroundPass?: DiagnosticBackgroundPassState;
   }
 ): Promise<InstantTranslationResult> {
   const reqLang = snapshotLang(options?.lang);
@@ -2733,7 +2902,24 @@ export async function translateInstantFirstPass(
         try {
           const match = await findOfflinePhraseFuzzy(trimmed);
           if (match) {
-            console.log('[FastTrack] ⚡ Khớp Offline Phrasebook chuẩn Đài (VI):', match.tw);
+            console.log('[FastTrack] Offline Phrasebook match (VI).');
+            appendDiagnostic({
+              timestamp: (options?.nowFn ?? Date.now)(),
+              turnId: options?.turnId,
+              logicalCallCount: 0,
+              httpAttemptCount: 0,
+              generateContentAttempts: 0,
+              discoveryRequests: 0,
+              retryCount: 0,
+              fallbackCount: 0,
+              model: 'offline_phrasebook',
+              status: null,
+              latencyMs: 0,
+              cacheHit: true,
+              cacheSource: 'offline_phrasebook',
+              backgroundPass: options?.backgroundPass,
+              task: 'audio_translation_baseline',
+            });
             return {
               spoken_text: trimmed,
               translation_tw: match.tw,
@@ -2753,7 +2939,24 @@ export async function translateInstantFirstPass(
         try {
           const match = await findOfflinePhraseChinese(trimmed);
           if (match) {
-            console.log('[FastTrack] ⚡ Khớp Offline Phrasebook chuẩn Đài (TW):', match.tw);
+            console.log('[FastTrack] Offline Phrasebook match (TW).');
+            appendDiagnostic({
+              timestamp: (options?.nowFn ?? Date.now)(),
+              turnId: options?.turnId,
+              logicalCallCount: 0,
+              httpAttemptCount: 0,
+              generateContentAttempts: 0,
+              discoveryRequests: 0,
+              retryCount: 0,
+              fallbackCount: 0,
+              model: 'offline_phrasebook',
+              status: null,
+              latencyMs: 0,
+              cacheHit: true,
+              cacheSource: 'offline_phrasebook',
+              backgroundPass: options?.backgroundPass,
+              task: 'audio_translation_baseline',
+            });
             return {
               spoken_text: trimmed,
               translation_tw: match.tw,
@@ -2784,7 +2987,24 @@ export async function translateInstantFirstPass(
     if (cachedStr) {
       const cached = JSON.parse(cachedStr);
       if (cached && typeof cached === 'object' && typeof cached.translation_tw === 'string' && cached.translation_tw.trim()) {
-        console.log('[FastTrack] ⚡ Khớp Exact Cache câu chuẩn xác:', cached.translation_tw);
+        console.log('[FastTrack] Exact Cache match.');
+        appendDiagnostic({
+          timestamp: (options?.nowFn ?? Date.now)(),
+          turnId: options?.turnId,
+          logicalCallCount: 0,
+          httpAttemptCount: 0,
+          generateContentAttempts: 0,
+          discoveryRequests: 0,
+          retryCount: 0,
+          fallbackCount: 0,
+          model: 'exact_cache',
+          status: null,
+          latencyMs: 0,
+          cacheHit: true,
+          cacheSource: 'exact_cache',
+          backgroundPass: options?.backgroundPass,
+          task: 'audio_translation_baseline',
+        });
         return {
           ...cached,
           spoken_text: trimmed,
@@ -2833,6 +3053,12 @@ export async function translateInstantFirstPass(
       lang: reqLang,
       taskProfile: GEMINI_TASK_PROFILES.TEXT_TRANSLATION,
       task: 'audio_translation_baseline',
+      turnId: options?.turnId,
+      deadlineAtMs: options?.deadlineAtMs,
+      totalBudgetMs: options?.totalBudgetMs,
+      signal: options?.signal,
+      nowFn: options?.nowFn,
+      backgroundPass: options?.backgroundPass,
     }
   );
 
@@ -2887,7 +3113,14 @@ export async function analyzeBackgroundSecondPass(
   translationTw: string,
   fieldKey: string = 'daily',
   sender: 'me' | 'partner' = 'me',
-  appLanguage?: AppLanguage
+  appLanguage?: AppLanguage,
+  options?: {
+    turnId?: string;
+    deadlineAtMs?: number;
+    totalBudgetMs?: number;
+    signal?: AbortSignal;
+    nowFn?: () => number;
+  }
 ): Promise<BackgroundAnalysisResult> {
   const reqLang = snapshotLang(appLanguage);
   const cacheKey = `b3:v1:${reqLang}:bg_analysis_${sender}_${fieldKey}_${spokenText.trim()}`;
@@ -2921,6 +3154,12 @@ export async function analyzeBackgroundSecondPass(
         lang: reqLang,
         taskProfile: GEMINI_TASK_PROFILES.BACKGROUND_ENRICHMENT,
         task: 'background_enrichment',
+        turnId: options?.turnId,
+        deadlineAtMs: options?.deadlineAtMs,
+        totalBudgetMs: options?.totalBudgetMs,
+        signal: options?.signal,
+        nowFn: options?.nowFn,
+        backgroundPass: 'scheduled',
       }
     );
 
@@ -2936,7 +3175,7 @@ export async function analyzeBackgroundSecondPass(
     await setCache(cacheKey, JSON.stringify(result));
     return result;
   } catch (err) {
-    console.warn('[Background 2nd Pass] Bỏ qua lỗi phân tích ngầm:', err);
+    console.warn('[Background 2nd Pass] Ignored background enrichment error:', sanitizeErrorForLog(err));
     return {
       chunks: [],
       terms: [],
@@ -2961,6 +3200,11 @@ export async function translateAudioTurnOneCall(
     sessionId?: string;
     nowMs?: number;
     lang?: AppLanguage;
+    turnId?: string;
+    deadlineAtMs?: number;
+    totalBudgetMs?: number;
+    signal?: AbortSignal;
+    nowFn?: () => number;
   }
 ): Promise<InstantTranslationResult> {
   const reqLang = snapshotLang(options?.lang);
@@ -3015,6 +3259,12 @@ export async function translateAudioTurnOneCall(
       lang: reqLang,
       taskProfile: GEMINI_TASK_PROFILES.AUDIO_TO_TRANSLATION,
       task: 'audio_conversation_single_call',
+      turnId: options?.turnId,
+      deadlineAtMs: options?.deadlineAtMs,
+      totalBudgetMs: options?.totalBudgetMs,
+      signal: options?.signal,
+      nowFn: options?.nowFn,
+      backgroundPass: 'skipped_one_call',
       audioDurationMs: options?.durationMs,
       audioApproxBytes: approxBytes,
       sttSource: 'gemini',

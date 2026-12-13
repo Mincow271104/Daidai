@@ -51,9 +51,18 @@ import { useFieldStore } from '../store/fieldStore';
 import { useVocabularyStore } from '../store/vocabularyStore';
 import { formatDateTime, useTranslation } from '../i18n';
 import { getRuntimeAppLanguage } from '../i18n/runtime';
+import { CloudAudioDisclosureModal } from '../components/CloudAudioDisclosureModal';
+import { useCloudAudioDisclosure } from '../hooks/useCloudAudioDisclosure';
+import { sanitizeErrorForLog } from '../services/diagnostics';
 
 export function AiChatScreen() {
   const { appLanguage, t } = useTranslation();
+  const {
+    ensureCloudAudioDisclosure,
+    disclosureVisible,
+    acceptDisclosure,
+    cancelDisclosure,
+  } = useCloudAudioDisclosure();
   const activeField = useFieldStore((s) => s.field);
   const [sessions, setSessions] = useState<AiChatSession[]>([]);
   const [currentSession, setCurrentSession] = useState<AiChatSession | null>(null);
@@ -268,7 +277,7 @@ export function AiChatScreen() {
         showToast(t('components.speakEmptySpeech'));
       }
     } catch (e: any) {
-      console.warn('Transcribe error:', e);
+      console.warn('Transcribe error:', sanitizeErrorForLog(e));
       showToast(e?.message || t('services.recorderSttUnavailable'));
     } finally {
       setIsTranscribing(false);
@@ -281,6 +290,7 @@ export function AiChatScreen() {
       const res = await recorder.stopRecording();
       await handleRecorderOutcome(res);
     } else {
+      if (!(await ensureCloudAudioDisclosure())) return;
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       const ok = await recorder.startRecording();
       if (!ok && recorder.lastError) {
@@ -1203,6 +1213,12 @@ export function AiChatScreen() {
           useVocabularyStore.getState().loadStats().catch(() => {});
           showToast(t('aiChat.savedWordToast'));
         }}
+      />
+
+      <CloudAudioDisclosureModal
+        visible={disclosureVisible}
+        onAccept={acceptDisclosure}
+        onCancel={cancelDisclosure}
       />
     </SafeAreaView>
   );

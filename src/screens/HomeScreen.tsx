@@ -16,6 +16,8 @@ import { ClickableSentence } from '../components/ClickableSentence';
 import { WordContextModal } from '../components/WordContextModal';
 import { FieldPickerModal } from '../components/FieldPickerModal';
 import { ApiKeySettingsModal } from '../components/ApiKeySettingsModal';
+import { CloudAudioDisclosureModal } from '../components/CloudAudioDisclosureModal';
+import { useCloudAudioDisclosure } from '../hooks/useCloudAudioDisclosure';
 import { useMascotStore } from '../store/mascotStore';
 import { useVocabularyStore } from '../store/vocabularyStore';
 import { useFieldStore } from '../store/fieldStore';
@@ -35,6 +37,12 @@ import { getRuntimeAppLanguage } from '../i18n/runtime';
 
 export function HomeScreen() {
   const { appLanguage, t } = useTranslation();
+  const {
+    ensureCloudAudioDisclosure,
+    disclosureVisible,
+    acceptDisclosure,
+    cancelDisclosure,
+  } = useCloudAudioDisclosure();
   const isFocused = useIsFocused();
   const isScrollLocked = useScrollLockStore((s) => s.isScrollLocked);
   const { state: mascotState, message, setState: setMascotState } = useMascotStore();
@@ -50,6 +58,13 @@ export function HomeScreen() {
   const [pendingItems, setPendingItems] = useState<AISentenceItem[] | null>(null);
   const [newlyAdded, setNewlyAdded] = useState<VocabularyItem[]>([]);
   const [audioSource, setAudioSource] = useState<'local' | 'gemini' | 'offline' | null>(null);
+  const activeTurnAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeTurnAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     loadVocabulary();
@@ -168,12 +183,18 @@ export function HomeScreen() {
           setMascotState('idle', getRandomPhrase('idle', appLanguage));
           return;
         }
+        activeTurnAbortRef.current?.abort();
+        const turnController = new AbortController();
+        activeTurnAbortRef.current = turnController;
         isProcessingRef.current = true;
         setIsProcessing(true);
         setPendingItems(null);
         setMascotState('processing', getRandomPhrase('processing', appLanguage));
         try {
-          const result = await processAudio(uri, field, durationMs, requestLang);
+          const result = await processAudio(uri, field, durationMs, requestLang, {
+            signal: turnController.signal,
+          });
+          if (turnController.signal.aborted) return;
           const spoken = result.transcribed_text?.trim() ?? '';
           setTranscribedText(spoken);
           setAudioSource(result.source ?? 'gemini');
@@ -185,6 +206,9 @@ export function HomeScreen() {
             setMascotState('confused', t('home.noSentenceRecognized'));
           }
         } catch (err: any) {
+          if (err?.code === 'REQUEST_ABORTED' || turnController.signal.aborted) {
+            return;
+          }
           setMascotState('confused', t('home.genericErrorRetry'));
           if (err.message && err.message.includes('API Key')) {
             Alert.alert(
@@ -199,6 +223,9 @@ export function HomeScreen() {
             Alert.alert(t('common.error'), err.message);
           }
         } finally {
+          if (activeTurnAbortRef.current === turnController) {
+            activeTurnAbortRef.current = null;
+          }
           setIsProcessing(false);
           isProcessingRef.current = false;
         }
@@ -380,6 +407,7 @@ export function HomeScreen() {
               onRecordingStart={handleRecordingStart}
               onRecordingCancel={handleRecordingCancel}
               onRecordingError={handleRecordingError}
+              onBeforeStart={ensureCloudAudioDisclosure}
               disabled={isProcessing}
             />
             {audioSource && !isProcessing && (
@@ -484,6 +512,12 @@ export function HomeScreen() {
           loadVocabulary();
           loadStats();
         }}
+      />
+
+      <CloudAudioDisclosureModal
+        visible={disclosureVisible}
+        onAccept={acceptDisclosure}
+        onCancel={cancelDisclosure}
       />
     </SafeAreaView>
   );

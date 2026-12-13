@@ -120,6 +120,15 @@ export const vi = {
     diagCopy: 'Sao chép báo cáo',
     diagCopied: 'Đã sao chép báo cáo chẩn đoán ẩn danh.',
     diagEmpty: 'Chưa có sự kiện nào trong phiên hiện tại.',
+    cloudAudioPrivacyTitle: 'Quyền riêng tư âm thanh Cloud & Điều khoản Gemini',
+    cloudAudioPrivacyBody: 'Khi bạn ghi âm, tệp âm thanh được tải lên Google Gemini Cloud bằng API Key cá nhân để nhận diện hoặc dịch.\n\n• Gói miễn phí (Unpaid): Google có thể dùng nội dung gửi lên và phản hồi để cải thiện sản phẩm, và nhân sự đánh giá có thể xem xét. Không gửi thông tin nhạy cảm, bí mật hoặc dữ liệu cá nhân.\n• Gói trả phí (Paid có Cloud Billing): dữ liệu không dùng để cải thiện sản phẩm, nhưng vẫn có thể được ghi nhận ngắn hạn cho an toàn và tuân thủ.\n• DaiDai không thể tự động xác minh API Key của bạn đang ở gói miễn phí hay trả phí.',
+    cloudAudioPrivacyNote: 'Không ghi âm nội dung nhạy cảm, bí mật hoặc giọng nói của người khác khi chưa được phép.',
+    cloudAudioPrivacyLink: 'Xem Điều khoản Gemini API của Google',
+    cloudAudioDisclosureModalTitle: 'Thông báo xử lý giọng nói qua Cloud',
+    cloudAudioDisclosureAccept: 'Đã hiểu & Tiếp tục',
+    cloudAudioDisclosureCancel: 'Để sau',
+    cloudAudioDisclosureAcceptedBadge: 'Đã hiển thị thông báo (bấm để xem lại)',
+    cloudAudioDisclosurePendingBadge: 'Sẽ hiển thị trước lần ghi âm Cloud đầu tiên',
   },
   catalogs: {
     fields: {
@@ -274,6 +283,7 @@ export const vi = {
     apiQuota429NoRetry: 'Hết Quota Gemini (429): Các model hoặc API Key hiện tại đã chạm hạn mức. Vui lòng kiểm tra Cài đặt API Key (⚙️) nhé!',
     apiModelsBusy: 'Các model Gemini hiện đang bận hoặc tạm thời không khả dụng. Vui lòng thử lại sau ít phút.',
     apiNetworkTimeout: 'Kết nối tới Gemini bị gián đoạn hoặc quá thời gian chờ.',
+    apiDeadlineExceeded: 'Yêu cầu xử lý âm thanh hoặc AI đã vượt quá thời hạn tổng. Vui lòng kiểm tra mạng và thử lại.',
     apiInvalidResponse: 'Phản hồi từ Gemini không đúng định dạng mong đợi.',
     apiSecureStoreError: 'Không thể truy cập bộ nhớ bảo mật API Key ({{detail}}). Không sử dụng khóa dự phòng không an toàn.',
     apiMissingKeyDirect: 'Bạn chưa thêm Gemini API Key. Vui lòng bấm biểu tượng Cài đặt (⚙️) ở góc trên để thêm API Key cá nhân (BYOK) nhé!',

@@ -20,6 +20,9 @@ import { transcribeSpeech } from '../services/api';
 import { insertPhraseCorrection } from '../database/repository';
 import { speakChinese } from '../utils/speak';
 import { useTranslation } from '../i18n';
+import { CloudAudioDisclosureModal } from './CloudAudioDisclosureModal';
+import { useCloudAudioDisclosure } from '../hooks/useCloudAudioDisclosure';
+import { sanitizeErrorForLog } from '../services/diagnostics';
 
 interface NativeFeedbackModalProps {
   visible: boolean;
@@ -37,6 +40,12 @@ export function NativeFeedbackModal({
   onSaved,
 }: NativeFeedbackModalProps) {
   const { appLanguage, t } = useTranslation();
+  const {
+    ensureCloudAudioDisclosure,
+    disclosureVisible,
+    acceptDisclosure,
+    cancelDisclosure,
+  } = useCloudAudioDisclosure();
   const reasons = [
     t('components.nativeFeedbackReason1'),
     t('components.nativeFeedbackReason2'),
@@ -106,12 +115,13 @@ export function NativeFeedbackModal({
           Alert.alert(t('common.notice'), t('components.speakEmptySpeech'));
         }
       } catch (err: any) {
-        console.warn('stopRecording error:', err);
+        console.warn('stopRecording error:', sanitizeErrorForLog(err));
         Alert.alert(t('common.error'), err?.message || t('components.speakAudioProcessError'));
       } finally {
         setIsTranscribing(false);
       }
     } else {
+      if (!(await ensureCloudAudioDisclosure())) return;
       // Bắt đầu ghi âm
       setRecordedAudioUri(null);
       await recorder.startRecording();
@@ -160,7 +170,8 @@ export function NativeFeedbackModal({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <>
+      <Modal visible={visible && !disclosureVisible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.overlay}>
         <View style={styles.sheet}>
           {/* Header */}
@@ -278,7 +289,13 @@ export function NativeFeedbackModal({
           </ScrollView>
         </View>
       </View>
-    </Modal>
+      </Modal>
+      <CloudAudioDisclosureModal
+        visible={disclosureVisible}
+        onAccept={acceptDisclosure}
+        onCancel={cancelDisclosure}
+      />
+    </>
   );
 }
 

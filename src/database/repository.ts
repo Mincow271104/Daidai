@@ -13,6 +13,7 @@ import {
   AiChatFeedback,
 } from '../types';
 import { normalizeSearchText, levenshteinDistance, cleanChineseText } from '../utils/similarity';
+import { sanitizeErrorForLog } from '../services/diagnostics';
 import { normalizeVocabularyKey } from '../utils/vocabNormalize';
 import {
   buildStatusCaseSql,
@@ -1080,6 +1081,15 @@ export async function setBgEnrichmentEnabled(enabled: boolean): Promise<void> {
   await setSetting('conversation_bg_enrichment_enabled', enabled ? '1' : '0');
 }
 
+export async function getCloudAudioDisclosureAccepted(): Promise<boolean> {
+  const val = await getSetting('cloud_audio_disclosure_accepted');
+  return val === '1';
+}
+
+export async function setCloudAudioDisclosureAccepted(accepted: boolean): Promise<void> {
+  await setSetting('cloud_audio_disclosure_accepted', accepted ? '1' : '0');
+}
+
 export async function getAutoSpeakSetting(): Promise<boolean> {
   const db = await getReadyDatabase();
   const row = await db.getFirstAsync<{ value: string }>(
@@ -1181,7 +1191,7 @@ export async function purgePollutedConversationCache(): Promise<void> {
     await db.runAsync(`DELETE FROM ai_cache WHERE key LIKE 'instant_%' OR key LIKE 'conv_%';`);
     console.log('[Cache] 🧹 Đã dọn dẹp các cache hội thoại cũ để đảm bảo AI dịch chuẩn xác');
   } catch (e) {
-    console.warn('purgePollutedConversationCache error:', e);
+    console.warn('purgePollutedConversationCache error:', sanitizeErrorForLog(e));
   }
 }
 

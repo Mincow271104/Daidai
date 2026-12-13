@@ -49,3 +49,8 @@ __pycache__/
 server/__pycache__/
 *.log
 dist_test/
+
+# Private local audio evaluation & unredacted benchmark outputs
+eval/local_audio_manifest.json
+eval/audio_samples/
+eval/benchmark_results/

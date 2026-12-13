@@ -514,3 +514,535 @@ test('§8.4 & Phase D: recorder too-short/cancel safety, sanitized diagnostics r
 
   assert.equal(guardrails.containsSimplifiedChinese('請把 API deploy 到測試伺服器'), false);
 });
+
+test('Hardening §4: Zero speech/transcript/URI/secret leakage in console logs & diagnostics', async () => {
+  await setupEnv(['AIzaSyPRIVATE_API_SECRET_SENTINEL_1234567890']);
+
+  const PRIVATE_TRANSCRIPT = 'PRIVATE_TRANSCRIPT_SENTINEL_9988';
+  const PRIVATE_TRANSLATION = 'PRIVATE_TRANSLATION_SENTINEL_7766';
+  const PRIVATE_URI = 'file:///mock/cache/PRIVATE_AUDIO_URI_SENTINEL.m4a';
+  fakeFsFiles.set(PRIVATE_URI, Buffer.from('FAKE_M4A_SENTINEL'));
+
+  const capturedLogs = [];
+  const origLog = console.log;
+  const origWarn = console.warn;
+  const origError = console.error;
+  console.log = (...a) => capturedLogs.push(a.map(String).join(' '));
+  console.warn = (...a) => capturedLogs.push(a.map(String).join(' '));
+  console.error = (...a) => capturedLogs.push(a.map(String).join(' '));
+
+  try {
+    // 1. Live STT + Translation + Background Pass 2 error path
+    let callIdx = 0;
+    api.setGeminiFetchOverrideForTest(async (url) => {
+      if (String(url).includes('/v1beta/models?')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          json: async () => ({
+            models: [{ name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }],
+          }),
+        };
+      }
+      callIdx += 1;
+      if (callIdx === 1) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify({ text: PRIVATE_TRANSCRIPT }) }] } }],
+          }),
+        };
+      }
+      if (callIdx === 2) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({
+            candidates: [{
+              content: {
+                parts: [{
+                  text: JSON.stringify({
+                    translation_tw: PRIVATE_TRANSLATION,
+                    pinyin: 'si1 mi4',
+                    translation_vi: PRIVATE_TRANSLATION,
+                    translation_en: PRIVATE_TRANSLATION,
+                    chunks: [PRIVATE_TRANSLATION],
+                  }),
+                }],
+              },
+            }],
+          }),
+        };
+      }
+      // Pass 2 fails with error containing sensitive URI & key
+      throw new Error(`Upload failed for ${PRIVATE_URI} with AIzaSyPRIVATE_API_SECRET_SENTINEL_1234567890`);
+    });
+
+    const stt = await api.transcribeSpeech(PRIVATE_URI, undefined, 'daily', 1500, 'vi');
+    assert.equal(stt?.text, PRIVATE_TRANSCRIPT);
+    const instant = await api.translateInstantFirstPass(PRIVATE_TRANSCRIPT, 'me', 'daily', { lang: 'vi' });
+    assert.equal(instant.translation_tw, PRIVATE_TRANSLATION);
+    // Second call hits exact cache (exercises [FastTrack] log path)
+    const cached = await api.translateInstantFirstPass(PRIVATE_TRANSCRIPT, 'me', 'daily', { lang: 'vi' });
+    assert.equal(cached.source, 'local');
+    await api.analyzeBackgroundSecondPass(PRIVATE_TRANSCRIPT, PRIVATE_TRANSLATION, 'it', 'me', 'vi');
+
+    // Verify sanitizeErrorForLog redacts secrets, URLs, Bearer tokens
+    const redacted = diag.sanitizeErrorForLog(
+      new Error(`Bearer super_secret_token_999 failed at https://example.com?key=AIzaSySECRET999 and ${PRIVATE_URI}`)
+    );
+    assert.equal(redacted.includes('super_secret_token_999'), false);
+    assert.equal(redacted.includes('AIzaSySECRET999'), false);
+    assert.equal(redacted.includes('PRIVATE_AUDIO_URI_SENTINEL'), false);
+
+    const joinedLogs = capturedLogs.join('\n');
+    const diagJson = JSON.stringify(diag.getDiagnostics());
+    const diagReport = diag.formatDiagnosticsReport(diag.getDiagnostics(), { platformOs: 'ios', appVersion: '1.0.0' });
+    assert.ok(diagReport.includes('[os=ios app=1.0.0]'));
+
+    for (const sentinel of [
+      PRIVATE_TRANSCRIPT,
+      PRIVATE_TRANSLATION,
+      'PRIVATE_AUDIO_URI_SENTINEL',
+      'PRIVATE_API_SECRET_SENTINEL',
+    ]) {
+      assert.equal(joinedLogs.includes(sentinel), false, `Console log leaked ${sentinel}`);
+      assert.equal(diagJson.includes(sentinel), false, `Diagnostics JSON leaked ${sentinel}`);
+      assert.equal(diagReport.includes(sentinel), false, `Diagnostics report leaked ${sentinel}`);
+    }
+  } finally {
+    console.log = origLog;
+    console.warn = origWarn;
+    console.error = origError;
+    api.setGeminiFetchOverrideForTest(undefined);
+    fakeFsFiles.delete(PRIVATE_URI);
+  }
+});
+
+test('Hardening §6.3: All 10 deterministic fake-clock & fake-fetch deadline tests', async () => {
+  const key1 = 'AIzaSyFakeDeadlineKeyOne11111111111111111';
+  const key2 = 'AIzaSyFakeDeadlineKeyTwo22222222222222222';
+  const testUri = 'file:///mock/cache/deadline_test.m4a';
+  await setupEnv([key1]);
+  fakeFsFiles.set(testUri, Buffer.from('FAKE_AUDIO_DEADLINE'));
+
+  try {
+    // Test 1: Slow /models discovery consumes 80% of budget -> clamps generateContent or expires cleanly
+    {
+      await setupEnv([key1]);
+      fakeFsFiles.set(testUri, Buffer.from('FAKE_AUDIO_DEADLINE'));
+      let fakeNow = 1_000_000;
+      api.setGeminiFetchOverrideForTest(async (url) => {
+        if (String(url).includes('/v1beta/models?')) {
+          fakeNow += 4500; // consumes 4500ms of 5000ms budget (90%)
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            json: async () => ({
+              models: [{ name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }],
+            }),
+          };
+        }
+        fakeNow += 600; // pushes remaining budget below 0
+        return {
+          ok: false,
+          status: 503,
+          headers: new Headers(),
+          text: async () => 'overloaded',
+        };
+      });
+      await assert.rejects(
+        () => api.translateInstantFirstPass('xin chào', 'me', 'daily', {
+          lang: 'vi',
+          totalBudgetMs: 5000,
+          nowFn: () => fakeNow,
+        }),
+        (err) => err?.code === 'DEADLINE_EXCEEDED'
+      );
+      const entries = diag.getDiagnostics();
+      assert.ok(entries.some((e) => e.errorCategory === 'deadline_exceeded'));
+    }
+
+    // Test 2: Multi-model 503 chain exhausts overall budget before trying all models
+    {
+      await setupEnv([key1]);
+      fakeFsFiles.set(testUri, Buffer.from('FAKE_AUDIO_DEADLINE'));
+      let fakeNow = 2_000_000;
+      let genAttempts = 0;
+      api.setGeminiFetchOverrideForTest(async (url) => {
+        if (String(url).includes('/v1beta/models?')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            json: async () => ({
+              models: [
+                { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+                { name: 'models/gemini-3.6-flash', supportedGenerationMethods: ['generateContent'] },
+                { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+              ],
+            }),
+          };
+        }
+        genAttempts += 1;
+        fakeNow += 2500; // 2 attempts = 5000ms >= 4000ms budget -> 3rd model never called
+        return { ok: false, status: 503, headers: new Headers(), text: async () => 'busy' };
+      });
+      await assert.rejects(
+        () => api.translateInstantFirstPass('kiểm tra thời hạn kết nối', 'me', 'daily', {
+          lang: 'vi',
+          totalBudgetMs: 4000,
+          nowFn: () => fakeNow,
+        }),
+        (err) => err?.code === 'DEADLINE_EXCEEDED'
+      );
+      assert.equal(genAttempts, 2);
+    }
+
+    // Test 3: 429 Retry-After longer than remaining budget -> does NOT sleep past deadline
+    {
+      await setupEnv([key1]);
+      fakeFsFiles.set(testUri, Buffer.from('FAKE_AUDIO_DEADLINE'));
+      let fakeNow = 3_000_000;
+      const wallStart = Date.now();
+      api.setGeminiFetchOverrideForTest(async (url) => {
+        if (String(url).includes('/v1beta/models?')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            json: async () => ({
+              models: [{ name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }],
+            }),
+          };
+        }
+        fakeNow += 2500; // only 500ms left of 3000ms budget, Retry-After is 1500ms (<=2000ms short wait)
+        return {
+          ok: false,
+          status: 429,
+          headers: new Headers({ 'retry-after': '1.5' }),
+          text: async () => JSON.stringify({ error: { message: 'Rate limit exceeded per minute' } }),
+        };
+      });
+      await assert.rejects(
+        () => api.translateInstantFirstPass('tôi cần kiểm tra thời hạn bốn trăm hai chín', 'me', 'daily', {
+          lang: 'vi',
+          totalBudgetMs: 3000,
+          nowFn: () => fakeNow,
+        }),
+        (err) => err?.code === 'DEADLINE_EXCEEDED'
+      );
+      assert.ok(Date.now() - wallStart < 1000, 'Should not actually sleep 1500ms past remaining budget');
+    }
+
+    // Test 4: 400 retry-without-thinking skipped if remaining budget is exhausted
+    {
+      await setupEnv([key1]);
+      fakeFsFiles.set(testUri, Buffer.from('FAKE_AUDIO_DEADLINE'));
+      let fakeNow = 4_000_000;
+      let genCalls = 0;
+      api.setGeminiFetchOverrideForTest(async (url) => {
+        if (String(url).includes('/v1beta/models?')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            json: async () => ({
+              models: [{ name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }],
+            }),
+          };
+        }
+        genCalls += 1;
+        fakeNow += 3000; // exhausts 2500ms budget
+        return { ok: false, status: 400, headers: new Headers(), text: async () => 'Unknown field thinkingLevel' };
+      });
+      await assert.rejects(
+        () => api.translateInstantFirstPass('tạm biệt', 'me', 'daily', {
+          lang: 'vi',
+          totalBudgetMs: 2500,
+          nowFn: () => fakeNow,
+        }),
+        (err) => err?.code === 'HTTP_400' || err?.code === 'DEADLINE_EXCEEDED'
+      );
+      assert.equal(genCalls, 1);
+    }
+
+    // Test 5 & 6: Two-stage processAudio shares one turnId & deadlineAtMs
+    {
+      await setupEnv([key1]);
+      fakeFsFiles.set(testUri, Buffer.from('FAKE_AUDIO_DEADLINE'));
+      let fakeNow = 5_000_000;
+      let stage = 0;
+      api.setGeminiFetchOverrideForTest(async (url) => {
+        if (String(url).includes('/v1beta/models?')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            json: async () => ({
+              models: [{ name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }],
+            }),
+          };
+        }
+        stage += 1;
+        fakeNow += 1200; // stage 1 = 1200ms, stage 2 = 1200ms (total 2400ms < 5000ms)
+        if (stage === 1) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            text: async () => JSON.stringify({
+              candidates: [{ content: { parts: [{ text: JSON.stringify({ text: 'test unique phrase xyz' }) }] } }],
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({
+            candidates: [{
+              content: {
+                parts: [{
+                  text: JSON.stringify({
+                    items: [{
+                      sentence_en: 'test unique phrase xyz',
+                      sentence_tw: '測試獨特片語',
+                      pinyin: 'cè shì dú tè piàn yǔ',
+                      vi: 'cụm từ thử nghiệm',
+                      topic: 'daily',
+                      chunks: ['測試', '獨特', '片語'],
+                      terms: [],
+                    }],
+                  }),
+                }],
+              },
+            }],
+          }),
+        };
+      });
+      const res = await api.processAudio(testUri, 'daily', 1400, 'vi', {
+        oneCall: false,
+        totalBudgetMs: 5000,
+        nowFn: () => fakeNow,
+      });
+      assert.equal(res.items[0].sentence_tw, '測試獨特片語');
+      const entries = diag.getDiagnostics();
+      assert.equal(entries.length, 2);
+      assert.ok(entries[0].turnId?.startsWith('turn_'));
+      assert.equal(entries[0].turnId, entries[1].turnId, 'Both stages must share one opaque turnId');
+    }
+
+    // Test 7: Key rotation preserves remaining budget (does NOT reset timer)
+    {
+      await setupEnv([key1, key2]);
+      fakeFsFiles.set(testUri, Buffer.from('FAKE_AUDIO_DEADLINE'));
+      let fakeNow = 6_000_000;
+      let discoveryCalls = 0;
+      api.setGeminiFetchOverrideForTest(async (url) => {
+        if (String(url).includes('/v1beta/models?')) {
+          discoveryCalls += 1;
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            json: async () => ({
+              models: [{ name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }],
+            }),
+          };
+        }
+        fakeNow += 3200; // Key 1 attempt consumes 3200ms of 3000ms budget -> Key 2 must NOT run
+        return { ok: false, status: 503, headers: new Headers(), text: async () => 'busy' };
+      });
+      await assert.rejects(
+        () => api.translateInstantFirstPass('key rotation test', 'me', 'daily', {
+          lang: 'vi',
+          totalBudgetMs: 3000,
+          nowFn: () => fakeNow,
+        }),
+        (err) => err?.code === 'DEADLINE_EXCEEDED'
+      );
+      assert.equal(discoveryCalls, 1, 'Key 2 discovery must not run after shared budget expired');
+    }
+
+    // Test 8 & 9: External AbortSignal aborts cleanly without fallback & cleans up listener
+    {
+      await setupEnv([key1, key2]);
+      fakeFsFiles.set(testUri, Buffer.from('FAKE_AUDIO_DEADLINE'));
+      const controller = new AbortController();
+      let genCalls = 0;
+      api.setGeminiFetchOverrideForTest(async (url, init) => {
+        if (String(url).includes('/v1beta/models?')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            json: async () => ({
+              models: [
+                { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+                { name: 'models/gemini-3.6-flash', supportedGenerationMethods: ['generateContent'] },
+              ],
+            }),
+          };
+        }
+        genCalls += 1;
+        controller.abort();
+        const err = new Error('Aborted');
+        err.name = 'AbortError';
+        throw err;
+      });
+      await assert.rejects(
+        () => api.translateInstantFirstPass('abort signal test', 'me', 'daily', {
+          lang: 'vi',
+          signal: controller.signal,
+        }),
+        (err) => err?.code === 'REQUEST_ABORTED'
+      );
+      assert.equal(genCalls, 1, 'External abort must stop immediately without trying fallback models/keys');
+    }
+
+    // Test 10: One-Call skipped_one_call + discovery vs generateContent accounting + §8 negative checks
+    {
+      await setupEnv([key1]);
+      fakeFsFiles.set(testUri, Buffer.from('FAKE_AUDIO_DEADLINE'));
+      api.setGeminiFetchOverrideForTest(async (url) => {
+        if (String(url).includes('/v1beta/models?')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            json: async () => ({
+              models: [{ name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }],
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({
+            candidates: [{
+              content: {
+                parts: [{
+                  text: JSON.stringify({
+                    spoken_text: '请把 LINE Pay 打开',
+                    topic: 'shopping',
+                    translation_tw: '請把 LINE Pay 打開',
+                    pinyin: 'qǐng bǎ LINE Pay dǎ kāi',
+                    translation_vi: 'Mở LINE Pay giúp tôi',
+                    translation_en: 'Please open LINE Pay',
+                    chunks: ['請把', 'LINE Pay', '打開'],
+                  }),
+                }],
+              },
+            }],
+            usageMetadata: { promptTokenCount: 150, candidatesTokenCount: 40, totalTokenCount: 190 },
+          }),
+        };
+      });
+      const turn = await api.translateAudioTurnOneCall(testUri, 'partner', 'shopping', {
+        durationMs: 1700,
+        lang: 'vi',
+      });
+      assert.ok(turn.spoken_text.includes('LINEPay'));
+      assert.equal(turn.translation_tw, '請把 LINE Pay 打開');
+      const lastDiag = diag.getDiagnostics().at(-1);
+      assert.equal(lastDiag.discoveryRequests, 1);
+      assert.equal(lastDiag.generateContentAttempts, 1);
+      assert.equal(lastDiag.backgroundPass, 'skipped_one_call');
+    }
+  } finally {
+    api.setGeminiFetchOverrideForTest(undefined);
+    fakeFsFiles.delete(testUri);
+  }
+});
+
+test('Hardening §5: Executable A/B benchmark runner executes real pipeline with mock fetch and writes JSON + MD', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'daidai-bench-exec-'));
+  const wavPath = path.join(tmpDir, 'sample.m4a');
+  fs.writeFileSync(wavPath, Buffer.from('FAKE_HUMAN_AUDIO_SAMPLE'));
+  const outJson = path.join(tmpDir, 'ab_result.json');
+
+  try {
+    const report = await benchmark.runExecutableBenchmark({
+      projectRoot,
+      apiKey: 'AIzaSyFakeBenchmarkKey12345678901234567',
+      variant: 'both',
+      seed: 123,
+      outPath: outJson,
+      manifest: [
+        {
+          id: 'bench_conv_01',
+          audioPath: wavPath,
+          pipeline: 'conversation',
+          sender: 'me',
+          fieldKey: 'daily',
+          lang: 'vi',
+          durationMs: 1800,
+          referenceTranscript: 'tôi muốn gọi trà sữa trân châu',
+          referenceTw: '我想點珍珠奶茶',
+        },
+      ],
+      fetchImpl: async (url, init) => {
+        if (String(url).includes('/v1beta/models?')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            json: async () => ({
+              models: [{ name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }],
+            }),
+          };
+        }
+        const bodyStr = String(init?.body || '');
+        const isOneCall = bodyStr.includes('spoken_text');
+        const payload = isOneCall
+          ? {
+              spoken_text: 'tôi muốn gọi trà sữa trân châu',
+              topic: 'food',
+              translation_tw: '我想點珍珠奶茶',
+              pinyin: 'wǒ xiǎng diǎn zhēn zhū nǎi chá',
+              translation_vi: 'Tôi muốn gọi trà sữa trân châu',
+              translation_en: 'I would like to order bubble tea',
+              chunks: ['我想', '點', '珍珠奶茶'],
+            }
+          : bodyStr.includes('translation_tw')
+            ? {
+                topic: 'food',
+                translation_tw: '我想點珍珠奶茶',
+                pinyin: 'wǒ xiǎng diǎn zhēn zhū nǎi chá',
+                translation_vi: 'Tôi muốn gọi trà sữa trân châu',
+                translation_en: 'I would like to order bubble tea',
+                chunks: ['我想', '點', '珍珠奶茶'],
+              }
+            : { text: 'tôi muốn gọi trà sữa trân châu' };
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
+            usageMetadata: { promptTokenCount: 120, candidatesTokenCount: 35, totalTokenCount: 155 },
+          }),
+        };
+      },
+    });
+
+    assert.equal(report.mode, 'EXECUTABLE_MOCK_HARNESS');
+    assert.equal(report.summary.A_two_stage_baseline.count, 1);
+    assert.equal(report.summary.B_one_call_candidate.count, 1);
+    assert.equal(report.summary.A_two_stage_baseline.avgGenerateContentAttempts, 2);
+    assert.equal(report.summary.B_one_call_candidate.avgGenerateContentAttempts, 1);
+    assert.equal(report.summary.A_two_stage_baseline.meanCer, 0);
+    assert.equal(report.summary.B_one_call_candidate.meanCer, 0);
+    assert.ok(fs.existsSync(outJson));
+    assert.ok(fs.existsSync(outJson.replace(/\.json$/, '.md')));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -9,6 +9,8 @@ export interface ModelCapabilityResult {
   models: string[];
   compatible: boolean;
   fromNetworkFallback: boolean;
+  cacheHit: boolean;
+  discoveryRequests: number;
 }
 
 const DEFAULT_TTL_MS = 10 * 60 * 1000;
@@ -36,11 +38,25 @@ export async function getAvailableModelsForKey(
     ttlMs?: number;
     fetchImpl?: typeof fetch;
     nowMs?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
   }
 ): Promise<ModelCapabilityResult> {
   const trimmedKey = apiKey.trim();
   if (!trimmedKey || configuredPool.length === 0) {
-    return { models: [...configuredPool], compatible: configuredPool.length > 0, fromNetworkFallback: false };
+    return {
+      models: [...configuredPool],
+      compatible: configuredPool.length > 0,
+      fromNetworkFallback: false,
+      cacheHit: false,
+      discoveryRequests: 0,
+    };
+  }
+
+  if (options?.signal?.aborted) {
+    const abortErr = new Error('The operation was aborted');
+    abortErr.name = 'AbortError';
+    throw abortErr;
   }
 
   const fp = getKeyFingerprint(trimmedKey);
@@ -53,24 +69,38 @@ export async function getAvailableModelsForKey(
       models: filtered,
       compatible: filtered.length > 0,
       fromNetworkFallback: false,
+      cacheHit: true,
+      discoveryRequests: 0,
     };
   }
 
   const fetchFn = options?.fetchImpl ?? fetch;
+  let discoveryRequests = 0;
   try {
     const supportedNamesSet = new Set<string>();
     let pageToken = '';
     let pageCount = 0;
 
     do {
+      if (options?.signal?.aborted) {
+        const abortErr = new Error('The operation was aborted');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
       pageCount += 1;
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2500);
+      const onExternalAbort = () => controller.abort();
+      if (options?.signal) {
+        options.signal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+      const timeoutMs = Math.max(1, options?.timeoutMs ?? 2500);
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
       const url =
         'https://generativelanguage.googleapis.com/v1beta/models?pageSize=100' +
         (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');
       let res: Response;
       try {
+        discoveryRequests += 1;
         res = await fetchFn(url, {
           method: 'GET',
           headers: { 'x-goog-api-key': trimmedKey },
@@ -78,6 +108,9 @@ export async function getAvailableModelsForKey(
         });
       } finally {
         clearTimeout(timer);
+        if (options?.signal) {
+          options.signal.removeEventListener('abort', onExternalAbort);
+        }
       }
 
       if (!res.ok) {
@@ -86,6 +119,8 @@ export async function getAvailableModelsForKey(
             models: [...configuredPool],
             compatible: true,
             fromNetworkFallback: true,
+            cacheHit: false,
+            discoveryRequests,
           };
         }
         break;
@@ -116,12 +151,19 @@ export async function getAvailableModelsForKey(
       models: filtered,
       compatible: filtered.length > 0,
       fromNetworkFallback: false,
+      cacheHit: false,
+      discoveryRequests,
     };
-  } catch {
+  } catch (err) {
+    if (options?.signal?.aborted) {
+      throw err;
+    }
     return {
       models: [...configuredPool],
       compatible: true,
       fromNetworkFallback: true,
+      cacheHit: false,
+      discoveryRequests,
     };
   }
 }

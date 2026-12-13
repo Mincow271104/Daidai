@@ -65,11 +65,22 @@ export async function executeGeminiJsonPost(
     body: unknown;
     timeoutMs?: number;
     isRetry?: boolean;
+    signal?: AbortSignal;
+    nowMs?: number;
   },
   hooks: GeminiFetchHooks
 ): Promise<{ ok: boolean; status: number; text: string; retryAfterMs: number | null }> {
   const fetchFn = hooks.fetchImpl ?? fetch;
   const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (params.signal) {
+    if (params.signal.aborted) {
+      const abortErr = new Error('The operation was aborted');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+    params.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 14000);
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${params.model}:generateContent`;
 
@@ -94,7 +105,7 @@ export async function executeGeminiJsonPost(
     diagnostics.lastModel = params.model;
 
     const text = await res.text();
-    const retryAfterMs = parseRetryAfterMs(res.headers?.get?.('retry-after'));
+    const retryAfterMs = parseRetryAfterMs(res.headers?.get?.('retry-after'), params.nowMs);
     if (res.status === 429) {
       diagnostics.rateLimitedCount += 1;
       hooks.recordRateLimit(params.apiKey, text);
@@ -106,5 +117,8 @@ export async function executeGeminiJsonPost(
     throw err;
   } finally {
     clearTimeout(timer);
+    if (params.signal) {
+      params.signal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }

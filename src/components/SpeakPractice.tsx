@@ -20,6 +20,9 @@ import {
   PronunciationAttemptRecord,
 } from '../database/pronunciationRepo';
 import { formatDateTime, useTranslation } from '../i18n';
+import { CloudAudioDisclosureModal } from './CloudAudioDisclosureModal';
+import { useCloudAudioDisclosure } from '../hooks/useCloudAudioDisclosure';
+import { sanitizeErrorForLog } from '../services/diagnostics';
 
 interface SpeakPracticeProps {
   vocabId?: string;
@@ -31,6 +34,12 @@ interface SpeakPracticeProps {
 
 export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, onClose }: SpeakPracticeProps) {
   const { appLanguage, t } = useTranslation();
+  const {
+    ensureCloudAudioDisclosure,
+    disclosureVisible,
+    acceptDisclosure,
+    cancelDisclosure,
+  } = useCloudAudioDisclosure();
   const [isProcessing, setIsProcessing] = useState(false);
   const [result, setResult] = useState<SimilarityResult | null>(null);
   const [radarResult, setRadarResult] = useState<PronunciationRadarResult | null>(null);
@@ -70,7 +79,7 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
         });
         await loadAttempts();
       } catch (err) {
-        console.warn('[SpeakPractice] Non-blocking pronunciation history save warning:', err);
+        console.warn('[SpeakPractice] Non-blocking pronunciation history save warning:', sanitizeErrorForLog(err));
       }
     },
     [vocabId, targetSentence, loadAttempts]
@@ -234,6 +243,7 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
     if (isProcessing) return;
 
     if (!isRecording) {
+      if (!(await ensureCloudAudioDisclosure())) return;
       setErrorMessage(null);
       setResult(null);
       setRadarResult(null); // Luôn reset kết quả radar cũ khi bắt đầu đọc mới
@@ -250,6 +260,7 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
   }, [
     isProcessing,
     isRecording,
+    ensureCloudAudioDisclosure,
     startRecording,
     lastError,
     t,
@@ -541,6 +552,11 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
           </Pressable>
         )}
       </View>
+      <CloudAudioDisclosureModal
+        visible={disclosureVisible}
+        onAccept={acceptDisclosure}
+        onCancel={cancelDisclosure}
+      />
     </View>
   );
 }

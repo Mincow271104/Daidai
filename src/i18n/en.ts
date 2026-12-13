@@ -126,6 +126,15 @@ export const en: DeepStringRecord<typeof vi> = {
     diagCopy: 'Copy Report',
     diagCopied: 'Copied sanitized diagnostic report.',
     diagEmpty: 'No diagnostic events in the current session.',
+    cloudAudioPrivacyTitle: 'Cloud Audio Privacy & Gemini API Notice',
+    cloudAudioPrivacyBody: 'When you record voice input, audio is uploaded to Google Gemini Cloud using your personal API key for transcription/translation.\n\n• Unpaid Gemini API quota: Google may use submitted content and responses to improve products and human reviewers may process it. Do not submit sensitive, confidential, or personal voice recordings.\n• Paid Gemini API (active Cloud Billing): prompts/audio are not used to improve Google products, though limited safety/policy logging may occur.\n• DaiDai cannot automatically verify whether your API key uses Unpaid or Paid billing.',
+    cloudAudioPrivacyNote: 'Do not record sensitive, confidential, or third-party speech without permission.',
+    cloudAudioPrivacyLink: 'Read Google Gemini API Terms',
+    cloudAudioDisclosureModalTitle: 'Cloud Voice Processing Notice',
+    cloudAudioDisclosureAccept: 'I Understand & Continue',
+    cloudAudioDisclosureCancel: 'Not Now',
+    cloudAudioDisclosureAcceptedBadge: 'Disclosed (tap to review)',
+    cloudAudioDisclosurePendingBadge: 'Shown before first voice upload',
   },
   catalogs: {
     fields: {
@@ -280,6 +289,7 @@ export const en: DeepStringRecord<typeof vi> = {
     apiQuota429NoRetry: 'Gemini quota reached (429). Please wait or check API Key Settings (⚙️).',
     apiModelsBusy: 'Gemini models are currently busy or temporarily unavailable. Please try again in a few minutes.',
     apiNetworkTimeout: 'Connection to Gemini was interrupted or timed out.',
+    apiDeadlineExceeded: 'Voice or AI request exceeded the end-to-end time limit. Please check your network and try again.',
     apiInvalidResponse: 'Gemini returned an unexpected response format.',
     apiSecureStoreError: 'Unable to access secure API Key storage ({{detail}}). No insecure fallback key will be used.',
     apiMissingKeyDirect: 'No Gemini API Key added yet. Tap Settings (⚙️) at the top to add your personal API Key (BYOK).',

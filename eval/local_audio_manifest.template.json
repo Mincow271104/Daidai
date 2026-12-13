@@ -1,0 +1,4 @@
+{
+  "description": "Template for local consented human audio A/B evaluation manifest. Copy to eval/local_audio_manifest.json (gitignored) and add local audio recordings.",
+  "samples": []
+}
