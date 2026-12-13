@@ -2,6 +2,7 @@
 
 - **Hardening Code Branch & Commit SHA:** `fix/bilingual-b3-final-hardening` @ [`d27d47ad9cecb9d8209dff7cab937058d4866849`](https://github.com/Mincow271104/Daidai/commit/d27d47ad9cecb9d8209dff7cab937058d4866849)
 - **GitHub Actions CI Run:** [`49082709519`](https://github.com/Mincow271104/Daidai/actions/runs/49082709519) (`completed / success`)
+- **Stage B4 Execution & Device Checklist:** [B4_BILINGUAL_REGRESSION_AND_NATIVE_VALIDATION_REPORT.md](./B4_BILINGUAL_REGRESSION_AND_NATIVE_VALIDATION_REPORT.md), [B4_PRODUCT_OWNER_DEVICE_QA_CHECKLIST.md](./B4_PRODUCT_OWNER_DEVICE_QA_CHECKLIST.md) *(manual screenshot captures below remain `PENDING PO DEVICE ACTION` until supplied by the Product Owner)*
 
 ---
 
