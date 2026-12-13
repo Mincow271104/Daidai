@@ -5,7 +5,7 @@ This directory stores the academic development evidence, architecture blueprint,
 ## Repository Branching Model
 
 - **Application Code Branches:** Feature branches such as `feature/package-1-app-foundation` contain the verified source code for each implementation package.
-- **Evidence Branch (`docs/daidai-development-evidence`):** Dedicated to documentation, prompts, reports, test logs, and submission traceability. It does not modify or replace the application source code.
+- **Evidence Branches (`docs/daidai-development-evidence` & `docs/bilingual-readiness-audit`):** Dedicated to documentation, prompts, reports, test logs, and submission traceability across core Packages 1–5 and Bilingual B1–B3 workstreams. They do not modify or replace the application source code.
 
 ## Directory Structure
 
@@ -17,4 +17,5 @@ This directory stores the academic development evidence, architecture blueprint,
 - `testing/` — Per-package verification and test execution reports.
 - `screenshots/` — Real application and AI prompt/result screenshots captured per package (no synthetic placeholders).
 - `decisions/` — Key architectural decisions approved by the project owner and advisor.
-- `final-submission/` — Central traceability index (`Project_Evidence_Index.md`).
+- `bilingual-audit/` — Bilingual (`vi` + `en`) audit, architecture decisions, implementation/test reports, and hardening records (`B1`, `B2`, `B3`, and `B3 Final Hardening`).
+- `final-submission/` — Central traceability index (`Project_Evidence_Index.md`) and English presentation evidence plan (`ENGLISH_PRESENTATION_EVIDENCE_PLAN.md`).

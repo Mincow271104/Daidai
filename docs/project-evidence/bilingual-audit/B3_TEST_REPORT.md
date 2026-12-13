@@ -1,9 +1,9 @@
 # DaiDai 2.0 — Package B3 Test & Verification Report
 
-- **Code Branch & Commit SHA:** `feature/bilingual-b3-ai-localization` @ [`6259b61437356c16d62c4fc4da9789fe077d6bb8`](https://github.com/Mincow271104/Daidai/commit/6259b61437356c16d62c4fc4da9789fe077d6bb8)
+- **Initial Code Branch & Commit SHA:** `feature/bilingual-b3-ai-localization` @ [`6259b61437356c16d62c4fc4da9789fe077d6bb8`](https://github.com/Mincow271104/Daidai/commit/6259b61437356c16d62c4fc4da9789fe077d6bb8) *(CI [`49078767260`](https://github.com/Mincow271104/Daidai/actions/runs/49078767260) `completed / success`)*
+- **Final Hardening Branch & Commit SHA:** `fix/bilingual-b3-final-hardening` @ [`d27d47ad9cecb9d8209dff7cab937058d4866849`](https://github.com/Mincow271104/Daidai/commit/d27d47ad9cecb9d8209dff7cab937058d4866849) *(CI [`49082709519`](https://github.com/Mincow271104/Daidai/actions/runs/49082709519) `completed / success`; detailed hardening report in [B3_FINAL_HARDENING_TEST_REPORT.md](./B3_FINAL_HARDENING_TEST_REPORT.md))*
 - **Base B2 Hardening Commit SHA:** `fix/bilingual-b2-final-hardening` @ [`3969932ba18c9badd497e24bd10942c8ce3bcc3e`](https://github.com/Mincow271104/Daidai/commit/3969932ba18c9badd497e24bd10942c8ce3bcc3e)
-- **GitHub Actions CI Run:** [`49078767260`](https://github.com/Mincow271104/Daidai/actions/runs/49078767260) (`completed / success`)
-- **Verification Scope:** Mocked Gemini/GPU transport unit & integration suites, TypeScript compilation, Expo SDK 57 health/manifest checks, Python GPU suites, whitespace/secret hygiene, and Ubuntu CI. No live Gemini API calls (`run-ai-eval.ts --live`), no native iOS/Android builds, and no physical-device QA were executed in Package B3.
+- **Verification Scope:** Mocked Gemini/GPU transport unit & integration suites (plus in-memory `node:sqlite` v3 fixtures), TypeScript compilation, Expo SDK 57 health/manifest checks, Python GPU suites, whitespace/secret hygiene, and Ubuntu CI. No live Gemini API calls (`run-ai-eval.ts --live`), no native iOS/Android builds, and no physical-device QA were executed.
 
 ---
 
@@ -29,7 +29,15 @@
 
 ---
 
-## 2. Explicit Boundaries (`NOT EXECUTED`)
+## 2. Final Hardening Verification (`fix/bilingual-b3-final-hardening` @ `d27d47a`)
+
+Post-review H1 & H2 hardening (`d27d47ad9cecb9d8209dff7cab937058d4866849`) passed all local verification commands and Ubuntu CI Run [`49082709519`](https://github.com/Mincow271104/Daidai/actions/runs/49082709519) (`completed / success` across all workflow steps):
+- `node --test tests/bilingual_b3_final_hardening_test.mjs`: **`5/5` PASS** (`H1-01`, `H1-02`, `H1-03`, `H2-01`, `H2-02`)
+- Full regression (`bilingual_b3_ai_localization_test` `8/8`, `bilingual_b2_final_hardening_test` `5/5`, `bilingual_b2_ui_test` `9/9`, `bilingual_b1_foundation_test` `7/7`, `npm test`, `npx tsc --noEmit` `0` errors, Python `test_gpu_auth.py` `7/7` + `test_gpu_server_concurrency.py` `4/4`, `npx expo-doctor` `21/21`, `npx expo config --type public`, `git diff --check`, secret scan): **ALL PASS** (see [B3_FINAL_HARDENING_TEST_REPORT.md](./B3_FINAL_HARDENING_TEST_REPORT.md)).
+
+---
+
+## 3. Explicit Boundaries (`NOT EXECUTED`)
 
 - **Live Gemini Integration (`run-ai-eval.ts --live`):** Not executed in B3; deferred to B4 PO live smoke validation.
 - **Native Builds & Physical Device QA (B4):** `build-ios.yml`, Android EAS `preview` APK, and narrow-screen iPhone/Android walkthroughs are deferred to B4.

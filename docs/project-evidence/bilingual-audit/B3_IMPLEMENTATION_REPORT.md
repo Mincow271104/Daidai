@@ -1,8 +1,9 @@
 # DaiDai 2.0 — Package B3 Implementation Report
 
 - **Code Branch & Commit SHA:** `feature/bilingual-b3-ai-localization` @ [`6259b61437356c16d62c4fc4da9789fe077d6bb8`](https://github.com/Mincow271104/Daidai/commit/6259b61437356c16d62c4fc4da9789fe077d6bb8)
+- **Final Hardening Commit SHA:** `fix/bilingual-b3-final-hardening` @ [`d27d47ad9cecb9d8209dff7cab937058d4866849`](https://github.com/Mincow271104/Daidai/commit/d27d47ad9cecb9d8209dff7cab937058d4866849) *(see [B3_FINAL_HARDENING_IMPLEMENTATION_REPORT.md](./B3_FINAL_HARDENING_IMPLEMENTATION_REPORT.md))*
 - **Base B2 Hardening Commit SHA:** `fix/bilingual-b2-final-hardening` @ [`3969932ba18c9badd497e24bd10942c8ce3bcc3e`](https://github.com/Mincow271104/Daidai/commit/3969932ba18c9badd497e24bd10942c8ce3bcc3e)
-- **Status:** **IMPLEMENTED & AUTOMATED-VERIFIED (PENDING PO REVIEW / BEFORE B4)** *(No live Gemini API calls, no SQLite schema/backup migration changes, and no native builds/physical-device QA were executed in Package B3.)*
+- **Status:** **IMPLEMENTED, CI-VERIFIED & CODE-REVIEW HARDENED (`H1` & `H2` ACCEPTED @ `d27d47a`) — B4 DEFERRED** *(No live Gemini API calls, no SQLite schema/backup migration changes, and no native builds/physical-device QA were executed in Package B3 or B3 Final Hardening.)*
 
 ---
 
@@ -62,7 +63,11 @@ See [B3_AI_WORKFLOW_TRACEABILITY_MATRIX.md](./B3_AI_WORKFLOW_TRACEABILITY_MATRIX
 
 ---
 
-## 5. Known Limitations & Scope Exclusions
+## 5. Follow-Up Review Hardening (`fix/bilingual-b3-final-hardening` @ `d27d47a`) & Known Limitations
 
-- **Historical `vocabulary` Rows in `'en'` Mode:** Existing rows persisted with only `vocabulary.vi` and `original_term` equal to `tw_traditional` (or Vietnamese text) have no dedicated `en` glossary column under `PRAGMA user_version = 3`. B3 refuses to synthesize or overwrite `vocabulary.vi` with English; those items safely use `'listen_to_tw'` or `'self_check'` quizzes in English mode until a future approved schema/migration adds durable English glosses.
+Following independent Phase A code review of `6259b61`, follow-up hardening commit [`d27d47ad9cecb9d8209dff7cab937058d4866849`](https://github.com/Mincow271104/Daidai/commit/d27d47ad9cecb9d8209dff7cab937058d4866849) (CI Run [`49082709519`](https://github.com/Mincow271104/Daidai/actions/runs/49082709519) `completed / success`) resolved two data-quality edge cases without schema migration (`PRAGMA user_version = 3`):
+- **H1 — Local-First Word Context Safety:** Added `getTrustedLocalEnglishGloss()` (`src/services/offlineQuiz.ts`) and `resolveWordContextDisplay()` (`src/utils/wordContextUi.ts`, wired into `WordContextModal.tsx`) so English mode never falls back to `localVocab.vi`, CJK, Pinyin, or unverified `original_term` values, instead showing `components.wordContextLegacyNoEnglish` while preserving target Chinese, Pinyin, and manual `Deep AI Analysis`.
+- **H2 — Unaccented Vietnamese Quiz Filtering:** Hardened `isUsableEnglishPrompt()` via `normalizeLatinForComparison()` (`NFC` + `NFD` combining marks + `đ`/`Đ -> d` + case/punctuation/whitespace normalization + accented `.vi` clauses) so unaccented Vietnamese (`"Xin chao"`/`"Xin chào"`, `"Duong pho"`/`"Đường phố"`) is rejected conservatively without rejecting valid short English words (`Go`, `Tea`, `Can`, `Ban`, `IT`).
+
+- **Historical `vocabulary` Rows in `'en'` Mode:** Existing rows persisted with only `vocabulary.vi` and `original_term` equal to `tw_traditional` or Vietnamese text have no dedicated `en` glossary column under `PRAGMA user_version = 3`. B3 + H1/H2 refuse to synthesize or overwrite `vocabulary.vi` with English; those items safely use `'listen_to_tw'` or `'self_check'` quizzes and display an explicit unavailable notice locally until a future approved schema/migration adds durable English glosses.
 - **Deferred to B4:** Live Gemini verification, native Android APK / iOS IPA builds, and physical-device / narrow-screen QA.
