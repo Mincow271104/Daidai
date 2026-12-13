@@ -1,10 +1,12 @@
 # DaiDai 2.0 — AI Prompt & Structured Contract Inventory
 
-Complete audit of every AI prompt source, template builder, JSON schema, and parser dependency in `fix/gemini-model-fallback` (`b8b2c6cba5d9619d24b35122bb2bc4ad6f619a1a`). Under PO **Option A**, every workflow separates:
-1. **Instruction / Explanation Language:** follows `App Language` (`vi` or `en`).
+Source-verified inventory of every AI prompt source, template builder, JSON schema, and parser dependency, originally audited in `fix/gemini-model-fallback` (`b8b2c6cba5d9619d24b35122bb2bc4ad6f619a1a`) and **implemented/reconciled in Package B3 (`feature/bilingual-b3-ai-localization` @ [`6259b61437356c16d62c4fc4da9789fe077d6bb8`](https://github.com/Mincow271104/Daidai/commit/6259b61437356c16d62c4fc4da9789fe077d6bb8))**. Under PO **Option A**, every workflow separates:
+1. **Instruction / Explanation Language:** follows `App Language` (`vi` or `en`), captured at invocation time (`snapshotLang()`).
 2. **Target Learning Language:** always Taiwanese Mandarin (`zh-TW`, Traditional Chinese + Pinyin) — **unchanged by `App Language`**.
 3. **User Input Language:** Vietnamese, English, or Chinese preserved/interpreted dynamically.
-4. **Structured Output Fields:** strictly divided between `zh-TW`/Pinyin fields vs. localized meaning/explanation fields.
+4. **Structured Output Fields:** strictly divided between `zh-TW`/Pinyin fields vs. localized meaning/explanation fields (`vi` SQLite columns untouched).
+
+> **B3 Reconciliation Note:** Direct `callGemini` invocation sites in `src/services/api.ts` total **17** (rather than 15 noted in Phase 1 because `sendAiChatMessage` invokes `callGemini` at 3 sites and `translateConversationTurn` at 2 sites). Prompts are centralized in `src/services/aiPrompts.ts`. See [B3_AI_WORKFLOW_TRACEABILITY_MATRIX.md](./B3_AI_WORKFLOW_TRACEABILITY_MATRIX.md) for exact line-level references and B3 contracts.
 
 ---
 
@@ -12,15 +14,17 @@ Complete audit of every AI prompt source, template builder, JSON schema, and par
 
 | Symbol & Location | Invoking Features | Source Type & Current Language | Bilingual (`vi` / `en`) Strategy & Risks |
 |---|---|---|---|
-| `SYSTEM_INSTRUCTION` (`src/services/api.ts:666-673`) | Default system prompt for `callGemini` when `customSystem` omitted | Static string in Vietnamese (`vi` role + 5 core rules on Traditional Chinese, code-switching, Pinyin, epistemic humility, JSON-only) | Select `vi` vs `en` variant by `appLanguage`; rules themselves govern `zh-TW` quality identically in both locales |
-| `CHINESE_SPEECH_SYSTEM_INSTRUCTION` (`src/services/api.ts:675-682`) | Chinese audio STT fallback (`processAudio`, `transcribeSpeech` for `zh`) | Static English instruction (`You are a strict Taiwanese Mandarin... ZERO VIETNAMESE WORDS ALLOWED`) | **Keep English/invariant.** Even when `appLanguage` is `vi` or `en`, rule #4 prevents cross-language STT translation into user's native language |
-| `conversationContext.ts` (`L105-L138`) | `translateInstantFirstPass`, `translateConversationTurn` | Dynamic Vietnamese builder (`'Người dùng'`, `'Đối tác Đài Loan'`, `'NGỮ CẢNH HỘI THOẠI...'`, `'SẮC THÁI XƯNG HÔ...'`) | Build in `vi` or `en` matching prompt; keep `zh-TW` examples (`你`, `您`) invariant |
+| `getDefaultSystemInstruction(lang)` (`src/services/aiPrompts.ts:16`, used in `api.ts`) | Default system prompt for `callGemini` when `customSystem` omitted | **B3 Implemented** (`'vi'` / `'en'`) | Selects `vi` vs `en` by `requestLang`; rules governing `zh-TW`, code-switching, Pinyin, epistemic humility, JSON-only stay identical |
+| `CHINESE_SPEECH_SYSTEM_INSTRUCTION` (`src/services/aiPrompts.ts:43`) | Chinese audio STT fallback (`processAudio`, `transcribeSpeech` for `zh`) | **Kept Invariant** (English rule set) | Even when `appLanguage` is `vi` or `en`, rule #4 prevents cross-language STT translation into user's native language |
+| `conversationContext.ts` (`L122-175`) | `translateInstantFirstPass`, `translateConversationTurn` | **B3 Implemented** (`'vi'` / `'en'`) | `buildContextPromptSection(turns, lang)` & `buildRegisterPromptSection(register, lang)` render `'vi'` or `'en'` headers; `zh-TW` examples (`你`, `您`) stay invariant |
 | `server/gpu_server.py` `FIELD_PROMPTS` (`L164-L205`) | Local Faster-Whisper `initial_prompt` | Bilingual/Chinese domain keyword list | **Language-neutral / keep invariant** (pure keyword hints for Whisper accuracy) |
 | `cloudflare-worker/src/index.ts` `SYSTEM_INSTRUCTION` (`L49-L71`) | Dormant Cloudflare Worker (`/analyze`, `/process-audio`) | Static Vietnamese | **Dormant prototype**; unused by BYOK mobile client |
 
 ---
 
-## 2. Per-Workflow AI Prompt & Schema Audit (All 15 `callGemini` Sites)
+## 2. Per-Workflow AI Prompt & Schema Audit (17 Verified `callGemini` Sites — Phase 1 Baseline + B3 Status)
+
+> **Phase 1 Audit Baseline Preserved Below;** all 17 direct `callGemini` sites + indirect workflows (`generateSituationalPhrases`, `generateSentenceQuests`, `offlineQuiz.ts`) are **IMPLEMENTED & VERIFIED in B3 (`6259b61`)** per [B3_AI_WORKFLOW_TRACEABILITY_MATRIX.md](./B3_AI_WORKFLOW_TRACEABILITY_MATRIX.md).
 
 ### 2.1 `transcribeSpeech()` — `src/services/api.ts:1322-1449`
 - **Invokers:** `HomeScreen`, `VoiceButton` / recording helpers, `AiChatScreen` voice input, `NativeFeedbackModal`.

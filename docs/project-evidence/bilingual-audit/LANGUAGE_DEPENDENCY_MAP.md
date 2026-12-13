@@ -2,6 +2,8 @@
 
 Cross-layer dependency trace showing how language currently flows (or is implicitly coupled to Vietnamese) across UI, state, AI pipelines, persistence, notifications, formatting, and backends in `fix/gemini-model-fallback` (`b8b2c6cba5d9619d24b35122bb2bc4ad6f619a1a`).
 
+> **Stage B3 Implementation Note (`feature/bilingual-b3-ai-localization` @ `6259b61`):** Couplings #1 (`ai_cache` key isolation -> `b3:v1:<lang>:*`), #2 (`aiChatUi.ts` `resolvePhraseRole()` EN+VI indicators), #3 (invocation-time `snapshotLang()` / `requestLang` passed through Pass 1 -> Pass 2), #4 (`api.ts` `taggedError()` localized messages + preserved `API Key` alert trigger), and #6 (English-safe quiz routing in `offlineQuiz.ts` / `generateQuests` / `generateSentenceQuests` / `QuestCard.tsx` without mutating legacy `vocabulary.vi`) have been **resolved and automated-verified in Package B3**. Sections below preserve the original Phase 1 discovery map for architectural traceability alongside [B3_IMPLEMENTATION_REPORT.md](./B3_IMPLEMENTATION_REPORT.md) and [B3_CACHE_LOCALIZATION_MATRIX.md](./B3_CACHE_LOCALIZATION_MATRIX.md).
+
 ---
 
 ## 1. End-to-End Flow Trace & Language Coupling Points

@@ -46,4 +46,8 @@ Verification plan designed for future implementation stages (B1–B4). **No test
 ## B2 Automated Execution Status (`776a167` + Final Hardening `3969932`)
 
 - **Executed & Passed:** `tests/bilingual_b2_ui_test.mjs` (`9/9` PASS), `tests/bilingual_b2_final_hardening_test.mjs` (`5/5` PASS covering `H1.1`–`H1.3` real `syncAllSmartNotificationsDetailed` partial/total failure + non-stale alert language, `H2` `CFBundleAllowMixedLocalizations: true`, and `H3` timestamp `0` contract), plus `tests/bilingual_b1_foundation_test.mjs` (`7/7`), `npm test` (all suites), Python GPU suites (`7/7`, `4/4`), `tsc`, `expo-doctor` (`21/21`), and `expo config --type public`.
-- **Planned / Deferred:** B3 AI prompt/cache tests (`BL-05`–`BL-07` AI mock workflows) and B4 physical-device QA remain unexecuted.
+
+## B3 Automated Execution Status (`feature/bilingual-b3-ai-localization` @ `6259b61`)
+
+- **Executed & Passed (`B3_TEST_REPORT.md`):** `tests/bilingual_b3_ai_localization_test.mjs` (`8/8` PASS covering `B3-01`–`B3-08`: all 17 `callGemini` prompt invocations in `vi`/`en` + invariant `zh-TW`/`Pinyin`, zero mutation of `vocabulary.vi` & `PRAGMA user_version = 3`, strict `b3:v1:<lang>:` `ai_cache` isolation + neutral `topic_clf:*`, dual-locale `resolvePhraseRole()` + `getOptionExplanation()` dialogue safety, Pass 1->Pass 2 mid-flight locale race isolation, English-safe quizzes & FSRS rating preservation, and localized API errors keeping `API Key` alert & 429 retry rules intact), plus full `npm test`, `npm run test:sit:01`, `npm run test:sit:06`, Python GPU suites (`7/7`, `4/4`), `tsc`, `expo-doctor` (`21/21`), `expo config --type public`, `expo install --check`, and secret/diff hygiene.
+- **Planned / Deferred (B4):** Live Gemini API calls (`run-ai-eval.ts --live`), native IPA/APK builds, and physical-device QA remain unexecuted.

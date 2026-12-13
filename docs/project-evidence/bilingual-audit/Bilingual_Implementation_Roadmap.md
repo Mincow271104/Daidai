@@ -1,14 +1,14 @@
-# DaiDai 2.0 — Bilingual Implementation Roadmap *(Planned — Awaiting B1 Authorization)*
+# DaiDai 2.0 — Bilingual Implementation Roadmap
 
-> **Status:** **Stages B1, B2 & B2 Final Hardening IMPLEMENTED & AUTOMATED-VERIFIED** (`fix/bilingual-b2-final-hardening` @ `3969932` over `776a167`); **B3–B4 remain PLANNED / DEFERRED** awaiting PO authorization.
+> **Status:** **Stages B1, B2 (+ Final Hardening), and B3 IMPLEMENTED & AUTOMATED-VERIFIED** (`feature/bilingual-b3-ai-localization` @ `6259b61` over `fix/bilingual-b2-final-hardening` @ `3969932`); **Stage B4 remains PLANNED / DEFERRED** awaiting PO review and authorization.
 
-1. **Stage B1 — Localization Foundation, Persistence, Settings & iOS Locales *(Foundation Implemented; Settings UI & iOS `app.json` Locales Delivered in B2)*:**
+1. **Stage B1 — Localization Foundation, Persistence, Settings & iOS Locales *(Implemented & Automated-Verified @ `44bc782`)*:**
    - Implemented `src/i18n/{types,locale}.ts`, `src/store/localeStore.ts`, isolated Option D startup hydration (`src/utils/appBootstrap.ts` + `App.tsx`), `backupService.ts` `app_language` allowlist + concurrent awaited post-restore sync & user-visible fallback status (`src/utils/backupRestoreFlow.ts`, `AnalyticsBackupModal.tsx`, `QuestScreen.tsx`), and `tests/bilingual_b1_foundation_test.mjs` (`7/7` PASS).
-2. **Stage B2 — Complete UI and Content-Catalog Localization *(Implemented & Automated-Verified @ `776a167`)*:**
-   - Implemented typed `vi`/`en` dictionaries (`src/i18n/{vi,en,index,runtime,format}.ts`), App Language selector (`ApiKeySettingsModal.tsx` + `localeSettingsFlow.ts`), all 6 tabs, 6 screens, 16 components, static catalogs (`fields.ts`, `topics.ts`, `phrases.ts`, `scenarios.ts`), UI services/notifications (`notifications.ts`, `quotaTracker.ts`, `backupService.ts`, `network.ts`, `useRecorder.ts`, `analyticsRepo.ts`, `similarity.ts`, `dialogueSummary.ts`), iOS `app.json` `locales`, and `tests/bilingual_b2_ui_test.mjs` (`9/9` PASS + full `npm test` + Python GPU suites + `tsc` + `expo-doctor` `21/21`).
+2. **Stage B2 — Complete UI and Content-Catalog Localization *(Implemented & Automated-Verified @ `776a167` + Hardened @ `3969932`)*:**
+   - Implemented typed `vi`/`en` dictionaries (`src/i18n/{vi,en,index,runtime,format}.ts`), App Language selector (`ApiKeySettingsModal.tsx` + `localeSettingsFlow.ts`), all 6 tabs, 6 screens, 16 components, static catalogs (`fields.ts`, `topics.ts`, `phrases.ts`, `scenarios.ts`), UI services/notifications (`notifications.ts`, `quotaTracker.ts`, `backupService.ts`, `network.ts`, `useRecorder.ts`, `analyticsRepo.ts`, `similarity.ts`, `dialogueSummary.ts`), iOS `app.json` `locales` + `CFBundleAllowMixedLocalizations`, and verified via `tests/bilingual_b2_ui_test.mjs` (`9/9`) & `tests/bilingual_b2_final_hardening_test.mjs` (`5/5`).
    - *Deferred to B4:* Physical-device walkthrough & narrow-screen visual layout QA.
-3. **Stage B3 — AI Prompts, Output Contracts, Cache & Concurrency:**
-   - Wire `appLanguage` across all 15 `callGemini` workflows (`api.ts`, `conversationContext.ts`), fix `resolvePhraseRole()` (`aiChatUi.ts`) for English, isolate `ai_cache` keys by locale, and enforce invocation-time locale snapshots across multi-step/Pass 1 -> Pass 2 flows.
-   - *Gate:* `BL-05`–`BL-07` mocked tests for both `vi` and `en` + `zh-TW` invariant verification.
-4. **Stage B4 — Bilingual Regression, Native Builds & PO Device Verification:**
-   - Run full `npm test` + bilingual suite, build Android APK & iOS IPA, verify `InfoPlist.strings` and physical-device switching / UI wrapping / cold restart / backup restore.
+3. **Stage B3 — AI Prompts, Output Contracts, Cache & Concurrency *(Implemented & Automated-Verified @ `6259b61`)*:**
+   - Centralized bilingual prompts (`src/services/aiPrompts.ts`) across all 17 `callGemini` sites + indirect/quiz helpers (`api.ts`, `conversationContext.ts`), enforced invocation-time `requestLang` snapshots across Pass 1 -> Pass 2 flows, isolated `ai_cache` via `b3:v1:<lang>:*` (keeping `topic_clf:*` neutral), fixed `resolvePhraseRole()` (`aiChatUi.ts`) & dialogue summaries (`dialogueSummary.ts`) for English, guarded English quizzes against `.vi` leakage (`offlineQuiz.ts`, `QuestCard.tsx`), and localized API errors while keeping `zh-TW`, Pinyin, and legacy `vocabulary.vi` untouched.
+   - *Gate:* `tests/bilingual_b3_ai_localization_test.mjs` (`B3-01`–`B3-08`, `8/8` PASS) + full `npm test` + Python GPU + Ubuntu CI.
+4. **Stage B4 — Bilingual Regression, Native Builds & PO Device Verification *(Planned / Deferred)*:**
+   - Run full `npm test` + bilingual suite, optional live Gemini smoke checks, build Android APK & iOS IPA, verify `InfoPlist.strings`, and perform physical-device switching / UI wrapping / cold restart / backup restore QA.
