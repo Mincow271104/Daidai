@@ -1,0 +1,4 @@
+# DaiDai 2.0 — AI Assistance & Student Contribution Disclosure (Corrections Pass)
+
+- **Product Owner / Student Decisions:** Set Cloud-only direction, rejected local inference, mandated accuracy-first One-Call promotion gate (`audio_one_call_enabled = '0'`), mandated privacy-by-allowlist and zero fabricated human audio, and retains ownership of Google Terms clarification, consented corpus recording, physical-device QA, and final course presentation.
+- **AI Coding Assistant Contribution:** Performed source audit of `fc11800`, implemented strict allowlist diagnostics, benchmark validators/reference metrics/cache isolation, versioned disclosure controller, deadline/session-switch cancellation hardening, automated mocked/sentinel tests, and structured academic evidence documentation on `0bf3b16`.
