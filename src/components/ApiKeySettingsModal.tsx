@@ -230,7 +230,7 @@ export function ApiKeySettingsModal({
       const validNewKeys: string[] = [];
 
       for (const token of tokens) {
-        const checkResult = await testGeminiApiKey(token);
+        const checkResult = await testGeminiApiKey(token, appLanguage);
         if (!checkResult.valid) {
           Alert.alert(
             t('settings.keyNotWorkingTitle'),
@@ -280,7 +280,7 @@ export function ApiKeySettingsModal({
     }));
     Haptics.selectionAsync();
 
-    const result = await testGeminiApiKey(keyToTest);
+    const result = await testGeminiApiKey(keyToTest, appLanguage);
 
     setKeyValidationMap((prev) => ({
       ...prev,

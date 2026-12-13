@@ -34,6 +34,7 @@ import { getFieldLabel } from '../constants/fields';
 import { getTopicLabel } from '../constants/topics';
 import { VocabularyItem, AIQuest } from '../types';
 import { useTranslation } from '../i18n';
+import { getRuntimeAppLanguage } from '../i18n/runtime';
 
 interface QuestSession {
   vocab: VocabularyItem;
@@ -100,6 +101,7 @@ export function QuestScreen() {
 
   const loadQuestSession = useCallback(
     async (forceOld: boolean = false) => {
+      const requestLang = getRuntimeAppLanguage();
       setStatus('loading');
       setError(null);
       setMascotState('processing', getRandomPhrase('processing', appLanguage));
@@ -136,7 +138,8 @@ export function QuestScreen() {
           vocabs,
           allWords,
           field,
-          updateVocabularyDistractors
+          updateVocabularyDistractors,
+          requestLang
         );
 
         setSessions(vocabs.map((vocab, i) => ({ vocab, quest: quests[i] })));
@@ -171,6 +174,7 @@ export function QuestScreen() {
 
   const startTopicPractice = useCallback(
     async (topic: string) => {
+      const requestLang = getRuntimeAppLanguage();
       setIsQuizActive(true);
       setStatus('loading');
       setError(null);
@@ -194,7 +198,8 @@ export function QuestScreen() {
           vocabs,
           allWords,
           field,
-          updateVocabularyDistractors
+          updateVocabularyDistractors,
+          requestLang
         );
         setSessions(vocabs.map((vocab, i) => ({ vocab, quest: quests[i] })));
         setCurrentIndex(0);

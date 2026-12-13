@@ -95,9 +95,12 @@ export interface WordContextExplanation {
   vi_in_context: string;
   en_in_context: string;
   general_meaning: string;
+  general_meaning_vi?: string;
+  general_meaning_en?: string;
   example_tw?: string;
   example_pinyin?: string;
   example_vi?: string;
+  example_en?: string;
   is_local?: boolean;
 }
 
@@ -139,6 +142,7 @@ export interface ChunkAnalysisItem {
   tw: string;
   pinyin: string;
   vi: string;
+  en?: string;
 }
 
 export interface DialogueOption {
@@ -147,6 +151,7 @@ export interface DialogueOption {
   vi: string;
   en: string;
   explanation?: string;
+  explanation_en?: string;
 }
 
 export interface DialogueTurnResponse {

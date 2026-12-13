@@ -20,6 +20,7 @@ import { useVocabularyStore } from '../store/vocabularyStore';
 import { FIELDS, getField, getFieldLabel, Field } from '../constants/fields';
 import { suggestTerms } from '../services/api';
 import { useTranslation } from '../i18n';
+import { getRuntimeAppLanguage } from '../i18n/runtime';
 import {
   insertVocabulary,
   termExists,
@@ -99,12 +100,13 @@ export function FieldScreen() {
 
   const loadSuggestions = useCallback(async (fieldKey: string) => {
     if (isLoadingRef.current) return;
+    const requestLang = getRuntimeAppLanguage();
     const online = await ensureOnline(t('field.suggestFeature'));
     if (!online) return;
     isLoadingRef.current = true;
     setLoading(true);
     try {
-      const fObj = getField(fieldKey, customFields, appLanguage);
+      const fObj = getField(fieldKey, customFields, requestLang);
 
       // 1. Lấy toàn bộ từ vựng đã lưu trong kho từ SQLite
       const savedItems = await getAllVocabulary();
@@ -129,7 +131,7 @@ export function FieldScreen() {
       );
 
       // Lấy 14 từ để sau khi lọc loại trừ từ đã lưu & đợt trước vẫn đảm bảo đủ 8 từ mới
-      const res = await suggestTerms(fieldKey, excludeWords, 14, fObj.prompt || fObj.label);
+      const res = await suggestTerms(fieldKey, excludeWords, 14, fObj.prompt || fObj.label, requestLang);
 
       const prevBatchSet = new Set(prevBatchTermsRef.current.map((w) => normalizeTerm(w)));
       const prevBatchTwSet = new Set(prevBatchTermsRef.current.map((w) => w.trim()));

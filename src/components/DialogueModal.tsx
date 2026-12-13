@@ -15,6 +15,7 @@ import * as Haptics from 'expo-haptics';
 import { SCENARIOS, Scenario, getScenarioTitle } from '../constants/scenarios';
 import { SpeakPractice } from './SpeakPractice';
 import { useTranslation } from '../i18n';
+import { getRuntimeAppLanguage } from '../i18n/runtime';
 import {
   DialogueTurn,
   CustomScenario,
@@ -128,8 +129,9 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
         speakChinese(scenario.prebaked_turns[0].character_tw);
       } else {
         // Nếu chưa có prebaked turns, gọi sinh trọn gói 1 lần duy nhất
+        const requestLang = getRuntimeAppLanguage();
         setIsGeneratingCustom(true);
-        const turns = await generateFullDialogueScenario(scenario.prompt, scenario.topic);
+        const turns = await generateFullDialogueScenario(scenario.prompt, scenario.topic, undefined, requestLang);
         setActiveScenario(scenario);
         setHistory([]);
         setRecapSentences([]);
@@ -182,11 +184,12 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
     }
 
     const role = customRoleInput.trim();
+    const requestLang = getRuntimeAppLanguage();
     isGeneratingRef.current = true;
     setIsGeneratingCustom(true);
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      const turns = await generateFullDialogueScenario(prompt, 'custom', role || undefined);
+      const turns = await generateFullDialogueScenario(prompt, 'custom', role || undefined, requestLang);
 
       // Lưu vào SQLite để lần sau chơi offline không tốn API
       const title = prompt.length > 25 ? prompt.slice(0, 25) + '...' : prompt;
@@ -227,7 +230,7 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
     const chosen = currentTurn.options[optionIndex];
     const betterOpt = currentTurn.options[currentTurn.correct_index];
     const isCorrect = optionIndex === currentTurn.correct_index;
-    const explanation = getOptionExplanation(chosen, isCorrect, betterOpt);
+    const explanation = getOptionExplanation(chosen, isCorrect, betterOpt, appLanguage);
 
     setSelectedIndices((prev) => [...prev, optionIndex]);
     setShownExplanations((prev) => [...prev, explanation]);

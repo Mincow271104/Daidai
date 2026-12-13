@@ -17,6 +17,7 @@ import { speakChinese } from '../utils/speak';
 import { getTopic } from '../constants/topics';
 import { TopicPickerModal } from './TopicPickerModal';
 import { useTranslation } from '../i18n';
+import { getRuntimeAppLanguage } from '../i18n/runtime';
 
 interface WordContextModalProps {
   visible: boolean;
@@ -48,6 +49,7 @@ export function WordContextModal({
 
   useEffect(() => {
     if (visible && word) {
+      const requestLang = getRuntimeAppLanguage();
       setIsSaved(false);
       setError(null);
       setData(null);
@@ -55,14 +57,18 @@ export function WordContextModal({
       setSelectedTopic('other');
       setAiSuggestedTopic('other');
 
-      explainWordInContext(word, fullSentence, fieldKey)
+      explainWordInContext(word, fullSentence, fieldKey, false, requestLang)
         .then((res) => {
           setData(res);
           if (res.is_local) {
             setIsSaved(true);
           }
           // AI tự động phân tích và chọn chủ đề phù hợp nhất từ danh sách chủ đề người dùng
-          classifyTopicForContent(word + ' ' + (res?.vi_in_context || ''), fullSentence)
+          const hintMeaning =
+            requestLang === 'en'
+              ? res?.en_in_context || res?.vi_in_context || ''
+              : res?.vi_in_context || '';
+          classifyTopicForContent(word + ' ' + hintMeaning, fullSentence, requestLang)
             .then((top) => {
               if (top) {
                 setSelectedTopic(top);
@@ -84,17 +90,22 @@ export function WordContextModal({
 
   const handleDeepAnalyzeAI = async () => {
     if (!word || isDeepAnalyzingRef.current) return;
+    const requestLang = getRuntimeAppLanguage();
     isDeepAnalyzingRef.current = true;
     setIsLoading(true);
     setError(null);
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      const res = await explainWordInContext(word, fullSentence, fieldKey, true);
+      const res = await explainWordInContext(word, fullSentence, fieldKey, true, requestLang);
       setData(res);
       setIsSaved(false);
 
       // Cập nhật lại phân loại chủ đề sau khi AI phân tích sâu
-      classifyTopicForContent(word + ' ' + (res?.vi_in_context || ''), fullSentence)
+      const hintMeaning =
+        requestLang === 'en'
+          ? res?.en_in_context || res?.vi_in_context || ''
+          : res?.vi_in_context || '';
+      classifyTopicForContent(word + ' ' + hintMeaning, fullSentence, requestLang)
         .then((top) => {
           if (top) {
             setSelectedTopic(top);
@@ -122,7 +133,12 @@ export function WordContextModal({
         vi: data.vi_in_context,
         category: fieldKey || 'tra_cuu',
         context_sentence: fullSentence,
-        context_note: `Nghĩa trong câu: ${data.vi_in_context}. Nghĩa chung: ${data.general_meaning}`,
+        context_note: t('components.wordContextSavedNote', {
+          meaning: appLanguage === 'en' ? (data.en_in_context || data.vi_in_context) : data.vi_in_context,
+          general: appLanguage === 'en'
+            ? (data.general_meaning_en || data.general_meaning)
+            : (data.general_meaning_vi || data.general_meaning),
+        }),
         source: 'selection_lookup',
         scope,
         kind: 'term',
@@ -233,17 +249,32 @@ export function WordContextModal({
                       <Text style={styles.contextBadgeText}>{t('components.wordContextMeaningInSentence')}</Text>
                     </View>
                   </View>
-                  <Text style={styles.viContextText}>{data.vi_in_context}</Text>
-                  {data.en_in_context ? (
-                    <Text style={styles.enContextText}>{data.en_in_context}</Text>
-                  ) : null}
+                  {appLanguage === 'en' ? (
+                    <>
+                      <Text style={styles.viContextText}>{data.en_in_context || data.vi_in_context}</Text>
+                      {data.vi_in_context && data.vi_in_context !== data.en_in_context ? (
+                        <Text style={styles.enContextText}>{data.vi_in_context}</Text>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>
+                      <Text style={styles.viContextText}>{data.vi_in_context}</Text>
+                      {data.en_in_context ? (
+                        <Text style={styles.enContextText}>{data.en_in_context}</Text>
+                      ) : null}
+                    </>
+                  )}
                 </View>
 
                 {/* General Meaning */}
-                {data.general_meaning ? (
+                {(appLanguage === 'en' ? (data.general_meaning_en || data.general_meaning) : (data.general_meaning_vi || data.general_meaning)) ? (
                   <View style={styles.generalCard}>
                     <Text style={styles.sectionLabel}>{t('components.wordContextGeneralMeaning')}</Text>
-                    <Text style={styles.generalText}>{data.general_meaning}</Text>
+                    <Text style={styles.generalText}>
+                      {appLanguage === 'en'
+                        ? (data.general_meaning_en || data.general_meaning)
+                        : (data.general_meaning_vi || data.general_meaning)}
+                    </Text>
                   </View>
                 ) : null}
 
@@ -263,7 +294,11 @@ export function WordContextModal({
                     {data.example_pinyin ? (
                       <Text style={styles.examplePinyin}>{data.example_pinyin}</Text>
                     ) : null}
-                    {data.example_vi ? (
+                    {appLanguage === 'en' ? (
+                      data.example_en ? (
+                        <Text style={styles.exampleVi}>{data.example_en}</Text>
+                      ) : null
+                    ) : data.example_vi ? (
                       <Text style={styles.exampleVi}>{data.example_vi}</Text>
                     ) : null}
                   </View>
@@ -320,7 +355,7 @@ export function WordContextModal({
           onSelectTopic={(t) => setSelectedTopic(t)}
           onClose={() => setShowTopicPicker(false)}
           aiSuggestedTopicKey={aiSuggestedTopic}
-          title="Chọn chủ đề cho từ này"
+          title={t('components.wordContextTopicPickerTitle')}
         />
       </View>
     </Modal>

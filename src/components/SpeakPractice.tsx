@@ -123,7 +123,7 @@ export function SpeakPractice({ vocabId, targetSentence, targetPinyin, title, on
     try {
       // 2. Nhận diện nguyên văn âm thanh người dùng nói (không mớm câu mẫu, chống hallucinate 100%)
       const isShort = (typeof durationMs === 'number' && durationMs > 0 && durationMs <= 1800) || targetSentence.length <= 4;
-      const res = await transcribeSpeech(uri, 'zh', undefined, isShort ? 1000 : 3000);
+      const res = await transcribeSpeech(uri, 'zh', undefined, isShort ? 1000 : 3000, appLanguage);
 
       if (!res || !res.text || !res.text.trim()) {
         setErrorMessage(t('components.speakEmptySpeech'));

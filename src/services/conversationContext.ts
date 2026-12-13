@@ -1,4 +1,7 @@
 import { getKeyFingerprint } from '../utils/keyFingerprint';
+import { AppLanguage } from '../i18n/types';
+import { resolveAppLanguage } from '../i18n/locale';
+import { getRuntimeAppLanguage } from '../i18n/runtime';
 
 export type SpeechRegister = 'polite' | 'casual';
 
@@ -23,6 +26,10 @@ const CONTEXT_DEPENDENT_VI_PATTERNS = [
   /^(còn\s+|thế\s+còn\s+|vậy\s+còn\s+)/i,
 ];
 
+const CONTEXT_DEPENDENT_EN_PATTERNS = [
+  /^(what about|how about|and that|and this|that one|this one|same thing|how much|where|when)\b/i,
+];
+
 /**
  * Determine whether an utterance is genuinely context-dependent (ellipsis, omitted referent,
  * or follow-up pronoun) vs. a standalone complete utterance.
@@ -42,8 +49,11 @@ export function isContextDependentUtterance(text: string, _sender?: 'me' | 'part
   if (CONTEXT_DEPENDENT_VI_PATTERNS.some((re) => re.test(trimmed))) {
     return true;
   }
+  if (CONTEXT_DEPENDENT_EN_PATTERNS.some((re) => re.test(trimmed))) {
+    return true;
+  }
   const words = trimmed.split(/\s+/).filter(Boolean);
-  if (words.length <= 3 && /\b(nữa|này|đó|kia|thêm|vậy|nhé)\b/i.test(trimmed)) {
+  if (words.length <= 3 && /\b(nữa|này|đó|kia|thêm|vậy|nhé|another|more|that one|this one)\b/i.test(trimmed)) {
     return true;
   }
   return false;
@@ -96,24 +106,49 @@ export function buildInstantCacheKey(params: {
   normalizedText: string;
   register: SpeechRegister;
   contextFingerprint?: string;
+  lang?: AppLanguage;
 }): string {
+  const effLang = resolveAppLanguage(params.lang ?? getRuntimeAppLanguage());
   const reg = params.register === 'casual' ? 'casual' : 'polite';
   const ctx = params.contextFingerprint && params.contextFingerprint !== 'none'
     ? params.contextFingerprint
     : null;
   if (ctx) {
-    return `conv_ctx:${params.sender}:${params.fieldKey}:${reg}:${ctx}:${params.normalizedText}`;
+    return `b3:v1:${effLang}:conv_ctx:${params.sender}:${params.fieldKey}:${reg}:${ctx}:${params.normalizedText}`;
   }
-  return `conv_exact:${params.sender}:${params.fieldKey}:${reg}:${params.normalizedText}`;
+  return `b3:v1:${effLang}:conv_exact:${params.sender}:${params.fieldKey}:${reg}:${params.normalizedText}`;
 }
 
-export function buildContextPromptSection(turns: ContextTurnInput[]): string {
+export function buildContextPromptSection(
+  turns: ContextTurnInput[],
+  lang: AppLanguage = getRuntimeAppLanguage()
+): string {
   if (!turns || turns.length === 0) return '';
+  const effLang = resolveAppLanguage(lang);
   const lines = turns.map((t, idx) => {
-    const who = t.sender === 'me' ? 'Người dùng' : 'Đối tác Đài Loan';
-    const twPart = t.translation_tw ? ` (Phồn thể: "${t.translation_tw}")` : '';
+    const who =
+      effLang === 'en'
+        ? t.sender === 'me'
+          ? 'User'
+          : 'Taiwanese Partner'
+        : t.sender === 'me'
+          ? 'Người dùng'
+          : 'Đối tác Đài Loan';
+    const twPart =
+      t.translation_tw
+        ? effLang === 'en'
+          ? ` (Traditional Chinese: "${t.translation_tw}")`
+          : ` (Phồn thể: "${t.translation_tw}")`
+        : '';
     return `${idx + 1}. [${who}]: "${t.spoken_text}"${twPart}`;
   });
+  if (effLang === 'en') {
+    return (
+      '\nRECENT CONVERSATION CONTEXT (at most 2 turns within 5 minutes):\n' +
+      lines.join('\n') +
+      '\nONLY use this context to resolve omitted referents/pronouns (e.g., "large cup", "that one"). If the new utterance starts a different topic, DO NOT drag in the old topic.\n'
+    );
+  }
   return (
     '\nNGỮ CẢNH HỘI THOẠI GẦN NHẤT (tối đa 2 lượt trong 5 phút):\n' +
     lines.join('\n') +
@@ -121,7 +156,25 @@ export function buildContextPromptSection(turns: ContextTurnInput[]): string {
   );
 }
 
-export function buildRegisterPromptSection(register: SpeechRegister): string {
+export function buildRegisterPromptSection(
+  register: SpeechRegister,
+  lang: AppLanguage = getRuntimeAppLanguage()
+): string {
+  const effLang = resolveAppLanguage(lang);
+  if (effLang === 'en') {
+    if (register === 'casual') {
+      return (
+        '\nSPEECH REGISTER (REGISTER = CASUAL / FAMILIAR): ' +
+        'Use casual pronoun "你" and natural everyday spoken Taiwanese Mandarin for friends/close coworkers (e.g., sentence-final particles 喔, 啦, 呀, 嗎), ' +
+        'WHILE preserving 100% of factual meaning in both Vietnamese and English translations.\n'
+      );
+    }
+    return (
+      '\nSPEECH REGISTER (REGISTER = POLITE / FORMAL): ' +
+      'Use natural polite Taiwanese Mandarin register (e.g., 請問, 不好意思, 麻煩您, 您 when appropriate for strangers/customers/partners), ' +
+      'WHILE preserving 100% of factual meaning in both Vietnamese and English translations.\n'
+    );
+  }
   if (register === 'casual') {
     return (
       '\nSẮC THÁI XƯNG HÔ (REGISTER = CASUAL / THÂN MẬT): ' +

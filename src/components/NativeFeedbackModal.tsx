@@ -36,7 +36,7 @@ export function NativeFeedbackModal({
   fieldKey,
   onSaved,
 }: NativeFeedbackModalProps) {
-  const { t } = useTranslation();
+  const { appLanguage, t } = useTranslation();
   const reasons = [
     t('components.nativeFeedbackReason1'),
     t('components.nativeFeedbackReason2'),
@@ -83,7 +83,7 @@ export function NativeFeedbackModal({
           }
           setRecordedAudioUri(persistentUri);
           // Tự động chuyển giọng nói thành chữ bằng Whisper (0 token Gemini)
-          const res = await transcribeSpeech(persistentUri, 'zh', fieldKey);
+          const res = await transcribeSpeech(persistentUri, 'zh', fieldKey, undefined, appLanguage);
           if (res && res.text) {
             setNativeSample(res.text.trim());
           }

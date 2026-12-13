@@ -47,6 +47,7 @@ import { cleanChineseText } from '../utils/similarity';
 import { cleanupTransientAudioFile } from '../utils/recorderLifecycle';
 import { SpeechRegister } from '../services/conversationContext';
 import { formatRelativeSessionTime, useTranslation } from '../i18n';
+import { getRuntimeAppLanguage } from '../i18n/runtime';
 
 export function ConversationScreen() {
   const { appLanguage, t, tPlural } = useTranslation();
@@ -187,6 +188,7 @@ export function ConversationScreen() {
   // Lưu riêng thuật ngữ chuyên ngành phát hiện trong câu
   const handleSaveTerm = async (term: AITerm, msgField?: string) => {
     Haptics.selectionAsync();
+    const requestLang = getRuntimeAppLanguage();
     const termField = msgField || term.category || field;
     const key = term.original_term.toLowerCase();
     const exists = await termExists(term.original_term, 'term', term.tw_traditional, 'domain');
@@ -195,7 +197,8 @@ export function ConversationScreen() {
       try {
         termTopic = await classifyTopicForContent(
           term.tw_traditional + ' ' + (term.vi || ''),
-          term.original_term
+          term.original_term,
+          requestLang
         );
       } catch {}
 
@@ -207,7 +210,7 @@ export function ConversationScreen() {
         vi: term.vi,
         category: termField,
         context_sentence: term.original_term,
-        context_note: `Trích xuất từ hội thoại (${getField(termField).label})`,
+        context_note: t('conversation.termContextNote', { field: getField(termField, undefined, appLanguage).label }),
         scope: 'domain',
         kind: 'term',
         topic: termTopic || 'other',
@@ -260,6 +263,7 @@ export function ConversationScreen() {
     durationMs: number,
     sender: 'me' | 'partner'
   ) => {
+    const requestLang = getRuntimeAppLanguage();
     const online = await ensureOnline(t('conversation.translateFeature'));
     if (!online) return;
     setIsProcessing(true);
@@ -273,7 +277,7 @@ export function ConversationScreen() {
       // tránh ép cứng khiến Whisper bị ảo giác lặp từ hoặc sai lệch ngữ âm.
       const targetLang = undefined;
 
-      const transcribeRes = await transcribeSpeech(uri, targetLang, field, durationMs);
+      const transcribeRes = await transcribeSpeech(uri, targetLang, field, durationMs, requestLang);
       if (transcribeRes?.text) {
         spokenText = transcribeRes.text.trim();
         source = transcribeRes.source;
@@ -289,11 +293,17 @@ export function ConversationScreen() {
         contextTurns: messagesRef.current,
         sessionId: activeSessionIdRef.current,
         nowMs: Date.now(),
+        lang: requestLang,
       });
       setSourceBadge(instant.source);
 
       // Lưu tin nhắn vào DB & Cập nhật UI ngay lập tức
-      const preview = instant.translation_vi || instant.translation_tw || instant.spoken_text;
+      const preview =
+        (requestLang === 'en'
+          ? instant.translation_en || instant.translation_vi
+          : instant.translation_vi) ||
+        instant.translation_tw ||
+        instant.spoken_text;
       const newMsg = await insertConversationMessage(
         {
           session_id: activeSessionId,
@@ -337,7 +347,7 @@ export function ConversationScreen() {
       const shouldRunPass2 = instant.source === 'gemini' && !isSimpleCategory && !isShortText;
 
       if (shouldRunPass2) {
-        analyzeBackgroundSecondPass(spokenText, instant.translation_tw, field, sender)
+        analyzeBackgroundSecondPass(spokenText, instant.translation_tw, field, sender, requestLang)
           .then((bg) => {
             if (bg && (bg.terms.length > 0 || bg.chunks.length > 0 || bg.natural_note)) {
               setMessages((prev) =>
@@ -376,13 +386,14 @@ export function ConversationScreen() {
   // Lưu câu đối thoại vào kho từ vựng FSRS để ôn tập
   const handleToggleSave = async (msg: ConversationMessage) => {
     Haptics.selectionAsync();
+    const requestLang = getRuntimeAppLanguage();
     try {
       const isNowSaved = await toggleSaveConversationMessage(msg.id);
 
       if (isNowSaved) {
         let msgTopic = 'other';
         try {
-          msgTopic = await classifyTopicForContent(msg.translation_tw, msg.spoken_text);
+          msgTopic = await classifyTopicForContent(msg.translation_tw, msg.spoken_text, requestLang);
         } catch {}
 
         // Lưu vào bảng vocabulary để đưa vào thuật toán FSRS
@@ -394,7 +405,7 @@ export function ConversationScreen() {
           vi: msg.translation_vi,
           category: 'conversation',
           context_sentence: msg.translation_tw,
-          context_note: msg.natural_note || `Hội thoại: ${msg.spoken_text}`,
+          context_note: msg.natural_note || t('conversation.savedContextNote', { text: msg.spoken_text }),
           source: 'conversation',
           scope: 'communication',
           kind: 'sentence',
@@ -436,7 +447,10 @@ export function ConversationScreen() {
   const latestMsg = messages.length > 0 ? messages[messages.length - 1] : null;
   const latestTw = latestMsg?.translation_tw || '';
   const latestPinyin = latestMsg?.pinyin || '';
-  const latestVi = latestMsg?.translation_vi || '';
+  const latestVi =
+    appLanguage === 'en'
+      ? latestMsg?.translation_en || latestMsg?.translation_vi || ''
+      : latestMsg?.translation_vi || '';
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>

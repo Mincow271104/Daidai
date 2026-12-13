@@ -14,7 +14,7 @@ interface QuestCardProps {
 }
 
 export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
-  const { t } = useTranslation();
+  const { appLanguage, t } = useTranslation();
   const [selected, setSelected] = useState<number | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [selfCheckRevealed, setSelfCheckRevealed] = useState(false);
@@ -357,7 +357,8 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
             {quest.options.map((option, i) => {
               const isCorrect = i === quest.correct_index;
               const isWrongPick = revealed && i === selected && !isCorrect;
-              const hasMeta = revealed && (quest.options_pinyin?.[i] || quest.options_vi?.[i]);
+              const showOptionVi = appLanguage === 'vi' && Boolean(quest.options_vi?.[i]);
+              const hasMeta = revealed && (quest.options_pinyin?.[i] || showOptionVi);
               return (
                 <Pressable key={i} onPress={() => handleSelect(i)} disabled={revealed}>
                   <View
@@ -391,7 +392,7 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
                               {quest.options_pinyin[i]}
                             </Text>
                           ) : null}
-                          {quest.options_vi?.[i] ? (
+                          {appLanguage === 'vi' && quest.options_vi?.[i] ? (
                             <Text style={styles.optionViText}>{quest.options_vi[i]}</Text>
                           ) : null}
                         </View>
@@ -510,7 +511,8 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
             {quest.options.map((option, i) => {
               const isCorrect = i === quest.correct_index;
               const isWrongPick = revealed && i === selected && !isCorrect;
-              const hasMeta = revealed && (quest.options_pinyin?.[i] || quest.options_vi?.[i]);
+              const showOptionVi = appLanguage === 'vi' && Boolean(quest.options_vi?.[i]);
+              const hasMeta = revealed && (quest.options_pinyin?.[i] || showOptionVi);
               return (
                 <Pressable key={i} onPress={() => handleSelect(i)} disabled={revealed}>
                   <View
@@ -544,7 +546,7 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
                               {quest.options_pinyin[i]}
                             </Text>
                           ) : null}
-                          {quest.options_vi?.[i] ? (
+                          {appLanguage === 'vi' && quest.options_vi?.[i] ? (
                             <Text style={styles.optionViText}>{quest.options_vi[i]}</Text>
                           ) : null}
                         </View>
@@ -630,14 +632,15 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
       ) : (
         /* ── ANH -> PHỒN THỂ (EN_TO_TW) ── */
         <View style={styles.enPromptSection}>
-          <Text style={styles.term}>{englishTerm}</Text>
+          <Text style={styles.term}>{quest.prompt_text || englishTerm}</Text>
           <Text style={styles.question}>{quest.question}</Text>
 
           <View style={styles.options}>
             {quest.options.map((option, i) => {
               const isCorrect = i === quest.correct_index;
               const isWrongPick = revealed && i === selected && !isCorrect;
-              const hasMeta = revealed && (quest.options_pinyin?.[i] || quest.options_vi?.[i]);
+              const showOptionVi = appLanguage === 'vi' && Boolean(quest.options_vi?.[i]);
+              const hasMeta = revealed && (quest.options_pinyin?.[i] || showOptionVi);
               return (
                 <Pressable key={i} onPress={() => handleSelect(i)} disabled={revealed}>
                   <View
@@ -671,7 +674,7 @@ export function QuestCard({ quest, onAnswer, englishTerm }: QuestCardProps) {
                               {quest.options_pinyin[i]}
                             </Text>
                           ) : null}
-                          {quest.options_vi?.[i] ? (
+                          {appLanguage === 'vi' && quest.options_vi?.[i] ? (
                             <Text style={styles.optionViText}>{quest.options_vi[i]}</Text>
                           ) : null}
                         </View>

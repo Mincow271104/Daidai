@@ -1,4 +1,29 @@
 import { AIQuest, VocabularyItem } from '../types';
+import { AppLanguage } from '../i18n/types';
+import { resolveAppLanguage } from '../i18n/locale';
+import { getRuntimeAppLanguage } from '../i18n/runtime';
+import { translate } from '../i18n';
+
+const VIETNAMESE_DIACRITIC_RE = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
+const CJK_CHAR_RE = /[\u4e00-\u9fff\u3400-\u4dbf]/;
+
+/**
+ * Determine whether a vocabulary row's original_term is genuinely usable as an English prompt
+ * rather than being a Vietnamese input, Traditional Chinese string, or duplicate of `.vi`.
+ */
+export function isUsableEnglishPrompt(
+  vocab: Pick<VocabularyItem, 'original_term' | 'tw_traditional' | 'tw_term' | 'vi'>
+): boolean {
+  const orig = (vocab.original_term || '').trim();
+  if (!orig) return false;
+  if (VIETNAMESE_DIACRITIC_RE.test(orig)) return false;
+  if (CJK_CHAR_RE.test(orig)) return false;
+  const tw = (vocab.tw_traditional || vocab.tw_term || '').trim();
+  if (tw && orig === tw) return false;
+  const vi = (vocab.vi || '').trim();
+  if (vi && orig.toLowerCase() === vi.toLowerCase()) return false;
+  return /[A-Za-z]/.test(orig);
+}
 
 export interface DistractorItem {
   tw: string;
@@ -175,10 +200,30 @@ export function shuffleReorderChunks(answerChunks: string[]): {
   return { shuffled: [...clean.slice(1), clean[0]], valid: true };
 }
 
-export function buildSelfCheckQuest(vocab: VocabularyItem): AIQuest {
+export function buildSelfCheckQuest(
+  vocab: VocabularyItem,
+  lang: AppLanguage = getRuntimeAppLanguage()
+): AIQuest {
+  const effLang = resolveAppLanguage(lang);
   const targetTw = (vocab.natural_tw || vocab.tw_traditional || vocab.tw_term).trim();
   const targetPinyin = (vocab.natural_pinyin || vocab.pinyin || '').trim();
   const targetVi = (vocab.vi || vocab.original_term || '').trim();
+  const usableEn = isUsableEnglishPrompt(vocab) ? vocab.original_term.trim() : '';
+
+  if (effLang === 'en') {
+    return {
+      kind: 'self_check',
+      question: targetTw,
+      prompt_text: usableEn || undefined,
+      target_sentence: targetTw,
+      prompt_pinyin: targetPinyin || undefined,
+      options: [targetTw],
+      options_vi: targetVi ? [targetVi] : undefined,
+      options_pinyin: targetPinyin ? [targetPinyin] : undefined,
+      correct_index: 0,
+      audio_text: targetTw,
+    };
+  }
 
   return {
     kind: 'self_check',
@@ -247,13 +292,17 @@ export async function buildOfflineDomainQuests(
   vocabs: VocabularyItem[],
   poolVocabs: VocabularyItem[],
   field: string,
-  persistDistractorsFn?: (vocabId: string, distractorsJson: string) => Promise<void>
+  persistDistractorsFn?: (vocabId: string, distractorsJson: string) => Promise<void>,
+  lang: AppLanguage = getRuntimeAppLanguage()
 ): Promise<AIQuest[]> {
+  const effLang = resolveAppLanguage(lang);
   const results: AIQuest[] = [];
 
-  for (const vocab of vocabs) {
+  for (let idx = 0; idx < vocabs.length; idx++) {
+    const vocab = vocabs[idx];
     const answerTw = (vocab.tw_traditional || vocab.tw_term).trim();
     const answerVi = (vocab.vi || vocab.original_term || '').trim();
+    const usableEn = isUsableEnglishPrompt(vocab) ? vocab.original_term.trim() : '';
     const targetCat = normalizeCategoryKey(vocab.category || field || 'general');
     const hadValidCache = validateDistractorCache(vocab.distractors_json, answerTw, targetCat).length >= 2;
     const distractors = collectLocalDistractors(vocab, poolVocabs, field);
@@ -264,7 +313,45 @@ export async function buildOfflineDomainQuests(
     }
 
     if (distractors.length < 2) {
-      results.push(buildSelfCheckQuest(vocab));
+      results.push(buildSelfCheckQuest(vocab, effLang));
+      continue;
+    }
+
+    if (effLang === 'en') {
+      const optionObjs = shuffleArray([
+        { text: answerTw, pinyin: vocab.pinyin || '', vi: answerVi, isAnswer: true },
+        ...distractors.slice(0, 3).map((d) => ({
+          text: d.tw,
+          pinyin: d.pinyin || '',
+          vi: d.vi || '',
+          isAnswer: false,
+        })),
+      ]);
+      const useListen = !usableEn || idx % 2 === 1;
+      if (useListen) {
+        results.push({
+          kind: 'listen_to_tw',
+          question: translate('en', 'quiz.listenToTwQuestion'),
+          prompt_text: usableEn || answerTw,
+          prompt_pinyin: vocab.pinyin || undefined,
+          options: optionObjs.map((o) => o.text),
+          options_pinyin: optionObjs.map((o) => o.pinyin),
+          options_vi: optionObjs.map((o) => o.vi),
+          correct_index: optionObjs.findIndex((o) => o.isAnswer),
+          audio_text: answerTw,
+        });
+      } else {
+        results.push({
+          kind: 'en_to_tw',
+          question: translate('en', 'quiz.enToTwQuestion', { term: usableEn }),
+          prompt_text: usableEn,
+          options: optionObjs.map((o) => o.text),
+          options_pinyin: optionObjs.map((o) => o.pinyin),
+          options_vi: optionObjs.map((o) => o.vi),
+          correct_index: optionObjs.findIndex((o) => o.isAnswer),
+          audio_text: answerTw,
+        });
+      }
       continue;
     }
 
@@ -281,7 +368,7 @@ export async function buildOfflineDomainQuests(
       ]);
       results.push({
         kind: 'tw_to_vi',
-        question: answerTw,
+        question: translate('vi', 'quiz.twToViQuestion', { tw: answerTw }),
         prompt_text: answerTw,
         prompt_pinyin: vocab.pinyin || undefined,
         options: optionObjs.map((o) => o.text),
@@ -321,37 +408,83 @@ export async function buildOfflineDomainQuests(
  */
 export async function buildOfflineCommunicationQuests(
   vocabs: VocabularyItem[],
-  poolVocabs: VocabularyItem[]
+  poolVocabs: VocabularyItem[],
+  lang: AppLanguage = getRuntimeAppLanguage()
 ): Promise<AIQuest[]> {
+  const effLang = resolveAppLanguage(lang);
   const results: AIQuest[] = [];
 
   for (const vocab of vocabs) {
     const answerTw = (vocab.natural_tw || vocab.tw_traditional || vocab.tw_term).trim();
     const answerPinyin = (vocab.natural_pinyin || vocab.pinyin || '').trim();
     const answerVi = (vocab.vi || vocab.original_term || '').trim();
+    const usableEn = isUsableEnglishPrompt(vocab) ? vocab.original_term.trim() : '';
 
     if (vocab.chunks && vocab.chunks.length >= 2) {
       const reordered = shuffleReorderChunks(vocab.chunks);
       if (reordered.valid) {
-        results.push({
-          kind: 'reorder',
-          question: answerVi || vocab.context_sentence || answerTw,
-          prompt_text: answerVi || vocab.context_sentence || answerTw,
-          target_sentence: answerTw,
-          prompt_pinyin: answerPinyin || undefined,
-          chunks_shuffled: reordered.shuffled,
-          answer_chunks: vocab.chunks.map((c) => c.trim()).filter(Boolean),
-          options: [answerTw],
-          correct_index: 0,
-          audio_text: answerTw,
-        });
+        if (effLang === 'en') {
+          results.push({
+            kind: 'reorder',
+            question: translate('en', 'quiz.reorderQuestion'),
+            prompt_text: usableEn || translate('en', 'quiz.reorderHintNoEn'),
+            target_sentence: answerTw,
+            prompt_pinyin: answerPinyin || undefined,
+            chunks_shuffled: reordered.shuffled,
+            answer_chunks: vocab.chunks.map((c) => c.trim()).filter(Boolean),
+            options: [answerTw],
+            correct_index: 0,
+            audio_text: answerTw,
+          });
+        } else {
+          results.push({
+            kind: 'reorder',
+            question: answerVi || vocab.context_sentence || answerTw,
+            prompt_text: answerVi || vocab.context_sentence || answerTw,
+            target_sentence: answerTw,
+            prompt_pinyin: answerPinyin || undefined,
+            chunks_shuffled: reordered.shuffled,
+            answer_chunks: vocab.chunks.map((c) => c.trim()).filter(Boolean),
+            options: [answerTw],
+            correct_index: 0,
+            audio_text: answerTw,
+          });
+        }
         continue;
       }
     }
 
     const distractors = collectLocalDistractors(vocab, poolVocabs, vocab.topic || 'daily');
+    if (effLang === 'en') {
+      if (distractors.length < 2) {
+        results.push(buildSelfCheckQuest(vocab, 'en'));
+        continue;
+      }
+      const optionObjs = shuffleArray([
+        { text: answerTw, pinyin: answerPinyin, vi: answerVi, isAnswer: true },
+        ...distractors.slice(0, 3).map((d) => ({
+          text: d.tw,
+          pinyin: d.pinyin || '',
+          vi: d.vi || '',
+          isAnswer: false,
+        })),
+      ]);
+      results.push({
+        kind: 'listen_to_tw',
+        question: translate('en', 'quiz.listenToTwQuestion'),
+        prompt_text: usableEn || answerTw,
+        prompt_pinyin: answerPinyin || undefined,
+        options: optionObjs.map((o) => o.text),
+        options_pinyin: optionObjs.map((o) => o.pinyin),
+        options_vi: optionObjs.map((o) => o.vi),
+        correct_index: optionObjs.findIndex((o) => o.isAnswer),
+        audio_text: answerTw,
+      });
+      continue;
+    }
+
     if (distractors.length < 2 || !answerVi || !distractors.every((d) => Boolean(d.vi))) {
-      results.push(buildSelfCheckQuest(vocab));
+      results.push(buildSelfCheckQuest(vocab, 'vi'));
       continue;
     }
 
@@ -390,10 +523,12 @@ export async function buildOfflineReviewSessionQuests(
   vocabs: VocabularyItem[],
   poolVocabs: VocabularyItem[],
   field: string,
-  persistDistractorsFn?: (vocabId: string, distractorsJson: string) => Promise<void>
+  persistDistractorsFn?: (vocabId: string, distractorsJson: string) => Promise<void>,
+  lang: AppLanguage = getRuntimeAppLanguage()
 ): Promise<AIQuest[]> {
+  const effLang = resolveAppLanguage(lang);
   if (scope === 'communication') {
-    return buildOfflineCommunicationQuests(vocabs, poolVocabs);
+    return buildOfflineCommunicationQuests(vocabs, poolVocabs, effLang);
   }
-  return buildOfflineDomainQuests(vocabs, poolVocabs, field, persistDistractorsFn);
+  return buildOfflineDomainQuests(vocabs, poolVocabs, field, persistDistractorsFn, effLang);
 }

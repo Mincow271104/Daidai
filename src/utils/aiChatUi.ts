@@ -1,4 +1,8 @@
 import { AiChatMessage, AiChatMetadata, PhraseRole } from '../types';
+import { AppLanguage } from '../i18n/types';
+import { resolveAppLanguage } from '../i18n/locale';
+import { getRuntimeAppLanguage } from '../i18n/runtime';
+import { translate } from '../i18n';
 
 export interface PhraseBadgeInfo {
   role: PhraseRole;
@@ -55,15 +59,13 @@ export function extractValidPhraseRole(
  * Tuyệt đối không dùng độ dài chuỗi làm tiêu chí duy nhất.
  */
 export function resolvePhraseRole(
-  item: { tw?: string; content?: string; phrase_role?: PhraseRole },
+  item: { tw?: string; content?: string; phrase_role?: PhraseRole | unknown },
   metadataObj?: AiChatMetadata | null
 ): PhraseRole {
-  // 1. Ưu tiên vai trò được AI gán trực tiếp (từ schema hoặc metadata)
-  if (item.phrase_role) {
-    return item.phrase_role;
-  }
-  if (metadataObj?.phrase_role) {
-    return metadataObj.phrase_role;
+  // 1. Prioritize explicitly validated role from schema or metadata
+  const explicitRole = extractValidPhraseRole(item, metadataObj);
+  if (explicitRole) {
+    return explicitRole;
   }
 
   const tw = (item.tw || '').trim();
@@ -71,8 +73,7 @@ export function resolvePhraseRole(
 
   const content = (item.content || '').toLowerCase();
 
-  // 2. Nhận diện câu đang phân tích (Analysis):
-  // Dấu hiệu: content nói về lỗi ngữ pháp, dư từ, chồng chéo, phân tích tính tự nhiên của câu
+  // 2. Detect analysis context (Vietnamese & English grammar/naturalness evaluation)
   const isAnalysisContext =
     content.includes('không hẳn là sai ngữ pháp') ||
     content.includes('ít tự nhiên và rườm rà') ||
@@ -81,14 +82,24 @@ export function resolvePhraseRole(
     content.includes('dư từ') ||
     content.includes('phân tích vai trò') ||
     content.includes('câu được người dùng phân tích') ||
-    content.includes('câu này có tự nhiên không');
+    content.includes('câu này có tự nhiên không') ||
+    content.includes('not grammatically wrong') ||
+    content.includes('grammatically awkward') ||
+    content.includes('sounds unnatural') ||
+    content.includes('a bit unnatural') ||
+    content.includes('less natural') ||
+    content.includes('redundant') ||
+    content.includes('repetitive wording') ||
+    content.includes('sentence you are analyzing') ||
+    content.includes('sentence being analyzed') ||
+    content.includes('naturalness check') ||
+    content.includes('is this sentence natural');
 
   if (isAnalysisContext) {
     return 'analysis';
   }
 
-  // 3. Nhận diện câu trích dẫn từ người khác (Quote):
-  // Dấu hiệu: câu do đồng nghiệp, đối tác hoặc người khác nói trong ngữ cảnh công việc/xã giao
+  // 3. Detect quote context (partner/colleague utterance being interpreted)
   const isQuoteContext =
     content.includes('đồng nghiệp') ||
     content.includes('đối tác') ||
@@ -96,9 +107,20 @@ export function resolvePhraseRole(
     content.includes('họ nói') ||
     content.includes('tín hiệu hoãn binh') ||
     content.includes('lời chào xã giao') ||
-    content.includes('đáp lại khi bạn đề xuất');
+    content.includes('đáp lại khi bạn đề xuất') ||
+    content.includes('your colleague said') ||
+    content.includes('a colleague said') ||
+    content.includes('when a colleague says') ||
+    content.includes('your partner said') ||
+    content.includes('when your partner says') ||
+    content.includes('the other person said') ||
+    content.includes('they are saying') ||
+    content.includes('when someone tells you') ||
+    content.includes('what they mean when they say') ||
+    content.includes('polite stall') ||
+    content.includes('in response to your proposal');
 
-  // Nếu tw chính là câu trích dẫn của đối tác/người khác trong ngữ cảnh giao tiếp xã giao/công việc
+  // If tw is a partner/colleague quote in social/workplace context
   if (isQuoteContext && tw.length >= 3) {
     return 'quote';
   }
@@ -136,30 +158,34 @@ export function resolvePhraseRole(
  * Trả về thông tin đầy đủ của Badge hiển thị trên giao diện người dùng
  */
 export function getPhraseBadgeInfo(
-  item: { tw?: string; content?: string; phrase_role?: PhraseRole },
-  metadataObj?: AiChatMetadata | null
+  item: { tw?: string; content?: string; phrase_role?: PhraseRole | unknown },
+  metadataObj?: AiChatMetadata | null,
+  lang: AppLanguage = getRuntimeAppLanguage()
 ): PhraseBadgeInfo {
+  const effLang = resolveAppLanguage(lang);
   const role = resolvePhraseRole(item, metadataObj);
 
   switch (role) {
     case 'analysis':
       return {
         role,
-        label: 'Câu đang phân tích',
+        label: translate(effLang, 'aiChat.badgeAnalysis'),
         badgeStyleKey: 'phraseBadgeAnalysis',
         textStyleKey: 'phraseBadgeTextAnalysis',
       };
     case 'quote':
       return {
         role,
-        label: 'Câu trích dẫn (Đối tác nói)',
+        label: translate(effLang, 'aiChat.badgeQuote'),
         badgeStyleKey: 'phraseBadgeQuote',
         textStyleKey: 'phraseBadgeTextQuote',
       };
     case 'recommended':
       return {
         role,
-        label: metadataObj ? 'Câu khuyên dùng (Chuẩn Đài)' : 'Câu mẫu chuẩn Đài',
+        label: metadataObj
+          ? translate(effLang, 'aiChat.badgeRecommended')
+          : translate(effLang, 'aiChat.badgeRecommendedSimple'),
         badgeStyleKey: 'phraseBadgeRecommended',
         textStyleKey: 'phraseBadgeTextRecommended',
       };
@@ -167,7 +193,7 @@ export function getPhraseBadgeInfo(
     default:
       return {
         role: 'vocab',
-        label: 'Từ vựng chuẩn Đài',
+        label: translate(effLang, 'aiChat.badgeVocab'),
         badgeStyleKey: 'phraseBadgeVocab',
         textStyleKey: 'phraseBadgeTextVocab',
       };

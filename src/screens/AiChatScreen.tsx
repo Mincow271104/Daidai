@@ -49,6 +49,7 @@ import { useScrollLockStore } from '../store/scrollLockStore';
 import { useFieldStore } from '../store/fieldStore';
 import { useVocabularyStore } from '../store/vocabularyStore';
 import { formatDateTime, useTranslation } from '../i18n';
+import { getRuntimeAppLanguage } from '../i18n/runtime';
 
 export function AiChatScreen() {
   const { appLanguage, t } = useTranslation();
@@ -222,10 +223,17 @@ export function AiChatScreen() {
   };
 
   const handleVoiceTranscribe = async (audioUri: string) => {
+    const requestLang = getRuntimeAppLanguage();
     setIsTranscribing(true);
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      const res = await transcribeSpeech(audioUri, 'vi');
+      const res = await transcribeSpeech(
+        audioUri,
+        requestLang === 'en' ? undefined : 'vi',
+        undefined,
+        undefined,
+        requestLang
+      );
       const text = res?.text?.trim() || '';
       if (text) {
         setInputText((prev) => (prev ? `${prev} ${text}` : text));
@@ -254,6 +262,7 @@ export function AiChatScreen() {
     const text = inputText.trim();
     if (!text || isProcessing) return;
 
+    const requestLang = getRuntimeAppLanguage();
     const online = await ensureOnline(t('aiChat.sendFeature'));
     if (!online) return;
 
@@ -301,7 +310,7 @@ export function AiChatScreen() {
       const relevantFeedbacks = rankAiChatFeedbacks(text, feedbackPool, 4);
 
       // Gọi API Gemini (Flash hoặc Reasoning)
-      const reply = await sendAiChatMessage(text, rollingHistory, relevantFeedbacks, aiChatMode);
+      const reply = await sendAiChatMessage(text, rollingHistory, relevantFeedbacks, aiChatMode, requestLang);
 
       const validPhraseRole = extractValidPhraseRole(reply, reply.metadata);
 
@@ -506,7 +515,7 @@ export function AiChatScreen() {
 
           {/* Card từ vựng / câu mẫu Phồn thể Đài Loan nếu có */}
           {hasTw && (() => {
-            const badgeInfo = getPhraseBadgeInfo(item, metadataObj);
+            const badgeInfo = getPhraseBadgeInfo(item, metadataObj, appLanguage);
             const badgeStyle = (styles as any)[badgeInfo.badgeStyleKey] || styles.phraseBadge;
             const textStyle = (styles as any)[badgeInfo.textStyleKey] || styles.phraseBadgeText;
 

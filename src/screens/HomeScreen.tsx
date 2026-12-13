@@ -30,6 +30,7 @@ import { speakChinese } from '../utils/speak';
 import { COLORS } from '../theme/tokens';
 import { AISentenceItem, VocabularyItem } from '../types';
 import { useTranslation } from '../i18n';
+import { getRuntimeAppLanguage } from '../i18n/runtime';
 
 export function HomeScreen() {
   const { appLanguage, t } = useTranslation();
@@ -158,6 +159,7 @@ export function HomeScreen() {
         setMascotState('confused', t('home.tooShort'));
         return;
       }
+      const requestLang = getRuntimeAppLanguage();
       const online = await ensureOnline(t('home.voiceAnalyzeFeature'));
       if (!online) {
         setMascotState('idle', getRandomPhrase('idle', appLanguage));
@@ -167,7 +169,7 @@ export function HomeScreen() {
       setPendingItems(null);
       setMascotState('processing', getRandomPhrase('processing', appLanguage));
       try {
-        const result = await processAudio(uri, field, durationMs);
+        const result = await processAudio(uri, field, durationMs, requestLang);
         const spoken = result.transcribed_text?.trim() ?? '';
         setTranscribedText(spoken);
         setAudioSource(result.source ?? null);
@@ -234,6 +236,7 @@ export function HomeScreen() {
     if (isProcessingRef.current) return;
     const text = pasteText.trim();
     if (!text) return;
+    const requestLang = getRuntimeAppLanguage();
     const online = await ensureOnline(t('home.textAnalyzeFeature'));
     if (!online) return;
     isProcessingRef.current = true;
@@ -242,7 +245,7 @@ export function HomeScreen() {
     setPendingItems(null);
     setMascotState('processing', getRandomPhrase('processing', appLanguage));
     try {
-      const result = await analyzeText(text, field);
+      const result = await analyzeText(text, field, undefined, requestLang);
       if (result.items && result.items.length > 0) {
         setPendingItems(result.items);
         setMascotState('eureka', t('home.analyzedReady'));

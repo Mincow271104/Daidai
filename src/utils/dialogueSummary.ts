@@ -32,7 +32,11 @@ export function getOptionExplanation(
   betterOption?: DialogueOption,
   lang: AppLanguage = getRuntimeAppLanguage()
 ): string {
-  if (lang === 'vi' && option?.explanation && option.explanation.trim()) {
+  if (lang === 'en') {
+    if (option?.explanation_en && option.explanation_en.trim()) {
+      return option.explanation_en.trim();
+    }
+  } else if (option?.explanation && option.explanation.trim()) {
     return option.explanation.trim();
   }
   if (isCorrect) {
@@ -68,9 +72,11 @@ export function buildDialogueSummary(params: {
   selectedIndices: number[];
   recapSentences: RecapSentenceEntry[];
   shownExplanations: string[];
+  lang?: AppLanguage;
 }): DialogueSummaryData {
+  const effLang = params.lang ?? getRuntimeAppLanguage();
   const firstTurn = params.turns[0];
-  const { userRole, partnerRole } = resolveTurnRoles(firstTurn);
+  const { userRole, partnerRole } = resolveTurnRoles(firstTurn, effLang);
   const completedTurns = Math.min(params.selectedIndices.length, params.turns.length);
   let correctCount = 0;
   for (let i = 0; i < completedTurns; i++) {
@@ -94,7 +100,7 @@ export function buildDialogueSummary(params: {
   ).slice(0, 4);
 
   return {
-    scenarioTitle: params.scenarioTitle || t('dialogueSummary.defaultScenarioTitle'),
+    scenarioTitle: params.scenarioTitle || translate(effLang, 'dialogueSummary.defaultScenarioTitle'),
     userRole,
     partnerRole,
     completedTurns,
