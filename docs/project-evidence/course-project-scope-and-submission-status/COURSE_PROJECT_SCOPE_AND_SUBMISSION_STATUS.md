@@ -3,6 +3,7 @@
 > **Executive Framing:** DaiDai 2.0 is an **academic course project / prototype** being developed for course demonstration, evaluation, and submission. Based on the Product Owner's clarification, it has **not been publicly released** and is **not currently being prepared for public or commercial distribution**.  
 > **Core implementation and automated verification evidence are available; final submission readiness remains subject to the course deliverable checklist and any missing demonstration assets.**
 
+- **Fresh Functional Test Pass (`2026-12-15`):** [COURSE_SUBMISSION_READINESS_REPORT.md](../course-submission-functional-test-pass/COURSE_SUBMISSION_READINESS_REPORT.md) (`133/133` fresh automated checks on `0bf3b16`; App Technical Status `READY WITH DISCLOSED LIMITATIONS`; Demo & Submission Package `NOT READY — ACTION REQUIRED` pending PO captures/video/PDF)
 - **Repository:** `https://github.com/Mincow271104/Daidai`
 - **Verified Latest Code Branch & Commit SHA:** `fix/cloud-audio-benchmark-and-privacy-corrections` @ `0bf3b16efbf4c7ede0ccc3307bfea6b65bb20994`
 - **Verified Ubuntu CI Run (`0bf3b16`):** [`49110636834`](https://github.com/Mincow271104/Daidai/actions/runs/49110636834) (`completed / success`, `1m16s`, verified 2026-12-13)

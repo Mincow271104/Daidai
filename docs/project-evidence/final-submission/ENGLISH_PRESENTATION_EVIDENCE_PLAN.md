@@ -2,6 +2,7 @@
 
 - **Submission Deliverable:** One **Project Presentation PDF** (submitted in **English**)
 - **Submission Deadline:** **December 21, 2026, before 23:59 (Asia/Taipei, UTC+08:00)**
+- **Fresh Functional Test & Submission Action Plan (`2026-12-15`):** [COURSE_SUBMISSION_READINESS_REPORT.md](../course-submission-functional-test-pass/COURSE_SUBMISSION_READINESS_REPORT.md) & [COURSE_SUBMISSION_ACTION_PLAN.md](../course-submission-functional-test-pass/COURSE_SUBMISSION_ACTION_PLAN.md)
 - **Authoritative Course-Prototype Status:** [COURSE_PROJECT_SCOPE_AND_SUBMISSION_STATUS.md](../course-project-scope-and-submission-status/COURSE_PROJECT_SCOPE_AND_SUBMISSION_STATUS.md) *(3-axis status separating Academic Submission, Automated/Mocked Technical Validation, and Deferred Future Public-Release Considerations)*
 - **Verified Latest Code Baseline:** `fix/cloud-audio-benchmark-and-privacy-corrections` @ [`0bf3b16efbf4c7ede0ccc3307bfea6b65bb20994`](https://github.com/Mincow271104/Daidai/commit/0bf3b16efbf4c7ede0ccc3307bfea6b65bb20994) *(over `fc118002a950f1c4a9602b97508eb7c4e6f06a33`)* — Ubuntu CI [`49110636834`](https://github.com/Mincow271104/Daidai/actions/runs/49110636834) (`completed / success`, 1m16s)
 - **Repository:** `https://github.com/Mincow271104/Daidai`
