@@ -932,14 +932,15 @@ export function buildSuggestTermsPrompt(
     return (
       `Industry field: ${promptToUse}. Suggest ${count} practical, commonly used Taiwan industry terms ` +
       `with standard English in original_term, Taiwan Traditional Chinese in tw_traditional (NEVER Simplified Chinese), ` +
-      `accurate tone-marked pinyin, and concise Vietnamese gloss in vi (must remain Vietnamese).` +
+      `accurate tone-marked Latin Hanyu Pinyin with spaced syllables in pinyin (NEVER include Hanzi or Chinese notes in pinyin), ` +
+      `and concise Vietnamese gloss in vi (must remain Vietnamese).` +
       `${skip ? ` STRICTLY EXCLUDE any of these existing/recent terms: ${skip}.` : ''}`
     );
   }
   return (
     `Ngành: ${promptToUse}. Đưa ${count} thuật ngữ thông dụng nhất của ngành ` +
     `kèm tiếng Anh chuẩn (original_term), Trung Phồn thể Đài Loan (TUYỆT ĐỐI KHÔNG DÙNG GIẢN THỂ), ` +
-    `pinyin và vi (nghĩa tiếng Việt ngắn).` +
+    `pinyin chữ La-tinh đầy đủ dấu thanh tách âm tiết (TUYỆT ĐỐI KHÔNG chèn chữ Hán hay chú thích tiếng Hoa vào pinyin) và vi (nghĩa tiếng Việt ngắn).` +
     `${skip ? ` TUYỆT ĐỐI BỎ QUA không đề xuất bất kỳ từ nào sau đây (đã có trong kho hoặc vừa xem): ${skip}.` : ''}`
   );
 }

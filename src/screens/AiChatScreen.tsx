@@ -127,6 +127,19 @@ export function AiChatScreen() {
   const flatListRef = useRef<FlatList<AiChatMessage>>(null);
   const activeSessionIdRef = useRef<string | null>(null);
   const skipNextLoadSessionIdRef = useRef<string | null>(null);
+  const activeChatAbortRef = useRef<AbortController | null>(null);
+  const chatRequestIdRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      chatRequestIdRef.current += 1;
+      activeChatAbortRef.current?.abort();
+      activeChatAbortRef.current = null;
+    };
+  }, []);
 
   // Voice recording qua useRecorder
   const [isTranscribing, setIsTranscribing] = useState(false);
@@ -225,8 +238,16 @@ export function AiChatScreen() {
     setSetting('ai_chat_mode', mode).catch(() => {});
   };
 
+  const cancelInFlightChat = useCallback(() => {
+    chatRequestIdRef.current += 1;
+    activeChatAbortRef.current?.abort();
+    activeChatAbortRef.current = null;
+    setIsProcessing(false);
+  }, []);
+
   const handleStartNewSession = async () => {
     Haptics.selectionAsync();
+    cancelInFlightChat();
     try {
       const newSess = await createAiChatSession(t('aiChat.newSessionTitle'));
       setCurrentSession(newSess);
@@ -240,6 +261,9 @@ export function AiChatScreen() {
 
   const handleSelectSession = (sess: AiChatSession) => {
     Haptics.selectionAsync();
+    if (currentSession?.id !== sess.id) {
+      cancelInFlightChat();
+    }
     setCurrentSession(sess);
     setHistoryModalVisible(false);
   };
@@ -247,6 +271,9 @@ export function AiChatScreen() {
   const handleDeleteSession = async (sessId: string) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     try {
+      if (currentSession?.id === sessId) {
+        cancelInFlightChat();
+      }
       await deleteAiChatSession(sessId);
       const remaining = sessions.filter((s) => s.id !== sessId);
       setSessions(remaining);
@@ -308,6 +335,11 @@ export function AiChatScreen() {
     if (!online) return;
 
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    activeChatAbortRef.current?.abort();
+    const chatController = new AbortController();
+    activeChatAbortRef.current = chatController;
+    const reqId = ++chatRequestIdRef.current;
+
     setInputText('');
     setIsProcessing(true);
 
@@ -334,6 +366,10 @@ export function AiChatScreen() {
         session.title = newTitle;
       }
 
+      if (chatRequestIdRef.current !== reqId || chatController.signal.aborted) {
+        return;
+      }
+
       const targetSessionId = session.id;
 
       // Lưu tin nhắn của người dùng
@@ -343,7 +379,11 @@ export function AiChatScreen() {
         content: text,
       });
 
-      if (activeSessionIdRef.current === targetSessionId) {
+      if (
+        activeSessionIdRef.current === targetSessionId &&
+        chatRequestIdRef.current === reqId &&
+        mountedRef.current
+      ) {
         setMessages((prev) => [...prev, userMsg]);
       }
 
@@ -357,8 +397,23 @@ export function AiChatScreen() {
       const feedbackPool = await getRecentAiChatFeedbacks(30);
       const relevantFeedbacks = rankAiChatFeedbacks(text, feedbackPool, 4);
 
-      // Gọi API Gemini (Flash hoặc Reasoning)
-      const reply = await sendAiChatMessage(text, rollingHistory, relevantFeedbacks, aiChatMode, requestLang);
+      if (chatRequestIdRef.current !== reqId || chatController.signal.aborted) {
+        return;
+      }
+
+      // Gọi API Gemini (Flash hoặc Reasoning) với AbortSignal theo phiên
+      const reply = await sendAiChatMessage(
+        text,
+        rollingHistory,
+        relevantFeedbacks,
+        aiChatMode,
+        requestLang,
+        { signal: chatController.signal }
+      );
+
+      if (chatRequestIdRef.current !== reqId || chatController.signal.aborted) {
+        return;
+      }
 
       const validPhraseRole = extractValidPhraseRole(reply, reply.metadata);
 
@@ -375,16 +430,32 @@ export function AiChatScreen() {
         metadata: reply.metadata,
       });
 
-      if (activeSessionIdRef.current === targetSessionId) {
+      if (
+        activeSessionIdRef.current === targetSessionId &&
+        chatRequestIdRef.current === reqId &&
+        mountedRef.current
+      ) {
         setMessages((prev) => [...prev, botMsg]);
       }
       await loadSessions();
 
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err: any) {
+      if (
+        err?.code === 'REQUEST_ABORTED' ||
+        chatController.signal.aborted ||
+        chatRequestIdRef.current !== reqId
+      ) {
+        return;
+      }
       Alert.alert(t('common.error'), err.message || t('aiChat.replyError'));
     } finally {
-      setIsProcessing(false);
+      if (activeChatAbortRef.current === chatController) {
+        activeChatAbortRef.current = null;
+      }
+      if (chatRequestIdRef.current === reqId && mountedRef.current) {
+        setIsProcessing(false);
+      }
     }
   };
 
@@ -546,6 +617,11 @@ export function AiChatScreen() {
         <View style={styles.botBubble}>
           {/* Nội dung hội thoại / giải thích của bot */}
           <Text style={styles.botMessageText}>{item.content}</Text>
+          {(metadataObj as any)?.partial_reasoning ? (
+            <Text style={{ fontSize: 11, color: '#64748B', marginTop: 4, fontStyle: 'italic' }}>
+              {t('aiChat.partialReasoningNote')}
+            </Text>
+          ) : null}
 
           {/* Thanh quá trình suy luận & phản biện ngầm (Reasoning Thought Accordion) */}
           {hasThought && (
@@ -988,6 +1064,15 @@ export function AiChatScreen() {
           <View style={styles.loadingRow}>
             <ActivityIndicator size="small" color="#6366F1" />
             <Text style={styles.loadingText}>{t('aiChat.loadingText')}</Text>
+            <Pressable
+              onPress={cancelInFlightChat}
+              hitSlop={8}
+              style={{ marginLeft: 'auto', paddingHorizontal: 8, paddingVertical: 3 }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '700', color: '#6366F1' }}>
+                {t('field.cancelBtn')}
+              </Text>
+            </Pressable>
           </View>
         )}
 

@@ -8,6 +8,34 @@ function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.trim().length > 0;
 }
 
+/**
+ * Deterministically strip harmless parenthetical Hanzi glosses accidentally appended inside
+ * an otherwise valid Latin tone-marked Pinyin string (e.g. "yún duān (雲端)" -> "yún duān").
+ * Never fabricates missing Pinyin and never accepts strings that still lack Latin Pinyin or retain Hanzi.
+ */
+export function sanitizeParentheticalHanziFromPinyin(rawPinyin: unknown): {
+  pinyin: string;
+  normalized: boolean;
+} {
+  if (typeof rawPinyin !== 'string') {
+    return { pinyin: '', normalized: false };
+  }
+  const trimmed = rawPinyin.trim();
+  if (!trimmed || !/[\u4e00-\u9fa5]/.test(trimmed)) {
+    return { pinyin: trimmed, normalized: false };
+  }
+  const stripped = trimmed
+    .replace(/\s*[(（][^()（）]*[\u4e00-\u9fff][^()（）]*[)）]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const hasLatinPinyin = /[a-zA-Zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜü]/.test(stripped);
+  const stillHasHanzi = /[\u4e00-\u9fa5]/.test(stripped);
+  if (stripped && hasLatinPinyin && !stillHasHanzi) {
+    return { pinyin: stripped, normalized: true };
+  }
+  return { pinyin: trimmed, normalized: false };
+}
+
 export function validateVocabTerm(term: unknown): ValidationOutcome {
   if (!term || typeof term !== 'object') {
     return { valid: false, errors: ['term_must_be_object'] };
@@ -16,7 +44,7 @@ export function validateVocabTerm(term: unknown): ValidationOutcome {
   const errors: string[] = [];
   if (!isNonEmptyString(t.original_term)) errors.push('missing_original_term');
   if (!isNonEmptyString(t.tw_traditional)) errors.push('missing_tw_traditional');
-  if (typeof t.pinyin !== 'string' || /[\u4e00-\u9fa5]/.test(t.pinyin)) {
+  if (typeof t.pinyin !== 'string' || !t.pinyin.trim() || /[\u4e00-\u9fa5]/.test(t.pinyin)) {
     errors.push('invalid_pinyin_type');
   }
   if (t.vi !== undefined && typeof t.vi !== 'string') {

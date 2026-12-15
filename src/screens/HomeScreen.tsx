@@ -281,13 +281,19 @@ export function HomeScreen() {
     const requestLang = getRuntimeAppLanguage();
     const online = await ensureOnline(t('home.textAnalyzeFeature'));
     if (!online) return;
+    activeTurnAbortRef.current?.abort();
+    const turnController = new AbortController();
+    activeTurnAbortRef.current = turnController;
     isProcessingRef.current = true;
     setIsProcessing(true);
     setNewlyAdded([]);
     setPendingItems(null);
     setMascotState('processing', getRandomPhrase('processing', appLanguage));
     try {
-      const result = await analyzeText(text, field, undefined, requestLang);
+      const result = await analyzeText(text, field, undefined, requestLang, {
+        signal: turnController.signal,
+      });
+      if (turnController.signal.aborted) return;
       if (result.items && result.items.length > 0) {
         setPendingItems(result.items);
         setMascotState('eureka', t('home.analyzedReady'));
@@ -295,6 +301,9 @@ export function HomeScreen() {
         setMascotState('confused', t('home.noSentenceExtracted'));
       }
     } catch (err: any) {
+      if (err?.code === 'REQUEST_ABORTED' || turnController.signal.aborted) {
+        return;
+      }
       setMascotState('confused', t('home.genericErrorRetry'));
       if (err.message && err.message.includes('API Key')) {
         Alert.alert(
@@ -309,6 +318,9 @@ export function HomeScreen() {
         Alert.alert(t('common.error'), err.message);
       }
     } finally {
+      if (activeTurnAbortRef.current === turnController) {
+        activeTurnAbortRef.current = null;
+      }
       setIsProcessing(false);
       isProcessingRef.current = false;
     }

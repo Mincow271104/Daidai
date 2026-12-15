@@ -48,78 +48,122 @@ export function WordContextModal({
   const [aiSuggestedTopic, setAiSuggestedTopic] = useState<string>('other');
   const [showTopicPicker, setShowTopicPicker] = useState<boolean>(false);
 
-  useEffect(() => {
-    if (visible && word) {
-      const requestLang = getRuntimeAppLanguage();
-      setIsSaved(false);
-      setError(null);
-      setData(null);
-      setIsLoading(true);
-      setSelectedTopic('other');
-      setAiSuggestedTopic('other');
-
-      explainWordInContext(word, fullSentence, fieldKey, false, requestLang)
-        .then((res) => {
-          setData(res);
-          if (res.is_local) {
-            setIsSaved(true);
-          }
-          // AI tự động phân tích và chọn chủ đề phù hợp nhất từ danh sách chủ đề người dùng
-          const hintMeaning =
-            requestLang === 'en'
-              ? res?.en_in_context || res?.vi_in_context || ''
-              : res?.vi_in_context || '';
-          classifyTopicForContent(word + ' ' + hintMeaning, fullSentence, requestLang)
-            .then((top) => {
-              if (top) {
-                setSelectedTopic(top);
-                setAiSuggestedTopic(top);
-              }
-            })
-            .catch(() => {});
-        })
-        .catch((err) => {
-          setError(err?.message || t('components.wordContextError'));
-        })
-        .finally(() => {
-          setIsLoading(false);
-        });
-    }
-  }, [visible, word, fullSentence, fieldKey]);
-
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const requestIdRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(true);
   const isDeepAnalyzingRef = useRef(false);
 
-  const handleDeepAnalyzeAI = async () => {
-    if (!word || isDeepAnalyzingRef.current) return;
-    const requestLang = getRuntimeAppLanguage();
-    isDeepAnalyzingRef.current = true;
-    setIsLoading(true);
-    setError(null);
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      const res = await explainWordInContext(word, fullSentence, fieldKey, true, requestLang);
-      setData(res);
-      setIsSaved(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestIdRef.current += 1;
+      activeAbortRef.current?.abort();
+      activeAbortRef.current = null;
+    };
+  }, []);
 
-      // Cập nhật lại phân loại chủ đề sau khi AI phân tích sâu
+  const executeLookup = async (forceAI: boolean) => {
+    const requestLang = getRuntimeAppLanguage();
+    activeAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+    const reqId = ++requestIdRef.current;
+    const deadlineAtMs = Date.now() + 14_000;
+
+    if (forceAI) {
+      isDeepAnalyzingRef.current = true;
+    } else {
+      setIsSaved(false);
+      setData(null);
+      setSelectedTopic('other');
+      setAiSuggestedTopic('other');
+    }
+    setError(null);
+    setIsLoading(true);
+
+    try {
+      const res = await explainWordInContext(word, fullSentence, fieldKey, forceAI, requestLang, {
+        signal: controller.signal,
+        deadlineAtMs,
+        totalBudgetMs: 14_000,
+      });
+      if (!mountedRef.current || requestIdRef.current !== reqId || controller.signal.aborted) {
+        return;
+      }
+      setData(res);
+      setIsSaved(forceAI ? false : Boolean(res.is_local));
+
       const hintMeaning =
         requestLang === 'en'
           ? res?.en_in_context || res?.vi_in_context || ''
           : res?.vi_in_context || '';
-      classifyTopicForContent(word + ' ' + hintMeaning, fullSentence, requestLang)
+      classifyTopicForContent(word + ' ' + hintMeaning, fullSentence, requestLang, {
+        signal: controller.signal,
+        deadlineAtMs,
+        totalBudgetMs: 14_000,
+      })
         .then((top) => {
-          if (top) {
+          if (
+            top &&
+            mountedRef.current &&
+            requestIdRef.current === reqId &&
+            !controller.signal.aborted
+          ) {
             setSelectedTopic(top);
             setAiSuggestedTopic(top);
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          // Optional topic classification failure preserves valid explanation
+        });
     } catch (err: any) {
-      setError(err?.message || t('components.wordContextDeepError'));
+      if (
+        err?.code === 'REQUEST_ABORTED' ||
+        controller.signal.aborted ||
+        requestIdRef.current !== reqId ||
+        !mountedRef.current
+      ) {
+        return;
+      }
+      setError(
+        err?.message ||
+          t(forceAI ? 'components.wordContextDeepError' : 'components.wordContextError')
+      );
     } finally {
+      if (activeAbortRef.current === controller) {
+        activeAbortRef.current = null;
+      }
+      if (forceAI) {
+        isDeepAnalyzingRef.current = false;
+      }
+      if (mountedRef.current && requestIdRef.current === reqId) {
+        setIsLoading(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!visible || !word) {
+      requestIdRef.current += 1;
+      activeAbortRef.current?.abort();
+      activeAbortRef.current = null;
       setIsLoading(false);
       isDeepAnalyzingRef.current = false;
+      return;
     }
+    executeLookup(false);
+    return () => {
+      requestIdRef.current += 1;
+      activeAbortRef.current?.abort();
+      activeAbortRef.current = null;
+    };
+  }, [visible, word, fullSentence, fieldKey]);
+
+  const handleDeepAnalyzeAI = async () => {
+    if (!word || isDeepAnalyzingRef.current) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    await executeLookup(true);
   };
 
   const display = data

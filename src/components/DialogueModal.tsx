@@ -60,6 +60,20 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
   const [isGeneratingCustom, setIsGeneratingCustom] = useState(false);
   const [loadingScenarioId, setLoadingScenarioId] = useState<string | null>(null);
   const isGeneratingRef = useRef(false);
+  const activeGenAbortRef = useRef<AbortController | null>(null);
+  const genRequestIdRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      genRequestIdRef.current += 1;
+      activeGenAbortRef.current?.abort();
+      activeGenAbortRef.current = null;
+      isGeneratingRef.current = false;
+    };
+  }, []);
 
   // Danh sách toàn bộ các lượt của kịch bản hiện tại (Tối ưu 1: Single-call / Prebaked)
   const [allTurns, setAllTurns] = useState<DialogueTurn[]>([]);
@@ -100,15 +114,26 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
       setCustomPromptInput('');
       setCustomRoleInput('');
       setLoadingScenarioId(null);
+      setIsGeneratingCustom(false);
       isGeneratingRef.current = false;
       loadCustomList();
+    } else {
+      genRequestIdRef.current += 1;
+      activeGenAbortRef.current?.abort();
+      activeGenAbortRef.current = null;
+      isGeneratingRef.current = false;
+      setIsGeneratingCustom(false);
+      setLoadingScenarioId(null);
     }
   }, [visible, loadCustomList]);
 
   // ─── Bắt đầu kịch bản có sẵn (Tối ưu 3: 0 Token Gemini) ──────────
 
   const startScenario = async (scenario: Scenario) => {
-    if (isGeneratingRef.current) return;
+    activeGenAbortRef.current?.abort();
+    const genController = new AbortController();
+    activeGenAbortRef.current = genController;
+    const reqId = ++genRequestIdRef.current;
     isGeneratingRef.current = true;
     setLoadingScenarioId(scenario.id);
     Haptics.selectionAsync();
@@ -131,7 +156,16 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
         // Nếu chưa có prebaked turns, gọi sinh trọn gói 1 lần duy nhất
         const requestLang = getRuntimeAppLanguage();
         setIsGeneratingCustom(true);
-        const turns = await generateFullDialogueScenario(scenario.prompt, scenario.topic, undefined, requestLang);
+        const turns = await generateFullDialogueScenario(
+          scenario.prompt,
+          scenario.topic,
+          undefined,
+          requestLang,
+          { signal: genController.signal }
+        );
+        if (!mountedRef.current || genRequestIdRef.current !== reqId || genController.signal.aborted) {
+          return;
+        }
         setActiveScenario(scenario);
         setHistory([]);
         setRecapSentences([]);
@@ -145,11 +179,24 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
         speakChinese(turns[0].character_tw);
       }
     } catch (e: any) {
+      if (
+        e?.code === 'REQUEST_ABORTED' ||
+        genController.signal.aborted ||
+        genRequestIdRef.current !== reqId ||
+        !mountedRef.current
+      ) {
+        return;
+      }
       Alert.alert(t('common.error'), e.message || t('components.dialogueCreateFail'));
     } finally {
-      setIsGeneratingCustom(false);
-      setLoadingScenarioId(null);
-      isGeneratingRef.current = false;
+      if (activeGenAbortRef.current === genController) {
+        activeGenAbortRef.current = null;
+      }
+      if (mountedRef.current && genRequestIdRef.current === reqId) {
+        setIsGeneratingCustom(false);
+        setLoadingScenarioId(null);
+        isGeneratingRef.current = false;
+      }
     }
   };
 
@@ -176,7 +223,6 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
   // ─── Tạo mới kịch bản cá nhân hóa (Tối ưu 1: Đúng 1 API call) ────
 
   const handleCreateCustomScenario = async () => {
-    if (isGeneratingRef.current) return;
     const prompt = customPromptInput.trim();
     if (!prompt) {
       Alert.alert(t('common.notice'), t('components.dialogueEmptyPrompt'));
@@ -185,11 +231,24 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
 
     const role = customRoleInput.trim();
     const requestLang = getRuntimeAppLanguage();
+    activeGenAbortRef.current?.abort();
+    const genController = new AbortController();
+    activeGenAbortRef.current = genController;
+    const reqId = ++genRequestIdRef.current;
     isGeneratingRef.current = true;
     setIsGeneratingCustom(true);
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      const turns = await generateFullDialogueScenario(prompt, 'custom', role || undefined, requestLang);
+      const turns = await generateFullDialogueScenario(
+        prompt,
+        'custom',
+        role || undefined,
+        requestLang,
+        { signal: genController.signal }
+      );
+      if (!mountedRef.current || genRequestIdRef.current !== reqId || genController.signal.aborted) {
+        return;
+      }
 
       // Lưu vào SQLite để lần sau chơi offline không tốn API
       const title = prompt.length > 25 ? prompt.slice(0, 25) + '...' : prompt;
@@ -199,6 +258,10 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
         topic: 'custom',
         turns,
       });
+
+      if (!mountedRef.current || genRequestIdRef.current !== reqId || genController.signal.aborted) {
+        return;
+      }
 
       await loadCustomList();
       setShowCreateCustom(false);
@@ -214,10 +277,23 @@ export function DialogueModal({ visible, onClose, onSaveSentence }: DialogueModa
       setSelectedOptionIndex(null);
       speakChinese(turns[0].character_tw);
     } catch (e: any) {
+      if (
+        e?.code === 'REQUEST_ABORTED' ||
+        genController.signal.aborted ||
+        genRequestIdRef.current !== reqId ||
+        !mountedRef.current
+      ) {
+        return;
+      }
       Alert.alert(t('common.error'), e.message || t('components.dialogueCreateFail'));
     } finally {
-      setIsGeneratingCustom(false);
-      isGeneratingRef.current = false;
+      if (activeGenAbortRef.current === genController) {
+        activeGenAbortRef.current = null;
+      }
+      if (mountedRef.current && genRequestIdRef.current === reqId) {
+        setIsGeneratingCustom(false);
+        isGeneratingRef.current = false;
+      }
     }
   };
 

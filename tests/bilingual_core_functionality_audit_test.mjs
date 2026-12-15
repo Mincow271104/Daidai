@@ -916,7 +916,9 @@ test('AI-LOC-08: async race guards & vocabulary save in EN preserve session inte
   assert.ok(aiChatSrc.includes('metaEn || tw'));
 
   const fieldSrc = fs.readFileSync(path.join(projectRoot, 'src/screens/FieldScreen.tsx'), 'utf8');
-  assert.ok(fieldSrc.includes('latestRequestedFieldRef.current !== fieldKey'));
+  const fieldCtrlSrc = fs.readFileSync(path.join(projectRoot, 'src/services/fieldSuggestionsController.ts'), 'utf8');
+  assert.ok(fieldSrc.includes('FieldSuggestionRequestManager') && fieldSrc.includes('executeFieldSuggestionLoad'));
+  assert.ok(fieldCtrlSrc.includes('manager.isLatest(id)') && fieldCtrlSrc.includes('new AbortController()'));
 
   const convSrc = fs.readFileSync(path.join(projectRoot, 'src/screens/ConversationScreen.tsx'), 'utf8');
   assert.ok(convSrc.includes('activeSessionIdRef.current === targetSessionId'));

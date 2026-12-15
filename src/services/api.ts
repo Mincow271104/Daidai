@@ -21,6 +21,7 @@ import { cleanChineseText, splitPinyinIntoSyllables, normalizeSearchText } from 
 import {
   getCache,
   setCache,
+  deleteCacheByPrefix,
   getFuzzyCache,
   setFuzzyCache,
   findOfflinePhraseFuzzy,
@@ -51,6 +52,7 @@ import {
   validateAiQuest,
   validateVocabTerm,
   validateDialogueTurnResponse,
+  sanitizeParentheticalHanziFromPinyin,
 } from './validators';
 import {
   SpeechRegister,
@@ -91,7 +93,11 @@ import {
   buildSuggestTermsPrompt,
 } from './aiPrompts';
 import { rankPhraseCorrections } from './feedbackRelevance';
-import { getAvailableModelsForKey, invalidateModelCapabilitiesCache } from './modelCapabilities';
+import {
+  getAvailableModelsForKey,
+  invalidateModelCapabilitiesCache,
+  setDefaultPersistentCapabilityStore,
+} from './modelCapabilities';
 import {
   appendDiagnostic,
   DiagnosticBackgroundPassState,
@@ -157,8 +163,54 @@ export function setCustomUserKeys(keys: string[]): void {
   console.log(`[Gemini] Đã nạp ${customUserKeys.length} API Key từ bộ nhớ an toàn`);
 }
 
+const CAP_CACHE_PREFIX = 'cap_models:v1:';
+
+const persistentCapabilityStore = {
+  async load(fp: string): Promise<{ models: string[]; expiresAt: number } | null> {
+    try {
+      const raw = await getCache(`${CAP_CACHE_PREFIX}${fp}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        Array.isArray(parsed.models) &&
+        typeof parsed.expiresAt === 'number' &&
+        parsed.expiresAt > Date.now()
+      ) {
+        return { models: parsed.models, expiresAt: parsed.expiresAt };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  },
+  async save(fp: string, entry: { models: string[]; expiresAt: number }): Promise<void> {
+    try {
+      await setCache(
+        `${CAP_CACHE_PREFIX}${fp}`,
+        JSON.stringify({ models: entry.models, expiresAt: entry.expiresAt })
+      );
+    } catch {
+      // ignore if DB not yet initialized
+    }
+  },
+  async clear(fp?: string): Promise<void> {
+    try {
+      if (!fp) {
+        await deleteCacheByPrefix(CAP_CACHE_PREFIX);
+        return;
+      }
+      await setCache(`${CAP_CACHE_PREFIX}${fp}`, JSON.stringify({ models: [], expiresAt: 0 }));
+    } catch {
+      // ignore
+    }
+  },
+};
+
 export function ensureGeminiKeysInitialized(): Promise<void> {
   if (!keyInitPromise) {
+    setDefaultPersistentCapabilityStore(persistentCapabilityStore);
     keyInitPromise = (async () => {
       const res = await loadAndMigrateGeminiKeys({
         getLegacyKeys: getLegacySqlApiKeys,
@@ -335,17 +387,26 @@ const MODEL_POOL: string[] = selectAuthoritativeModelPool([
 export const AI_CHAT_MODELS: string[] = selectAuthoritativeModelPool([
   'gemini-3.5-flash-lite',
   'gemini-flash-lite-latest',
+  'gemini-3.1-flash-lite',
   'gemini-3.6-flash',
   'gemini-4-hydrogen',
   'gemini-3.5-flash',
-  'gemini-3.1-flash-lite',
   'gemini-3.8-flash',
 ]);
 
 export type ThinkingLevel = 'minimal' | 'low' | 'medium' | 'high';
 
 export interface GeminiTaskProfile {
-  name: 'AUDIO_STT' | 'AUDIO_TO_TRANSLATION' | 'TEXT_TRANSLATION' | 'BACKGROUND_ENRICHMENT' | 'AI_CHAT';
+  name:
+    | 'AUDIO_STT'
+    | 'AUDIO_TO_TRANSLATION'
+    | 'TEXT_TRANSLATION'
+    | 'BACKGROUND_ENRICHMENT'
+    | 'FIELD_TERM_SUGGESTIONS'
+    | 'LIGHTWEIGHT_LOOKUP'
+    | 'ROLEPLAY_GENERATION'
+    | 'AI_CHAT'
+    | 'AI_CHAT_REASONING';
   models: string[];
   thinkingLevel?: ThinkingLevel;
   timeoutMs: number;
@@ -354,8 +415,8 @@ export interface GeminiTaskProfile {
 }
 
 /**
- * Explicit task-specific Cloud routing profiles separating latency-sensitive audio/translation
- * calls from general chat reasoning while keeping fallback chains short and audio-compatible.
+ * Explicit task-specific Cloud routing profiles separating latency-sensitive audio/translation,
+ * Field suggestions, lightweight lookups, roleplay generation, and Flash/Reasoning chat.
  */
 export const GEMINI_TASK_PROFILES: Record<GeminiTaskProfile['name'], GeminiTaskProfile> = {
   AUDIO_STT: {
@@ -363,6 +424,8 @@ export const GEMINI_TASK_PROFILES: Record<GeminiTaskProfile['name'], GeminiTaskP
     models: selectAuthoritativeModelPool([
       ...(process.env.EXPO_PUBLIC_GEMINI_MODEL ? [process.env.EXPO_PUBLIC_GEMINI_MODEL] : []),
       'gemini-3.5-flash-lite',
+      'gemini-flash-lite-latest',
+      'gemini-3.1-flash-lite',
       'gemini-3.6-flash',
       'gemini-3.8-flash',
     ]),
@@ -376,6 +439,8 @@ export const GEMINI_TASK_PROFILES: Record<GeminiTaskProfile['name'], GeminiTaskP
     models: selectAuthoritativeModelPool([
       ...(process.env.EXPO_PUBLIC_GEMINI_MODEL ? [process.env.EXPO_PUBLIC_GEMINI_MODEL] : []),
       'gemini-3.5-flash-lite',
+      'gemini-flash-lite-latest',
+      'gemini-3.1-flash-lite',
       'gemini-3.6-flash',
       'gemini-3.8-flash',
       'gemini-4-hydrogen',
@@ -390,6 +455,8 @@ export const GEMINI_TASK_PROFILES: Record<GeminiTaskProfile['name'], GeminiTaskP
     models: selectAuthoritativeModelPool([
       ...(process.env.EXPO_PUBLIC_GEMINI_MODEL ? [process.env.EXPO_PUBLIC_GEMINI_MODEL] : []),
       'gemini-3.5-flash-lite',
+      'gemini-flash-lite-latest',
+      'gemini-3.1-flash-lite',
       'gemini-3.6-flash',
       'gemini-3.8-flash',
     ]),
@@ -409,12 +476,67 @@ export const GEMINI_TASK_PROFILES: Record<GeminiTaskProfile['name'], GeminiTaskP
     totalBudgetMs: 14_000,
     maxAttempts: 3,
   },
+  FIELD_TERM_SUGGESTIONS: {
+    name: 'FIELD_TERM_SUGGESTIONS',
+    models: selectAuthoritativeModelPool([
+      ...(process.env.EXPO_PUBLIC_GEMINI_MODEL ? [process.env.EXPO_PUBLIC_GEMINI_MODEL] : []),
+      'gemini-3.5-flash-lite',
+      'gemini-flash-lite-latest',
+      'gemini-3.1-flash-lite',
+      'gemini-3.6-flash',
+      'gemini-3.8-flash',
+    ]),
+    thinkingLevel: 'minimal',
+    timeoutMs: 9_000,
+    totalBudgetMs: 14_000,
+    maxAttempts: 4,
+  },
+  LIGHTWEIGHT_LOOKUP: {
+    name: 'LIGHTWEIGHT_LOOKUP',
+    models: selectAuthoritativeModelPool([
+      ...(process.env.EXPO_PUBLIC_GEMINI_MODEL ? [process.env.EXPO_PUBLIC_GEMINI_MODEL] : []),
+      'gemini-3.5-flash-lite',
+      'gemini-flash-lite-latest',
+      'gemini-3.1-flash-lite',
+      'gemini-3.6-flash',
+      'gemini-3.8-flash',
+    ]),
+    thinkingLevel: 'minimal',
+    timeoutMs: 9_000,
+    totalBudgetMs: 14_000,
+    maxAttempts: 4,
+  },
+  ROLEPLAY_GENERATION: {
+    name: 'ROLEPLAY_GENERATION',
+    models: selectAuthoritativeModelPool([
+      ...(process.env.EXPO_PUBLIC_GEMINI_MODEL ? [process.env.EXPO_PUBLIC_GEMINI_MODEL] : []),
+      'gemini-3.5-flash-lite',
+      'gemini-flash-lite-latest',
+      'gemini-3.1-flash-lite',
+      'gemini-3.6-flash',
+      'gemini-3.8-flash',
+      'gemini-4-hydrogen',
+    ]),
+    thinkingLevel: 'minimal',
+    timeoutMs: 12_000,
+    totalBudgetMs: 18_000,
+    maxAttempts: 4,
+  },
   AI_CHAT: {
     name: 'AI_CHAT',
     models: AI_CHAT_MODELS,
-    timeoutMs: 14_000,
-    totalBudgetMs: 25_000,
+    thinkingLevel: 'minimal',
+    timeoutMs: 12_000,
+    totalBudgetMs: 20_000,
     maxAttempts: 5,
+  },
+  AI_CHAT_REASONING: {
+    name: 'AI_CHAT_REASONING',
+    models: AI_CHAT_MODELS,
+    thinkingLevel: 'medium',
+    timeoutMs: 16_000,
+    totalBudgetMs: 32_000,
+    maxAttempts: 6,
   },
 };
 
@@ -560,14 +682,23 @@ export function classifyGemini429(bodyText: string, headerRetryAfterMs: number |
 
   const msg = String(errObj?.message ?? bodyText ?? '').toLowerCase();
 
-  // 1. Billing / tier restriction
+  // 1. Confirmed structured billing / tier restrictions (never treat generic "plan and billing details" footer alone as hard billing block)
   for (const d of details) {
     const reason = String(d?.reason ?? '').toUpperCase();
     if (reason.includes('BILLING') || reason.includes('TIER') || reason.includes('FREE_TIER_DISABLED')) {
       return { scope: 'billing_or_tier', retryAfterMs };
     }
   }
-  if (msg.includes('billing') || msg.includes('free tier is not available')) {
+  if (
+    msg.includes('free tier is not available') ||
+    msg.includes('billing is disabled') ||
+    msg.includes('billing_disabled') ||
+    msg.includes('billing not enabled') ||
+    msg.includes('billing must be enabled') ||
+    msg.includes('enable billing') ||
+    msg.includes('requires billing') ||
+    msg.includes('billing account')
+  ) {
     return { scope: 'billing_or_tier', retryAfterMs };
   }
 
@@ -620,7 +751,11 @@ const TERM_ITEM_SCHEMA = {
   properties: {
     original_term: { type: 'STRING' },
     tw_traditional: { type: 'STRING' },
-    pinyin: { type: 'STRING' },
+    pinyin: {
+      type: 'STRING',
+      description:
+        'Tone-marked Latin Hanyu Pinyin with spaced syllables matching tw_traditional (NEVER include Hanzi characters or Chinese parenthetical notes).',
+    },
     vi: { type: 'STRING' },
   },
   required: ['original_term', 'tw_traditional', 'pinyin'],
@@ -873,8 +1008,12 @@ function repairTruncatedJson(str: string): string {
   return repaired;
 }
 
-// ─── Chuẩn hóa và Parse JSON an toàn (Bỏ markdown fences & text thừa) ─────────
-function cleanAndParseJson<T>(raw: string): T {
+interface JsonParseMeta<T> {
+  parsed: T;
+  repaired: boolean;
+}
+
+function cleanAndParseJsonWithMeta<T>(raw: string): JsonParseMeta<T> {
   let text = String(raw || '').trim();
   // Bỏ markdown fences ```json ... ```
   if (text.startsWith('```')) {
@@ -907,16 +1046,20 @@ function cleanAndParseJson<T>(raw: string): T {
 
   // 1. Thử parse trực tiếp
   try {
-    return JSON.parse(text) as T;
+    return { parsed: JSON.parse(text) as T, repaired: false };
   } catch (initialErr) {
     // 2. Tự động phục hồi JSON nếu bị đứt đoạn giữa chừng
     try {
       const repaired = repairTruncatedJson(text);
-      return JSON.parse(repaired) as T;
+      return { parsed: JSON.parse(repaired) as T, repaired: true };
     } catch {
       throw initialErr;
     }
   }
+}
+
+function cleanAndParseJson<T>(raw: string): T {
+  return cleanAndParseJsonWithMeta<T>(raw).parsed;
 }
 
 export interface GeminiCallOptions {
@@ -937,6 +1080,26 @@ export interface GeminiCallOptions {
   audioApproxBytes?: number;
   externalStages?: DiagnosticStageSpans;
   sttSource?: string;
+  skipSuccessDiagnostic?: boolean;
+}
+
+interface GeminiResponseMeta {
+  turnId: string;
+  model: string;
+  status: number;
+  finishReason: string;
+  repaired: boolean;
+  truncated: boolean;
+  latencyMs: number;
+  discoveryMs: number;
+  requestMs: number;
+  fallbackMs: number;
+  httpAttemptCount: number;
+  discoveryRequests: number;
+  retryCount: number;
+  fallbackCount: number;
+  usageMetadata?: DiagnosticUsageMetadata;
+  guardrailWarnings?: string[];
 }
 
 // ─── Lõi gọi Gemini: Tự động đổi key & model khi lỗi hoặc hết quota ──────────
@@ -947,6 +1110,17 @@ async function callGemini<T>(
   customSystem?: string,
   options?: GeminiCallOptions | string[]
 ): Promise<T> {
+  const { data } = await callGeminiWithMeta<T>(parts, schema, maxTokens, customSystem, options);
+  return data;
+}
+
+async function callGeminiWithMeta<T>(
+  parts: any[],
+  schema: object,
+  maxTokens: number,
+  customSystem?: string,
+  options?: GeminiCallOptions | string[]
+): Promise<{ data: T; meta: GeminiResponseMeta }> {
   let overrideModels: string[] | undefined;
   let thinkingLevel: ThinkingLevel | undefined;
   let explicitLang: AppLanguage | undefined;
@@ -964,6 +1138,7 @@ async function callGemini<T>(
   let audioApproxBytes: number | undefined;
   let externalStages: DiagnosticStageSpans | undefined;
   let sttSource: string | undefined;
+  let skipSuccessDiagnostic = false;
 
   if (Array.isArray(options)) {
     overrideModels = options;
@@ -985,6 +1160,7 @@ async function callGemini<T>(
     audioApproxBytes = options.audioApproxBytes;
     externalStages = options.externalStages;
     sttSource = options.sttSource;
+    skipSuccessDiagnostic = Boolean(options.skipSuccessDiagnostic);
   }
   const reqLang = snapshotLang(explicitLang);
   const resolvedTurnId = turnId ?? generateOpaqueTurnId();
@@ -1233,9 +1409,10 @@ async function callGemini<T>(
             const retryMs = nowFn() - retryStart;
             if (retryRes.ok) {
               const retryData: any = JSON.parse(retryRes.text);
+              const retryFinishReason = String(retryData?.candidates?.[0]?.finishReason ?? 'UNKNOWN');
               const retryRaw = retryData?.candidates?.[0]?.content?.parts?.[0]?.text;
               if (retryRaw) {
-                const parsed = cleanAndParseJson<T>(retryRaw);
+                const { parsed, repaired } = cleanAndParseJsonWithMeta<T>(retryRaw);
                 let warnings: string[] | undefined;
                 if (parsed && typeof parsed === 'object') {
                   const guard = validateTaiwanOutput(parsed as any);
@@ -1244,22 +1421,46 @@ async function callGemini<T>(
                     console.warn('[TaiwanGuard]', guard.warnings.join(', '));
                   }
                 }
-                appendDiagnostic({
-                  ...diagBase(),
-                  model,
-                  status: retryRes.status,
-                  latencyMs: nowFn() - callStartedAt,
-                  stages: {
-                    ...externalStages,
-                    model_capability_discovery_ms: discoveryMsTotal,
-                    gemini_request_ms: retryMs,
-                    gemini_fallback_or_retry_ms: priorAttemptMsTotal,
-                  },
-                  usageMetadata: extractUsageMetadata(retryData),
-                  guardrailWarnings: warnings,
-                });
+                const usageMetadata = extractUsageMetadata(retryData);
+                const latencyMs = nowFn() - callStartedAt;
+                if (!skipSuccessDiagnostic) {
+                  appendDiagnostic({
+                    ...diagBase(),
+                    model,
+                    status: retryRes.status,
+                    latencyMs,
+                    stages: {
+                      ...externalStages,
+                      model_capability_discovery_ms: discoveryMsTotal,
+                      gemini_request_ms: retryMs,
+                      gemini_fallback_or_retry_ms: priorAttemptMsTotal,
+                    },
+                    usageMetadata,
+                    guardrailWarnings: warnings,
+                  });
+                }
                 keySucceeded = true;
-                return parsed;
+                return {
+                  data: parsed,
+                  meta: {
+                    turnId: resolvedTurnId,
+                    model,
+                    status: retryRes.status,
+                    finishReason: retryFinishReason,
+                    repaired,
+                    truncated: repaired || retryFinishReason === 'MAX_TOKENS',
+                    latencyMs,
+                    discoveryMs: discoveryMsTotal,
+                    requestMs: retryMs,
+                    fallbackMs: priorAttemptMsTotal,
+                    httpAttemptCount,
+                    discoveryRequests,
+                    retryCount,
+                    fallbackCount,
+                    usageMetadata,
+                    guardrailWarnings: warnings,
+                  },
+                };
               }
             }
             priorAttemptMsTotal += retryMs;
@@ -1387,8 +1588,8 @@ async function callGemini<T>(
           }
 
           if (FALLBACK_OVERLOAD_STATUSES.has(res.status)) {
-            if (res.status === 503) {
-              markModelCooldown(model, res.retryAfterMs ?? MODEL_COOLDOWN_MS);
+            if (res.status >= 500) {
+              markModelCooldown(model, res.retryAfterMs ?? MODEL_COOLDOWN_MS, nowFn());
             }
             appendDiagnostic({
               ...diagBase(),
@@ -1425,16 +1626,17 @@ async function callGemini<T>(
         }
 
         const data: any = JSON.parse(res.text);
+        const finishReason = String(data?.candidates?.[0]?.finishReason ?? 'UNKNOWN');
         const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (!raw) {
           priorAttemptMsTotal += attemptMs;
-          lastError = `${model}: phản hồi rỗng (${data?.candidates?.[0]?.finishReason ?? 'UNKNOWN'})`;
+          lastError = `${model}: phản hồi rỗng (${finishReason})`;
           console.warn(`[Gemini] ${lastError}, chuyển model...`);
           continue;
         }
 
         try {
-          const parsed = cleanAndParseJson<T>(raw);
+          const { parsed, repaired } = cleanAndParseJsonWithMeta<T>(raw);
           let warnings: string[] | undefined;
           if (parsed && typeof parsed === 'object') {
             const guard = validateTaiwanOutput(parsed as any);
@@ -1443,27 +1645,51 @@ async function callGemini<T>(
               console.warn('[TaiwanGuard]', guard.warnings.join(', '));
             }
           }
-          appendDiagnostic({
-            ...diagBase(),
-            model,
-            status: res.status,
-            latencyMs: nowFn() - callStartedAt,
-            stages: {
-              ...externalStages,
-              model_capability_discovery_ms: discoveryMsTotal,
-              gemini_request_ms: attemptMs,
-              gemini_fallback_or_retry_ms: priorAttemptMsTotal,
-            },
-            usageMetadata: extractUsageMetadata(data),
-            guardrailWarnings: warnings,
-          });
+          const usageMetadata = extractUsageMetadata(data);
+          const latencyMs = nowFn() - callStartedAt;
+          if (!skipSuccessDiagnostic) {
+            appendDiagnostic({
+              ...diagBase(),
+              model,
+              status: res.status,
+              latencyMs,
+              stages: {
+                ...externalStages,
+                model_capability_discovery_ms: discoveryMsTotal,
+                gemini_request_ms: attemptMs,
+                gemini_fallback_or_retry_ms: priorAttemptMsTotal,
+              },
+              usageMetadata,
+              guardrailWarnings: warnings,
+            });
+          }
           // Đưa model thành công lên đầu danh sách cục bộ
           if (i > 0) {
             activeModels.splice(i, 1);
             activeModels.unshift(model);
           }
           keySucceeded = true;
-          return parsed;
+          return {
+            data: parsed,
+            meta: {
+              turnId: resolvedTurnId,
+              model,
+              status: res.status,
+              finishReason,
+              repaired,
+              truncated: repaired || finishReason === 'MAX_TOKENS',
+              latencyMs,
+              discoveryMs: discoveryMsTotal,
+              requestMs: attemptMs,
+              fallbackMs: priorAttemptMsTotal,
+              httpAttemptCount,
+              discoveryRequests,
+              retryCount,
+              fallbackCount,
+              usageMetadata,
+              guardrailWarnings: warnings,
+            },
+          };
         } catch (parseErr: any) {
           priorAttemptMsTotal += attemptMs;
           lastError = `${model} parse error`;
@@ -1476,6 +1702,10 @@ async function callGemini<T>(
         }
         priorAttemptMsTotal += nowFn() - attemptStartedAt;
         throwIfAbortedOrExpired(model);
+        // Apply temporary cooldown on model timeout (only when NOT cancelled by caller signal)
+        if (!signal?.aborted && (e?.name === 'AbortError' || e?.code === 'TIMEOUT')) {
+          markModelCooldown(model, MODEL_COOLDOWN_MS, nowFn());
+        }
         const safeCode = sanitizeErrorForLog(e);
         const rawMsg = typeof e?.message === 'string' ? e.message : '';
         lastError = `${model}: ${safeCode}`;
@@ -2220,7 +2450,14 @@ export async function processAudio(
 export async function analyzeChunks(
   sentenceTw: string,
   existingChunks?: string[],
-  appLanguage?: AppLanguage
+  appLanguage?: AppLanguage,
+  options?: {
+    signal?: AbortSignal;
+    deadlineAtMs?: number;
+    totalBudgetMs?: number;
+    turnId?: string;
+    nowFn?: () => number;
+  }
 ): Promise<ChunkAnalysisItem[]> {
   const reqLang = snapshotLang(appLanguage);
   const normSentence = cleanChineseText(sentenceTw);
@@ -2250,7 +2487,16 @@ export async function analyzeChunks(
     CHUNKS_SCHEMA,
     500,
     undefined,
-    { lang: reqLang }
+    {
+      lang: reqLang,
+      taskProfile: GEMINI_TASK_PROFILES.LIGHTWEIGHT_LOOKUP,
+      task: 'chunk_analysis',
+      signal: options?.signal,
+      deadlineAtMs: options?.deadlineAtMs,
+      totalBudgetMs: options?.totalBudgetMs,
+      turnId: options?.turnId,
+      nowFn: options?.nowFn,
+    }
   );
 
   const result = (res.chunks ?? []).filter((c) => c && typeof c.tw === 'string' && c.tw.trim());
@@ -2272,9 +2518,18 @@ export async function explainWordInContext(
   fullSentence: string,
   fieldKey?: string,
   forceAI: boolean = false,
-  appLanguage?: AppLanguage
+  appLanguage?: AppLanguage,
+  options?: {
+    signal?: AbortSignal;
+    deadlineAtMs?: number;
+    totalBudgetMs?: number;
+    turnId?: string;
+    nowFn?: () => number;
+  }
 ): Promise<WordContextExplanation> {
   const reqLang = snapshotLang(appLanguage);
+  const nowFn = options?.nowFn ?? Date.now;
+  assertTurnNotExpiredOrAborted(reqLang, options?.deadlineAtMs, nowFn, options?.signal);
   const normWord = cleanChineseText(word.trim());
   const normSentence = cleanChineseText(fullSentence.trim());
   const cacheKey = `b3:v1:${reqLang}:wordctx:${normWord}:${normSentence}`;
@@ -2332,9 +2587,18 @@ export async function explainWordInContext(
     const res = await callGemini<WordContextExplanation>(
       [{ text: promptText }],
       WORD_CONTEXT_SCHEMA,
-      500,
+      650,
       undefined,
-      { lang: reqLang }
+      {
+        lang: reqLang,
+        taskProfile: GEMINI_TASK_PROFILES.LIGHTWEIGHT_LOOKUP,
+        task: 'word_context',
+        signal: options?.signal,
+        deadlineAtMs: options?.deadlineAtMs,
+        totalBudgetMs: options?.totalBudgetMs,
+        turnId: options?.turnId,
+        nowFn: options?.nowFn,
+      }
     );
 
     const gm = res?.general_meaning?.trim() || '';
@@ -2366,6 +2630,9 @@ export async function explainWordInContext(
 
     return result;
   } catch (err: any) {
+    if (err?.code === 'REQUEST_ABORTED' || options?.signal?.aborted) {
+      throw err;
+    }
     // 4. Fallback offline nếu mạng lỗi, không làm crash ứng dụng
     const offlineMsg = translate(reqLang, 'services.wordContextOfflineNote');
     return {
@@ -2391,9 +2658,18 @@ export async function explainWordInContext(
 export async function classifyTopicForContent(
   content: string,
   contextSentence?: string,
-  appLanguage?: AppLanguage
+  appLanguage?: AppLanguage,
+  options?: {
+    signal?: AbortSignal;
+    deadlineAtMs?: number;
+    totalBudgetMs?: number;
+    turnId?: string;
+    nowFn?: () => number;
+  }
 ): Promise<string> {
   const reqLang = snapshotLang(appLanguage);
+  const nowFn = options?.nowFn ?? Date.now;
+  assertTurnNotExpiredOrAborted(reqLang, options?.deadlineAtMs, nowFn, options?.signal);
   const trimmed = (content || '').trim();
   if (!trimmed) return 'other';
 
@@ -2425,6 +2701,8 @@ export async function classifyTopicForContent(
       }
     }
 
+    assertTurnNotExpiredOrAborted(reqLang, options?.deadlineAtMs, nowFn, options?.signal);
+
     // 3. Gọi Gemini phân loại thông minh
     const topicPromptList = topics
       .map((t) => `- "${t.key}": ${t.is_default === false ? t.label : getTopic(t.key, reqLang).label}`)
@@ -2442,7 +2720,16 @@ export async function classifyTopicForContent(
       },
       256,
       undefined,
-      { lang: reqLang }
+      {
+        lang: reqLang,
+        taskProfile: GEMINI_TASK_PROFILES.LIGHTWEIGHT_LOOKUP,
+        task: 'topic_classification',
+        signal: options?.signal,
+        deadlineAtMs: options?.deadlineAtMs,
+        totalBudgetMs: options?.totalBudgetMs,
+        turnId: options?.turnId,
+        nowFn: options?.nowFn,
+      }
     );
 
     const picked = (res?.topic_key || '').trim().toLowerCase();
@@ -2450,7 +2737,10 @@ export async function classifyTopicForContent(
 
     await setCache(cacheKey, finalTopic);
     return finalTopic;
-  } catch (err) {
+  } catch (err: any) {
+    if (err?.code === 'REQUEST_ABORTED' || options?.signal?.aborted) {
+      throw err;
+    }
     console.warn('classifyTopicForContent error, fallback to other:', sanitizeErrorForLog(err));
     return 'other';
   }
@@ -2587,15 +2877,28 @@ export async function sendAiChatMessage(
   history: { role: 'user' | 'assistant'; content: string }[] = [],
   recentFeedbacks: AiChatFeedback[] = [],
   mode: 'flash' | 'reasoning' = 'flash',
-  appLanguage?: AppLanguage
+  appLanguage?: AppLanguage,
+  options?: {
+    signal?: AbortSignal;
+    deadlineAtMs?: number;
+    totalBudgetMs?: number;
+    turnId?: string;
+    nowFn?: () => number;
+  }
 ): Promise<AiChatReply> {
   const reqLang = snapshotLang(appLanguage);
+  const nowFn = options?.nowFn ?? Date.now;
   const query = (userQuery || '').trim();
   if (!query) {
     throw taggedError(translate(reqLang, 'services.aiChatEmptyQuery'), 'AI_CHAT_EMPTY_QUERY');
   }
 
   const isReasoning = mode === 'reasoning';
+  const profile = isReasoning ? GEMINI_TASK_PROFILES.AI_CHAT_REASONING : GEMINI_TASK_PROFILES.AI_CHAT;
+  const totalBudgetMs = options?.totalBudgetMs ?? profile.totalBudgetMs;
+  const deadlineAtMs = options?.deadlineAtMs ?? (nowFn() + totalBudgetMs);
+  const turnId = options?.turnId ?? generateOpaqueTurnId();
+  assertTurnNotExpiredOrAborted(reqLang, deadlineAtMs, nowFn, options?.signal);
 
   // 1. Rolling context window: chỉ gửi tối đa 4 tin nhắn gần nhất (2 lượt hỏi-đáp)
   const historySection = buildAiChatHistorySection(reqLang, history);
@@ -2615,7 +2918,17 @@ export async function sendAiChatMessage(
         buildAiChatResponseSchema(reqLang),
         1200,
         flashSystem,
-        { overrideModels: AI_CHAT_MODELS, thinkingLevel: 'minimal', lang: reqLang }
+        {
+          taskProfile: GEMINI_TASK_PROFILES.AI_CHAT,
+          task: 'ai_chat_flash',
+          thinkingLevel: 'minimal',
+          lang: reqLang,
+          signal: options?.signal,
+          deadlineAtMs,
+          totalBudgetMs,
+          turnId,
+          nowFn,
+        }
       );
 
       if (reply && typeof reply === 'object') {
@@ -2663,10 +2976,12 @@ export async function sendAiChatMessage(
     }
 
     // ══════════════════════════════════════════════════════════════════════════
-    // 🧠 CHẾ ĐỘ 2: REASONING (Quy trình 2 lượt: Tạo bản nháp -> Kiểm định & Sửa lỗi)
+    // 🧠 CHẾ ĐỘ 2: REASONING (2 lượt chia sẻ cùng 1 turn deadline)
     // ══════════════════════════════════════════════════════════════════════════
-    // LƯỢT 1: Tạo bản phác thảo tự do (Drafting Pass - thinkingLevel: 'medium')
+    // LƯỢT 1: Tạo bản phác thảo (giới hạn tối đa ~45% hoặc <= 14s để chừa ngân sách cho Lượt 2)
     const pass1System = buildAiChatReasoningPass1System(reqLang, feedbackSection);
+    const pass1Budget = Math.min(14_000, Math.max(4_000, Math.floor(totalBudgetMs * 0.45)));
+    const pass1DeadlineAtMs = Math.min(deadlineAtMs, nowFn() + pass1Budget);
 
     let pass1Draft = '';
     try {
@@ -2675,14 +2990,69 @@ export async function sendAiChatMessage(
         { type: 'OBJECT', properties: { draft: { type: 'STRING' } }, required: ['draft'] },
         2500,
         pass1System,
-        { overrideModels: AI_CHAT_MODELS, thinkingLevel: 'medium', lang: reqLang }
+        {
+          taskProfile: GEMINI_TASK_PROFILES.AI_CHAT_REASONING,
+          task: 'ai_chat_reasoning',
+          thinkingLevel: 'medium',
+          lang: reqLang,
+          signal: options?.signal,
+          deadlineAtMs: pass1DeadlineAtMs,
+          totalBudgetMs: pass1Budget,
+          maxAttempts: 3,
+          turnId,
+          nowFn,
+        }
       );
-      pass1Draft = typeof p1Res === 'string' ? p1Res : (p1Res as any)?.draft || '';
-    } catch (p1Err) {
+      pass1Draft = (typeof p1Res === 'string' ? p1Res : (p1Res as any)?.draft || '').trim();
+    } catch (p1Err: any) {
+      if (p1Err?.code === 'REQUEST_ABORTED' || options?.signal?.aborted) {
+        throw p1Err;
+      }
       console.warn('[Reasoning] Pass 1 notice:', sanitizeErrorForLog(p1Err));
     }
 
-    // LƯỢT 2: Kiểm định độc lập, phát hiện lỗi và chỉnh sửa (Audit & Refine Pass - thinkingLevel: 'high')
+    // Kiểm tra caller abort hoặc hết tổng deadline sau Pass 1
+    if (options?.signal?.aborted) {
+      throw taggedError(translate(reqLang, 'services.apiDeadlineExceeded'), 'REQUEST_ABORTED', {
+        nonRetryableGeminiError: true,
+      });
+    }
+    const remainingForPass2 = deadlineAtMs - nowFn();
+    if (remainingForPass2 <= 1500 && pass1Draft) {
+      const fallbackCheck = validateAiChatResponse({ content: pass1Draft, tw: '', pinyin: '' });
+      if (fallbackCheck.valid) {
+        appendDiagnostic({
+          timestamp: nowFn(),
+          turnId,
+          logicalCallCount: 1,
+          httpAttemptCount: 0,
+          retryCount: 0,
+          model: 'gemini-3.5-flash-lite',
+          status: 200,
+          latencyMs: Math.max(0, totalBudgetMs - remainingForPass2),
+          cacheHit: false,
+          task: 'ai_chat_reasoning',
+          errorCategory: 'deadline_exceeded',
+          guardrailWarnings: ['partial_reasoning:true'],
+        });
+        return {
+          content: pass1Draft,
+          tw: '',
+          pinyin: '',
+          vi: '',
+          en: '',
+          explanation: '',
+          phrase_role: 'vocab',
+          metadata: JSON.stringify({
+            partial_reasoning: true,
+            pass2_fallback_reason: 'DEADLINE_EXCEEDED',
+            phrase_role: 'vocab',
+          }),
+        };
+      }
+    }
+
+    // LƯỢT 2: Kiểm định độc lập trong phần ngân sách còn lại của turn
     const pass2System = buildAiChatReasoningPass2System(reqLang);
 
     const isEnLang = reqLang === 'en';
@@ -2758,13 +3128,65 @@ export async function sendAiChatMessage(
 
     const pass2Prompt = buildAiChatReasoningPass2Prompt(reqLang, query, pass1Draft);
 
-    const parsed = await callGemini<any>(
-      [{ text: pass2Prompt }],
-      pass2Schema,
-      3500,
-      pass2System,
-      { overrideModels: AI_CHAT_MODELS, thinkingLevel: 'high', lang: reqLang }
-    );
+    let parsed: any;
+    try {
+      parsed = await callGemini<any>(
+        [{ text: pass2Prompt }],
+        pass2Schema,
+        3500,
+        pass2System,
+        {
+          taskProfile: GEMINI_TASK_PROFILES.AI_CHAT_REASONING,
+          task: 'ai_chat_reasoning',
+          thinkingLevel: 'high',
+          lang: reqLang,
+          signal: options?.signal,
+          deadlineAtMs,
+          totalBudgetMs: Math.max(1, remainingForPass2),
+          turnId,
+          nowFn,
+        }
+      );
+    } catch (p2Err: any) {
+      if (p2Err?.code === 'REQUEST_ABORTED' || options?.signal?.aborted) {
+        throw p2Err;
+      }
+      if (pass1Draft) {
+        const p1Check = validateAiChatResponse({ content: pass1Draft, tw: '', pinyin: '' });
+        if (p1Check.valid) {
+          const reasonTag = sanitizeErrorForLog(p2Err);
+          appendDiagnostic({
+            timestamp: nowFn(),
+            turnId,
+            logicalCallCount: 1,
+            httpAttemptCount: 0,
+            retryCount: 0,
+            model: 'gemini-3.5-flash-lite',
+            status: 200,
+            latencyMs: Math.max(0, totalBudgetMs - Math.max(0, deadlineAtMs - nowFn())),
+            cacheHit: false,
+            task: 'ai_chat_reasoning',
+            errorCategory: reasonTag === 'DEADLINE_EXCEEDED' ? 'deadline_exceeded' : undefined,
+            guardrailWarnings: ['partial_reasoning:true'],
+          });
+          return {
+            content: pass1Draft,
+            tw: '',
+            pinyin: '',
+            vi: '',
+            en: '',
+            explanation: '',
+            phrase_role: 'vocab',
+            metadata: JSON.stringify({
+              partial_reasoning: true,
+              pass2_fallback_reason: reasonTag,
+              phrase_role: 'vocab',
+            }),
+          };
+        }
+      }
+      throw p2Err;
+    }
 
     // Không ghi audit_notes chứa nội dung người dùng vào console log kể cả ở chế độ phát triển
     if (typeof __DEV__ !== 'undefined' && __DEV__ && parsed?.audit_notes) {
@@ -2840,6 +3262,9 @@ export async function sendAiChatMessage(
       metadata,
     };
   } catch (err: any) {
+    if (err?.code === 'REQUEST_ABORTED' || options?.signal?.aborted) {
+      throw err;
+    }
     console.error('sendAiChatMessage error:', sanitizeErrorForLog(err));
     throw taggedError(
       translate(reqLang, 'services.aiChatReplyError', {
@@ -3369,7 +3794,14 @@ export async function generateFullDialogueScenario(
   scenarioPrompt: string,
   topic?: string,
   userSpecifiedRole?: string,
-  appLanguage?: AppLanguage
+  appLanguage?: AppLanguage,
+  options?: {
+    signal?: AbortSignal;
+    deadlineAtMs?: number;
+    totalBudgetMs?: number;
+    turnId?: string;
+    nowFn?: () => number;
+  }
 ): Promise<DialogueTurn[]> {
   const reqLang = snapshotLang(appLanguage);
   // Lấy tối đa 3 luật của người bản xứ liên quan
@@ -3391,9 +3823,18 @@ export async function generateFullDialogueScenario(
   const res = await callGemini<{ user_role_name: string; partner_role_name: string; turns: any[] }>(
     [{ text: promptText }],
     FULL_DIALOGUE_SCHEMA,
-    1600,
+    1800,
     undefined,
-    { lang: reqLang }
+    {
+      lang: reqLang,
+      taskProfile: GEMINI_TASK_PROFILES.ROLEPLAY_GENERATION,
+      task: 'dialogue_generation',
+      signal: options?.signal,
+      deadlineAtMs: options?.deadlineAtMs,
+      totalBudgetMs: options?.totalBudgetMs,
+      turnId: options?.turnId,
+      nowFn: options?.nowFn,
+    }
   );
 
   const rawTurns = res?.turns || [];
@@ -3474,7 +3915,14 @@ export async function generateDialogueTurn(
   scenarioPrompt: string,
   history: { role: 'character' | 'user'; text: string }[],
   userSpecifiedRole?: string,
-  appLanguage?: AppLanguage
+  appLanguage?: AppLanguage,
+  options?: {
+    signal?: AbortSignal;
+    deadlineAtMs?: number;
+    totalBudgetMs?: number;
+    turnId?: string;
+    nowFn?: () => number;
+  }
 ): Promise<DialogueTurn> {
   const reqLang = snapshotLang(appLanguage);
   const partnerLbl = reqLang === 'en' ? 'AI Partner' : 'Đối tác AI';
@@ -3494,9 +3942,18 @@ export async function generateDialogueTurn(
   const res = await callGemini<DialogueTurnResponse>(
     [{ text: promptText }],
     DIALOGUE_SCHEMA,
-    500,
+    600,
     undefined,
-    { lang: reqLang }
+    {
+      lang: reqLang,
+      taskProfile: GEMINI_TASK_PROFILES.ROLEPLAY_GENERATION,
+      task: 'dialogue_generation',
+      signal: options?.signal,
+      deadlineAtMs: options?.deadlineAtMs,
+      totalBudgetMs: options?.totalBudgetMs,
+      turnId: options?.turnId,
+      nowFn: options?.nowFn,
+    }
   );
 
   const rawOptions = (res.options ?? []).map((o) => {
@@ -3626,7 +4083,14 @@ export function localDistractors(answer: string, pool: string[]): string[] {
 export async function generateQuests(
   items: { original_term: string; tw_traditional: string; pinyin?: string; vi?: string }[],
   fieldKey: string,
-  appLanguage?: AppLanguage
+  appLanguage?: AppLanguage,
+  options?: {
+    signal?: AbortSignal;
+    deadlineAtMs?: number;
+    totalBudgetMs?: number;
+    turnId?: string;
+    nowFn?: () => number;
+  }
 ): Promise<AIQuest[]> {
   const reqLang = snapshotLang(appLanguage);
   const field = getField(fieldKey, undefined, reqLang);
@@ -3670,9 +4134,18 @@ export async function generateQuests(
     const r = await callGemini<{ items: { i: number; wrong: string[] }[] }>(
       [{ text: buildDistractorsPrompt(reqLang, field.prompt, list) }],
       DISTRACTOR_SCHEMA,
-      60 + items.length * 40,
+      120 + items.length * 60,
       undefined,
-      { lang: reqLang }
+      {
+        lang: reqLang,
+        taskProfile: GEMINI_TASK_PROFILES.LIGHTWEIGHT_LOOKUP,
+        task: 'quest_generation',
+        signal: options?.signal,
+        deadlineAtMs: options?.deadlineAtMs,
+        totalBudgetMs: options?.totalBudgetMs,
+        turnId: options?.turnId,
+        nowFn: options?.nowFn,
+      }
     );
     if (r && typeof r === 'object' && Array.isArray(r.items)) {
       for (const x of r.items) {
@@ -3979,71 +4452,250 @@ export async function generateSentenceQuests(
   );
 }
 
+type TermValidationReasonKey =
+  | 'term_must_be_object'
+  | 'missing_original_term'
+  | 'missing_tw_traditional'
+  | 'invalid_pinyin_type'
+  | 'invalid_vi_type';
+
+function sanitizeAndValidateSuggestedTerms(rawTerms: unknown): {
+  validTerms: AITerm[];
+  droppedCount: number;
+  reasonCounts: Partial<Record<TermValidationReasonKey, number>>;
+} {
+  if (!Array.isArray(rawTerms)) {
+    return { validTerms: [], droppedCount: 0, reasonCounts: {} };
+  }
+  const validTerms: AITerm[] = [];
+  let droppedCount = 0;
+  const reasonCounts: Partial<Record<TermValidationReasonKey, number>> = {};
+
+  for (const rawTerm of rawTerms) {
+    let candidate = rawTerm;
+    if (candidate && typeof candidate === 'object') {
+      const tObj = candidate as Record<string, unknown>;
+      const cleanedPy = sanitizeParentheticalHanziFromPinyin(tObj.pinyin);
+      if (cleanedPy.normalized) {
+        candidate = { ...tObj, pinyin: cleanedPy.pinyin };
+      }
+    }
+
+    const check = validateVocabTerm(candidate);
+    if (!check.valid) {
+      droppedCount++;
+      for (const err of check.errors) {
+        const key = err as TermValidationReasonKey;
+        reasonCounts[key] = (reasonCounts[key] ?? 0) + 1;
+      }
+      continue;
+    }
+
+    const validObj = candidate as Record<string, any>;
+    validTerms.push({
+      original_term: String(validObj.original_term).trim(),
+      tw_traditional: normalizeSafeTraditionalCjk(cleanChineseSentence(String(validObj.tw_traditional))),
+      pinyin: String(validObj.pinyin).trim(),
+      vi: typeof validObj.vi === 'string' ? validObj.vi.trim() : undefined,
+      category: typeof validObj.category === 'string' ? validObj.category.trim() : undefined,
+    });
+  }
+
+  return { validTerms, droppedCount, reasonCounts };
+}
+
 /** Đề xuất thuật ngữ theo ngành */
 export async function suggestTerms(
   fieldKey: string,
   exclude: string[],
   count = 8,
   customPrompt?: string,
-  appLanguage?: AppLanguage
+  appLanguage?: AppLanguage,
+  options?: {
+    signal?: AbortSignal;
+    deadlineAtMs?: number;
+    totalBudgetMs?: number;
+    turnId?: string;
+    nowFn?: () => number;
+  }
 ): Promise<AITerm[]> {
   const reqLang = snapshotLang(appLanguage);
+  const nowFn = options?.nowFn ?? Date.now;
+  const profile = GEMINI_TASK_PROFILES.FIELD_TERM_SUGGESTIONS;
+  const totalBudgetMs = options?.totalBudgetMs ?? profile.totalBudgetMs;
+  const deadlineAtMs = options?.deadlineAtMs ?? (nowFn() + totalBudgetMs);
+  const turnId = options?.turnId ?? generateOpaqueTurnId();
+  assertTurnNotExpiredOrAborted(reqLang, deadlineAtMs, nowFn, options?.signal);
+
   const field = getField(fieldKey, undefined, reqLang);
   const promptToUse = customPrompt || field.prompt || field.label;
-  const skip = exclude.slice(0, 80).filter(Boolean).join(', ');
-  const r = await callGemini<{ terms: AITerm[] }>(
+  const skip = exclude.slice(0, 60).filter(Boolean).join(', ');
+  const termsSchema = {
+    type: 'OBJECT',
+    properties: { terms: { type: 'ARRAY', items: TERM_ITEM_SCHEMA } },
+    required: ['terms'],
+  };
+  const primaryMaxTokens = count >= 10 ? 2048 : 1024;
+
+  const primaryRes = await callGeminiWithMeta<{ terms?: unknown }>(
     [{ text: buildSuggestTermsPrompt(reqLang, promptToUse, count, skip) }],
-    {
-      type: 'OBJECT',
-      properties: { terms: { type: 'ARRAY', items: TERM_ITEM_SCHEMA } },
-      required: ['terms'],
-    },
-    1000,
+    termsSchema,
+    primaryMaxTokens,
     undefined,
-    { lang: reqLang }
+    {
+      lang: reqLang,
+      taskProfile: profile,
+      task: 'field_term_suggestions',
+      signal: options?.signal,
+      deadlineAtMs,
+      totalBudgetMs,
+      turnId,
+      nowFn,
+      skipSuccessDiagnostic: true,
+    }
   );
-  if (!r || typeof r !== 'object' || !Array.isArray(r.terms)) {
+
+  let activeMeta = primaryRes.meta;
+  let activePayload = primaryRes.data;
+  const valStart = nowFn();
+
+  const isRootArray = Boolean(activePayload && typeof activePayload === 'object' && Array.isArray(activePayload.terms));
+  let evalRes = sanitizeAndValidateSuggestedTerms(isRootArray ? activePayload.terms : []);
+  let recoveryTag: 'attempted' | 'succeeded' | 'failed' | 'partial_kept' | undefined;
+
+  const needsRecovery =
+    !isRootArray ||
+    (Array.isArray(activePayload?.terms) && activePayload.terms.length === 0) ||
+    evalRes.validTerms.length === 0;
+
+  // Bounded 1-time format recovery within remaining shared deadline (no endless loop)
+  if (needsRecovery && !options?.signal?.aborted) {
+    const remainingBudget = deadlineAtMs - nowFn();
+    if (remainingBudget >= 2500) {
+      recoveryTag = 'attempted';
+      const recoveryCount = Math.min(count, 10);
+      const recoveryHint =
+        reqLang === 'en'
+          ? `\nCRITICAL FORMAT CHECK: Return complete JSON with up to ${recoveryCount} terms. Every term MUST have non-empty "original_term", non-empty Taiwan Traditional Chinese "tw_traditional", and strictly Latin tone-marked "pinyin" (NO Hanzi in pinyin).`
+          : `\nKIỂM TRA ĐỊNH DẠNG BẮT BUỘC: Trả về JSON hoàn chỉnh tối đa ${recoveryCount} thuật ngữ. Mỗi mục BẮT BUỘC có "original_term" khác rỗng, "tw_traditional" Phồn thể khác rỗng, và "pinyin" thuần chữ La-tinh có dấu thanh (TUYỆT ĐỐI KHÔNG chứa chữ Hán trong pinyin).`;
+      try {
+        const recRes = await callGeminiWithMeta<{ terms?: unknown }>(
+          [{ text: buildSuggestTermsPrompt(reqLang, promptToUse, recoveryCount, skip) + recoveryHint }],
+          termsSchema,
+          2048,
+          undefined,
+          {
+            lang: reqLang,
+            taskProfile: profile,
+            task: 'field_term_suggestions',
+            signal: options?.signal,
+            deadlineAtMs,
+            totalBudgetMs: remainingBudget,
+            maxAttempts: 2,
+            turnId,
+            nowFn,
+            skipSuccessDiagnostic: true,
+          }
+        );
+        activeMeta = recRes.meta;
+        activePayload = recRes.data;
+        const recRootValid = Boolean(activePayload && typeof activePayload === 'object' && Array.isArray(activePayload.terms));
+        if (recRootValid) {
+          evalRes = sanitizeAndValidateSuggestedTerms(activePayload.terms);
+          if (evalRes.validTerms.length > 0) {
+            recoveryTag = evalRes.droppedCount > 0 ? 'partial_kept' : 'succeeded';
+          } else {
+            recoveryTag = 'failed';
+          }
+        } else {
+          evalRes = { validTerms: [], droppedCount: 0, reasonCounts: {} };
+          recoveryTag = 'failed';
+        }
+      } catch (recErr: any) {
+        if (recErr?.code === 'REQUEST_ABORTED' || options?.signal?.aborted) {
+          throw recErr;
+        }
+        recoveryTag = 'failed';
+      }
+    }
+  }
+
+  const parseValidationMs = Math.max(0, nowFn() - valStart);
+  const finalRootValid = Boolean(activePayload && typeof activePayload === 'object' && Array.isArray(activePayload.terms));
+  const rawTermsLen = finalRootValid ? (activePayload.terms as unknown[]).length : 0;
+
+  const warnings: string[] = [...(activeMeta.guardrailWarnings ?? [])];
+  warnings.push(`finish_reason:${String(activeMeta.finishReason || 'UNKNOWN').toUpperCase().replace(/[^A-Z0-9_]/g, '_')}`);
+  warnings.push(`valid_terms:${evalRes.validTerms.length}`);
+  if (evalRes.droppedCount > 0) {
+    warnings.push(`dropped_invalid_terms:${evalRes.droppedCount}`);
+  }
+  if (!finalRootValid) {
+    warnings.push('validation_err_invalid_root:1');
+  }
+  if (activeMeta.truncated && evalRes.validTerms.length === 0) {
+    warnings.push('validation_err_truncation_incomplete:1');
+  }
+  for (const [reason, reasonCount] of Object.entries(evalRes.reasonCounts)) {
+    if (reasonCount && reasonCount > 0) {
+      warnings.push(`validation_err_${reason}:${reasonCount}`);
+    }
+  }
+  if (recoveryTag) {
+    warnings.push(`recovery:${recoveryTag}`);
+  }
+
+  let errorCategory: string | undefined;
+  if (!finalRootValid || (rawTermsLen > 0 && evalRes.validTerms.length === 0)) {
+    errorCategory = activeMeta.truncated ? 'max_tokens_truncation' : 'vocab_term_validation';
+  } else if (recoveryTag === 'succeeded' || recoveryTag === 'partial_kept') {
+    errorCategory = activeMeta.truncated ? 'truncation_recovery' : 'vocab_term_validation';
+  } else if (evalRes.droppedCount > 0) {
+    errorCategory = 'vocab_term_validation';
+  }
+
+  appendDiagnostic({
+    timestamp: nowFn(),
+    turnId: activeMeta.turnId,
+    logicalCallCount: recoveryTag ? 2 : 1,
+    httpAttemptCount: activeMeta.httpAttemptCount,
+    generateContentAttempts: activeMeta.httpAttemptCount,
+    discoveryRequests: activeMeta.discoveryRequests,
+    retryCount: activeMeta.retryCount,
+    fallbackCount: activeMeta.fallbackCount,
+    model: activeMeta.model,
+    status: activeMeta.status,
+    latencyMs: activeMeta.latencyMs,
+    cacheHit: false,
+    cacheSource: 'none',
+    deadlineBudgetMs: totalBudgetMs,
+    deadlineRemainingMs: Math.max(0, deadlineAtMs - nowFn()),
+    task: 'field_term_suggestions',
+    stages: {
+      model_capability_discovery_ms: activeMeta.discoveryMs,
+      gemini_request_ms: activeMeta.requestMs,
+      gemini_fallback_or_retry_ms: activeMeta.fallbackMs,
+      parse_validation_ms: parseValidationMs,
+    },
+    usageMetadata: activeMeta.usageMetadata,
+    errorCategory,
+    guardrailWarnings: warnings,
+  });
+
+  if (!finalRootValid) {
     throw taggedError(translate(reqLang, 'services.suggestTermsInvalid'), 'SUGGEST_TERMS_INVALID');
   }
 
-  const validTerms: AITerm[] = [];
-  let droppedCount = 0;
-  for (const rawTerm of r.terms) {
-    const check = validateVocabTerm(rawTerm);
-    if (!check.valid) {
-      droppedCount++;
-      continue;
-    }
-    validTerms.push({
-      original_term: rawTerm.original_term.trim(),
-      tw_traditional: normalizeSafeTraditionalCjk(cleanChineseSentence(rawTerm.tw_traditional)),
-      pinyin: rawTerm.pinyin.trim(),
-      vi: typeof rawTerm.vi === 'string' ? rawTerm.vi.trim() : undefined,
-      category: typeof rawTerm.category === 'string' ? rawTerm.category.trim() : undefined,
-    });
+  if (activeMeta.truncated && evalRes.validTerms.length === 0) {
+    throw taggedError(translate(reqLang, 'services.suggestTermsAllInvalid'), 'MAX_TOKENS_TRUNCATION');
   }
 
-  if (droppedCount > 0) {
-    appendDiagnostic({
-      timestamp: Date.now(),
-      logicalCallCount: 1,
-      httpAttemptCount: 1,
-      retryCount: 0,
-      model: 'suggestTerms',
-      status: 200,
-      latencyMs: 0,
-      cacheHit: false,
-      errorCategory: 'vocab_term_validation',
-      guardrailWarnings: [`dropped_invalid_terms:${droppedCount}`, `valid_terms:${validTerms.length}`],
-    });
-  }
-
-  if (r.terms.length > 0 && validTerms.length === 0) {
+  if (rawTermsLen > 0 && evalRes.validTerms.length === 0) {
     throw taggedError(
       translate(reqLang, 'services.suggestTermsAllInvalid'),
       'SUGGEST_TERMS_ALL_INVALID'
     );
   }
 
-  return validTerms;
+  return evalRes.validTerms;
 }

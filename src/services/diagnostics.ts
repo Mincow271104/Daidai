@@ -10,6 +10,14 @@ export type DiagnosticTaskLabel =
   | 'text_analysis'
   | 'text_translation'
   | 'ai_chat'
+  | 'ai_chat_flash'
+  | 'ai_chat_reasoning'
+  | 'field_term_suggestions'
+  | 'word_context'
+  | 'topic_classification'
+  | 'chunk_analysis'
+  | 'dialogue_generation'
+  | 'quest_generation'
   | 'other';
 
 export interface DiagnosticStageSpans {
@@ -18,6 +26,7 @@ export interface DiagnosticStageSpans {
   model_capability_discovery_ms?: number;
   gemini_request_ms?: number;
   gemini_fallback_or_retry_ms?: number;
+  parse_validation_ms?: number;
   database_persist_ms?: number;
   end_to_end_stop_to_result_ms?: number;
 }
@@ -99,6 +108,14 @@ const ALLOWLISTED_TASKS = new Set<DiagnosticTaskLabel>([
   'text_analysis',
   'text_translation',
   'ai_chat',
+  'ai_chat_flash',
+  'ai_chat_reasoning',
+  'field_term_suggestions',
+  'word_context',
+  'topic_classification',
+  'chunk_analysis',
+  'dialogue_generation',
+  'quest_generation',
   'other',
 ]);
 
@@ -133,6 +150,9 @@ const ALLOWLISTED_ERROR_CODES = new Set<string>([
   'HTTP_429_QUOTA',
   'INVALID_AI_CHAT_RESPONSE',
   'INVALID_TRANSLATION_RESPONSE',
+  'SUGGEST_TERMS_INVALID',
+  'SUGGEST_TERMS_ALL_INVALID',
+  'MAX_TOKENS_TRUNCATION',
   'NO_SPEECH_DETECTED',
   'EMPTY_INPUT',
   'AI_CHAT_ERROR',
@@ -166,6 +186,8 @@ const ALLOWLISTED_ERROR_CATEGORIES = new Set<string>([
   'http_429_billing_or_tier',
   'http_429_ambiguous',
   'vocab_term_validation',
+  'max_tokens_truncation',
+  'truncation_recovery',
   'parse_error',
   'unknown_error',
 ]);
@@ -250,6 +272,7 @@ const ALLOWED_STAGE_KEYS: (keyof DiagnosticStageSpans)[] = [
   'model_capability_discovery_ms',
   'gemini_request_ms',
   'gemini_fallback_or_retry_ms',
+  'parse_validation_ms',
   'database_persist_ms',
   'end_to_end_stop_to_result_ms',
 ];
@@ -334,9 +357,20 @@ export function appendDiagnostic(entry: DiagnosticEntry): void {
     usageMetadata: sanitizeUsage(entry.usageMetadata),
     guardrailWarnings: Array.isArray(entry.guardrailWarnings)
       ? entry.guardrailWarnings
-          .slice(0, 10)
+          .slice(0, 14)
           .map((w) => boundSafeCode(w, 64))
-          .filter((w) => ALLOWLISTED_GUARDRAIL_WARNINGS.has(w) || /^dropped_invalid_terms:\d+$/.test(w))
+          .filter(
+            (w) =>
+              ALLOWLISTED_GUARDRAIL_WARNINGS.has(w) ||
+              /^dropped_invalid_terms:\d+$/.test(w) ||
+              /^valid_terms:\d+$/.test(w) ||
+              /^validation_err_(missing_original_term|missing_tw_traditional|invalid_pinyin_type|invalid_vi_type|term_must_be_object|invalid_root|truncation_incomplete):\d+$/.test(
+                w
+              ) ||
+              /^finish_reason:[A-Z_]{1,24}$/.test(w) ||
+              /^recovery:(attempted|succeeded|failed|partial_kept)$/.test(w) ||
+              w === 'partial_reasoning:true'
+          )
       : undefined,
     errorCategory: allowlistErrorCategory(entry.errorCategory),
   };

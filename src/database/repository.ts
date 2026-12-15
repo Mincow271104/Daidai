@@ -483,6 +483,11 @@ export async function setCache(key: string, value: string): Promise<void> {
   );
 }
 
+export async function deleteCacheByPrefix(prefix: string): Promise<void> {
+  const db = await getReadyDatabase();
+  await db.runAsync(`DELETE FROM ai_cache WHERE key LIKE ?`, [`${prefix}%`]);
+}
+
 export async function getOtherVietnameseMeanings(
   excludeVi: string,
   limit = 6,

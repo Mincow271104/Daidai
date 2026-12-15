@@ -36,6 +36,11 @@ import { ApiKeySettingsModal } from '../components/ApiKeySettingsModal';
 import { ensureOnline } from '../services/network';
 import { COLORS } from '../theme/tokens';
 import { AITerm } from '../types';
+import {
+  FieldSuggestionRequestManager,
+  executeFieldSuggestionLoad,
+  removeSavedTermFromFieldCache,
+} from '../services/fieldSuggestionsController';
 
 export function FieldScreen() {
   const { appLanguage, t } = useTranslation();
@@ -44,6 +49,9 @@ export function FieldScreen() {
   const { vocabulary, loadVocabulary, loadStats } = useVocabularyStore();
   const [suggestions, setSuggestions] = useState<AITerm[]>([]);
   const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [showingCached, setShowingCached] = useState(false);
+  const [noNewAfterFilter, setNoNewAfterFilter] = useState(false);
   const [addedTerms, setAddedTerms] = useState<Set<string>>(new Set());
   const addedTermsRef = useRef<Set<string>>(new Set());
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
@@ -90,100 +98,84 @@ export function FieldScreen() {
     });
   }, [customFields, pinnedFieldKeys]);
 
-  const loadingFieldRef = useRef<string | null>(null);
-  const latestRequestedFieldRef = useRef<string>(field);
-  const lastLoadedFieldRef = useRef<string | null>(null);
+  const requestManagerRef = useRef<FieldSuggestionRequestManager>(new FieldSuggestionRequestManager());
   const prevBatchTermsRef = useRef<string[]>([]);
+  const activeFieldForBatchRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      requestManagerRef.current.dispose();
+    };
+  }, []);
 
   const currentFieldObj = useMemo(() => {
     return getField(field, customFields, appLanguage);
   }, [appLanguage, field, customFields]);
 
-  const loadSuggestions = useCallback(async (fieldKey: string) => {
-    if (loadingFieldRef.current === fieldKey) return;
-    const requestLang = getRuntimeAppLanguage();
-    const online = await ensureOnline(t('field.suggestFeature'));
-    if (!online) return;
-    latestRequestedFieldRef.current = fieldKey;
-    loadingFieldRef.current = fieldKey;
-    setLoading(true);
-    try {
+  const loadSuggestions = useCallback(
+    async (fieldKey: string, options?: { forceRefresh?: boolean; bypassFocusGate?: boolean }) => {
+      const requestLang = getRuntimeAppLanguage();
       const fObj = getField(fieldKey, customFields, requestLang);
-
-      // 1. Lấy toàn bộ từ vựng đã lưu trong kho từ SQLite
-      const savedItems = await getAllVocabulary();
-      const savedNormalizedSet = new Set<string>();
-      for (const v of savedItems) {
-        const normEn = normalizeTerm(v.original_term);
-        if (normEn) savedNormalizedSet.add(normEn);
-        if (v.tw_traditional) savedNormalizedSet.add(v.tw_traditional.trim());
-        if (v.tw_term) savedNormalizedSet.add(v.tw_term.trim());
-      }
-      for (const added of addedTermsRef.current) {
-        savedNormalizedSet.add(added);
+      if (activeFieldForBatchRef.current !== fieldKey) {
+        activeFieldForBatchRef.current = fieldKey;
+        prevBatchTermsRef.current = [];
       }
 
-      // 2. Gom danh sách từ cần loại trừ gửi lên AI (cả từ đã lưu và từ đợt liền trước)
-      const excludeWords = Array.from(
-        new Set([
-          ...savedItems.map((v) => v.original_term).filter(Boolean),
-          ...savedItems.map((v) => v.tw_traditional).filter(Boolean),
-          ...prevBatchTermsRef.current,
-        ])
-      );
-
-      // Lấy 14 từ để sau khi lọc loại trừ từ đã lưu & đợt trước vẫn đảm bảo đủ 8 từ mới
-      const res = await suggestTerms(fieldKey, excludeWords, 14, fObj.prompt || fObj.label, requestLang);
-
-      const prevBatchSet = new Set(prevBatchTermsRef.current.map((w) => normalizeTerm(w)));
-      const prevBatchTwSet = new Set(prevBatchTermsRef.current.map((w) => w.trim()));
-
-      // 3. Lọc triệt để: Từ nào ĐÃ LƯU TRONG KHO hoặc thuộc đợt liền trước (Batch N-1) đều bị loại bỏ
-      const filtered = res.filter((t) => {
-        const normEn = normalizeTerm(t.original_term);
-        const tw = (t.tw_traditional || '').trim();
-
-        // Đã lưu trong kho từ -> Tuyệt đối không xuất hiện
-        if (normEn && savedNormalizedSet.has(normEn)) return false;
-        if (tw && savedNormalizedSet.has(tw)) return false;
-
-        // Trùng đợt liền trước -> Loại bỏ (đợt 3 có thể trùng đợt 1 nhưng không trùng đợt 2)
-        if (normEn && prevBatchSet.has(normEn)) return false;
-        if (tw && prevBatchTwSet.has(tw)) return false;
-
-        return true;
+      await executeFieldSuggestionLoad({
+        manager: requestManagerRef.current,
+        fieldKey,
+        promptText: fObj.prompt || fObj.label,
+        lang: requestLang,
+        isFocused: isFocused || Boolean(options?.bypassFocusGate),
+        forceRefresh: Boolean(options?.forceRefresh),
+        recentBatchTerms: prevBatchTermsRef.current,
+        extraSavedKeys: addedTermsRef.current,
+        getDomainVocabulary: () => getAllVocabulary('domain'),
+        ensureOnlineFn: (feature) => ensureOnline(feature),
+        suggestTermsFn: (fKey, exclude, count, customPrompt, lang, signal) =>
+          suggestTerms(fKey, exclude, count, customPrompt, lang, { signal }),
+        featureLabel: t('field.suggestFeature'),
+        onStartLoading: (preserveExisting) => {
+          setErrorMessage(null);
+          setNoNewAfterFilter(false);
+          setShowingCached(false);
+          if (!preserveExisting) {
+            setSuggestions([]);
+          }
+          setLoading(true);
+        },
+        onSuccess: ({ terms, fromCache, noNewAfterFilter: filteredOut, nextRecentBatchTerms }) => {
+          setSuggestions(terms);
+          setShowingCached(fromCache);
+          setNoNewAfterFilter(filteredOut);
+          setErrorMessage(null);
+          prevBatchTermsRef.current = nextRecentBatchTerms;
+        },
+        onError: ({ kind, message }) => {
+          setShowingCached(false);
+          if (kind !== 'offline') {
+            setErrorMessage(message);
+          }
+        },
+        onFinishLoading: () => {
+          setLoading(false);
+        },
       });
+    },
+    [customFields, isFocused, t]
+  );
 
-      const finalTerms = filtered.slice(0, 8);
-      if (latestRequestedFieldRef.current !== fieldKey) {
-        return;
-      }
-      setSuggestions(finalTerms);
-
-      // Cập nhật batch hiện tại để lần nhấn "Lấy từ khác" kế tiếp loại trừ đợt này
-      prevBatchTermsRef.current = finalTerms.flatMap((t) => [t.original_term, t.tw_traditional]);
-    } catch (e: any) {
-      if (latestRequestedFieldRef.current === fieldKey) {
-        Alert.alert(t('common.notice'), e?.message || t('field.loadFail'));
-      }
-    } finally {
-      if (loadingFieldRef.current === fieldKey) {
-        loadingFieldRef.current = null;
-      }
-      if (latestRequestedFieldRef.current === fieldKey) {
-        setLoading(false);
-      }
-    }
-  }, [appLanguage, customFields, t]);
-
-  // Tải gợi ý khi đổi ngành (không reload khi lưu từ)
+  // Chỉ tải gợi ý khi tab Field đang được mở (focused); hủy request cũ nếu rời tab hoặc đổi ngành
   useEffect(() => {
-    if (field && field !== lastLoadedFieldRef.current) {
-      lastLoadedFieldRef.current = field;
-      prevBatchTermsRef.current = [];
+    if (!isFocused) {
+      requestManagerRef.current.abortActive();
+      setLoading(false);
+      return;
+    }
+    if (field && requestManagerRef.current.shouldAutoLoad(field)) {
       loadSuggestions(field);
     }
-  }, [field, loadSuggestions]);
+  }, [isFocused, field, loadSuggestions]);
 
   const handleSelectField = async (key: string) => {
     if (key === field) return;
@@ -247,6 +239,7 @@ export function FieldScreen() {
       if (normEn) addedTermsRef.current.add(normEn);
       if (tw) addedTermsRef.current.add(tw);
 
+      await removeSavedTermFromFieldCache(field, getRuntimeAppLanguage(), term);
       await loadVocabulary();
       await loadStats();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -369,23 +362,66 @@ export function FieldScreen() {
         </View>
         <Pressable
           style={styles.refreshBtn}
-          onPress={() => loadSuggestions(field)}
-          disabled={loading}
+          onPress={() => {
+            if (loading) {
+              requestManagerRef.current.abortActive();
+              setLoading(false);
+            } else {
+              loadSuggestions(field, { forceRefresh: true, bypassFocusGate: true });
+            }
+          }}
           hitSlop={6}
         >
           {loading ? (
-            <ActivityIndicator size="small" color="#6366F1" />
+            <Feather name="x" size={12} color="#6366F1" />
           ) : (
             <Feather name="refresh-cw" size={12} color="#6366F1" />
           )}
-          <Text style={styles.refreshText}>{loading ? t('field.loadingShort') : t('field.refreshBtn')}</Text>
+          <Text style={styles.refreshText}>{loading ? t('field.cancelBtn') : t('field.refreshBtn')}</Text>
         </Pressable>
       </View>
 
-      {loading ? (
+      {loading && suggestions.length > 0 ? (
+        <View style={styles.cachedNoticeBar}>
+          <ActivityIndicator size="small" color="#6366F1" />
+          <Text style={styles.cachedNoticeText}>{t('field.loadingTerms')} · {t('field.cachedBanner')}</Text>
+        </View>
+      ) : null}
+
+      {showingCached && !loading && suggestions.length > 0 ? (
+        <View style={styles.cachedNoticeBar}>
+          <Feather name="database" size={12} color="#475569" />
+          <Text style={styles.cachedNoticeText}>{t('field.cachedBanner')}</Text>
+        </View>
+      ) : null}
+
+      {errorMessage && !loading && suggestions.length > 0 ? (
+        <View style={styles.inlineErrorBanner}>
+          <Text style={styles.inlineErrorText}>{errorMessage}</Text>
+          <Pressable
+            style={styles.inlineRetryBtn}
+            onPress={() => loadSuggestions(field, { forceRefresh: true, bypassFocusGate: true })}
+          >
+            <Text style={styles.inlineRetryText}>{t('field.retryBtn')}</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {loading && suggestions.length === 0 ? (
         <View style={styles.center}>
           <ActivityIndicator color="#6366F1" size="large" />
           <Text style={styles.loadingText}>{t('field.loadingTerms')}</Text>
+        </View>
+      ) : errorMessage && suggestions.length === 0 ? (
+        <View style={styles.center}>
+          <Text style={styles.errorStateText}>{errorMessage}</Text>
+          <Pressable
+            style={styles.retryCenterBtn}
+            onPress={() => loadSuggestions(field, { forceRefresh: true, bypassFocusGate: true })}
+          >
+            <Feather name="refresh-cw" size={14} color="#FFFFFF" />
+            <Text style={styles.retryCenterBtnText}>{t('field.retryBtn')}</Text>
+          </Pressable>
         </View>
       ) : (
         <FlatList
@@ -427,7 +463,9 @@ export function FieldScreen() {
           }}
           ListEmptyComponent={
             <View style={styles.center}>
-              <Text style={styles.emptyText}>{t('field.emptySuggestions')}</Text>
+              <Text style={styles.emptyText}>
+                {noNewAfterFilter ? t('field.noNewAfterFilter') : t('field.emptySuggestions')}
+              </Text>
             </View>
           }
         />
@@ -697,6 +735,80 @@ const styles = StyleSheet.create({
     color: '#64748B',
     fontSize: 14,
     fontWeight: '500',
+    textAlign: 'center',
+  },
+  cachedNoticeBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginHorizontal: 16,
+    marginBottom: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: '#F1F5F9',
+  },
+  cachedNoticeText: {
+    color: '#475569',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  cachedHintSub: {
+    color: '#94A3B8',
+    fontSize: 11,
+    marginTop: 6,
+  },
+  inlineErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  inlineErrorText: {
+    flex: 1,
+    color: '#B91C1C',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  inlineRetryBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6,
+    backgroundColor: '#DC2626',
+  },
+  inlineRetryText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  errorStateText: {
+    color: '#B91C1C',
+    fontSize: 14,
+    fontWeight: '600',
+    textAlign: 'center',
+    marginBottom: 14,
+  },
+  retryCenterBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#6366F1',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  retryCenterBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
   },
   modalOverlay: {
     flex: 1,

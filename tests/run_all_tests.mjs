@@ -86,3 +86,9 @@ execFileSync(process.execPath, ['--test', 'tests/cloud_only_audio_optimization_t
   cwd: root,
   stdio: 'inherit',
 });
+
+console.log('=== Running AI Latency & Field Reliability Remediation Suite (T-REL-01..10) ===');
+execFileSync(process.execPath, ['--test', 'tests/ai_latency_field_reliability_test.mjs'], {
+  cwd: root,
+  stdio: 'inherit',
+});
