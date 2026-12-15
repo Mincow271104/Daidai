@@ -43,7 +43,15 @@
 
 ## 4. What Has Been Verified (§6.3)
 
-All checks below ran on code commit `0bf3b16efbf4c7ede0ccc3307bfea6b65bb20994` (verified `2026-12-13` via GitHub Actions Run [`49110636834`](https://github.com/Mincow271104/Daidai/actions/runs/49110636834), `completed / success`, `1m16s`):
+### Latest Tested Remediation Baseline (`bbe9109` — `2026-12-15`)
+All checks below ran on commit [`bbe91095b837626d1a3a1f9a72cda1995efeff8f`](https://github.com/Mincow271104/Daidai/commit/bbe91095b837626d1a3a1f9a72cda1995efeff8f) (`fix/ai-latency-field-suggestions-reliability`) and passed in GitHub Ubuntu CI Run [`49566190039`](https://github.com/Mincow271104/Daidai/actions/runs/49566190039) (`completed / success`, `1m08s`), followed by unsigned iOS IPA build Run [`49566475877`](https://github.com/Mincow271104/Daidai/actions/runs/49566475877) (`completed / success`, `7m49s`):
+- **`npm test` + Python Suites (`143 / 143` unique automated assertions):** `132/132` JS/Node across `15` suites (including `9/9` Stage E `test:sit` and `10/10` new `T-REL-01..10` reliability tests), `7/7` Python GPU Auth, and `4/4` Python GPU Concurrency (`PASS` local + CI).
+- **Static & Security Checks:** `npx tsc --noEmit`, `npx expo-doctor` (`21/21`), `npx expo install --check`, `npx expo config --type public`, `git diff --check`, and secret scan (`0` matches).
+- **iOS Unsigned IPA (`49566475877`):** `daidai-ipa` (`16894612298`), extracted `daidai.ipa` `13,825,833` bytes (SHA-256 `0BB8E9E76B1914F20DF19CA890CBA77331475B532E711B1130229570AD944BFB`, unsigned; requires Sideloadly/AltStore signing).
+- See [AI_LATENCY_AND_FIELD_FIX_IMPLEMENTATION_REPORT.md](../ai-latency-field-fixes/AI_LATENCY_AND_FIELD_FIX_IMPLEMENTATION_REPORT.md) & [AI_REMEDIATION_TEST_PLAN_AND_RESULTS.md](../ai-latency-field-fixes/AI_REMEDIATION_TEST_PLAN_AND_RESULTS.md).
+
+### Prior Parent Baseline (`0bf3b16` — `2026-12-13`)
+All checks below ran on commit `0bf3b16efbf4c7ede0ccc3307bfea6b65bb20994` (verified `2026-12-13` via GitHub Actions Run [`49110636834`](https://github.com/Mincow271104/Daidai/actions/runs/49110636834), `completed / success`, `1m16s`):
 
 - **`git diff --check`:** `PASS` (local automated)
 - **`npx tsc --noEmit`:** `PASS` (local + CI)
@@ -69,8 +77,8 @@ All checks below ran on code commit `0bf3b16efbf4c7ede0ccc3307bfea6b65bb20994` (
 | Live Gemini audio benchmark (`--live`) | `NOT RUN` *(requires local `GEMINI_API_KEY` + audio manifest)* | Optional stronger technical validation unless live API metrics are specifically required by instructor (`NOT VERIFIED` in rubric) |
 | >= 30-sample consented human-audio corpus | `NOT RUN` | Optional stronger quality-validation threshold before considering One-Call promotion (`NOT REQUIRED` by known course rubric) |
 | Human translation-quality rubric scoring | `NOT RUN` (`NOT_REVIEWED`) | Optional unless live translation quality is presented |
-| Native iOS/Android builds on `0bf3b16` | `NOT RUN` | Recommended if PO installs latest commit on device for live demo/screenshots |
-| Physical-device QA on `0bf3b16` | `NOT RUN` | Recommended for genuine app screenshots and demo recording |
+| Native iOS build on latest commit (`bbe9109`) | **`BUILT / ARTIFACT VERIFIED`** (`49566475877`, unsigned IPA) | Built for PO Sideloadly/AltStore physical-iPhone QA & screenshots *(Android APK build not separately re-run on `bbe9109`)* |
+| Physical-device QA on `bbe9109` (`PO-AI-FIX-01..13`) | `PENDING PRODUCT OWNER QA` | Required on real iPhone 4G/LTE & Wi-Fi before course submission video/screenshots |
 | Public release / store deployment | `NOT APPLICABLE TO CURRENT COURSE DEMONSTRATION` | Out of scope for academic course prototype |
 
 ---
@@ -83,12 +91,12 @@ Based on the previously recorded course requirements in [ENGLISH_PRESENTATION_EV
 |---|---|---|
 | English Project Presentation PDF (due Dec 21, 2026 before 23:59 Taipei) | `PENDING` | Not yet created by Product Owner (intentionally excluded from this task) |
 | Intro YouTube video link (`<= 3 min`) on PDF first page | `PENDING` | Not yet recorded or uploaded |
-| Implementation / demo link & access permissions | `EVIDENCE AVAILABLE` *(access permissions `PENDING` final check)* | Public GitHub repo `https://github.com/Mincow271104/Daidai` (`fix/cloud-audio-benchmark-and-privacy-corrections` @ `0bf3b16`) |
+| Implementation / demo link & access permissions | `EVIDENCE AVAILABLE` *(access permissions `PENDING` final check)* | Public GitHub repo `https://github.com/Mincow271104/Daidai` (`fix/ai-latency-field-suggestions-reliability` @ `bbe9109`, parent `0bf3b16`) |
 | Project objective & models/services used | `EVIDENCE AVAILABLE` | Documented in `FINAL_PROJECT_PROPOSAL_PUBLIC.md`, `DaiDai_2.0_Final_Blueprint.md`, and `api.ts` |
 | Genuine screenshots of implementation & results | `PENDING` | Require genuine captures from running app (no mockups or fabricated images) |
 | AI assistance & student contribution disclosure | `EVIDENCE AVAILABLE` *(course AI-policy alignment `NOT VERIFIED`)* | Documented in [AI_ASSISTANCE_AND_STUDENT_CONTRIBUTION.md](../cloud-audio-benchmark-and-privacy-corrections/AI_ASSISTANCE_AND_STUDENT_CONTRIBUTION.md) |
 | Colab notebook / link | `NOT REQUIRED` *(conditional)* | DaiDai is a React Native / Expo mobile app, not a Colab notebook; do not invent a Colab link |
-| Automated test & CI evidence | `VERIFIED COMPLETE` (`AUTOMATED / MOCKED`) | CI Run [`49110636834`](https://github.com/Mincow271104/Daidai/actions/runs/49110636834) on `0bf3b16` |
+| Automated test & CI evidence | `VERIFIED COMPLETE` (`AUTOMATED / MOCKED`) | Latest: CI Run [`49566190039`](https://github.com/Mincow271104/Daidai/actions/runs/49566190039) & iOS IPA [`49566475877`](https://github.com/Mincow271104/Daidai/actions/runs/49566475877) on `bbe9109` *(prior `0bf3b16`: [`49110636834`](https://github.com/Mincow271104/Daidai/actions/runs/49110636834))* |
 
 ---
 

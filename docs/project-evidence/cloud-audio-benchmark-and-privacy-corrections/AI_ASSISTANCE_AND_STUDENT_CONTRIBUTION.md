@@ -18,3 +18,10 @@
 ## 2. Reproducible Disclosure Statement (For Course Presentation / Report)
 
 > *"The DaiDai 2.0 project objective, architectural direction (Cloud-only Gemini BYOK, Taiwanese Mandarin focus, and accuracy-first evaluation rules), and acceptance reviews were defined by the student/Product Owner. AI coding assistants were used to implement TypeScript/React Native modules, automated mocked/unit test suites, the A/B benchmark harness, and technical documentation under student review. All automated test results on commit `0bf3b16` are real CI/local runs; no live human-audio corpus or physical-device QA has been fabricated."*
+
+---
+
+## 3. Addendum — `2026-12-15` AI Latency & Field Suggestions Remediation (`bbe9109`)
+
+- **Student / Product Owner Direction:** Executed real physical-iPhone 4G testing on `0bf3b16`, reported `"Loading..."` hang and `"All returned term suggestions failed validation."` errors via screenshots, provided a transient key solely for bounded diagnostic debugging, approved prioritizing `AI-AUD-01..11` stability before final submission capture, and retains sole responsibility for Sideloadly IPA testing (`49566475877`), screenshots, and demo recording.
+- **AI Coding Assistant Contribution:** Isolated root causes across Gemini REST probes (`api.ts`, `validators.ts`, `FieldScreen.tsx`, `modelCapabilities.ts`, `diagnostics.ts`), implemented the 17-file remediation committed at `bbe9109`, authored `T-REL-01..10`, verified GitHub Actions CI `49566190039` (`143/143` unique automated assertions) and unsigned iOS IPA build `49566475877`, and authored the audit-fix evidence documents under `docs/project-evidence/ai-latency-field-fixes/` without fabricating cellular device outcomes or storing credential values.
