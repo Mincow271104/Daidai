@@ -185,6 +185,12 @@ const ALLOWLISTED_ERROR_CATEGORIES = new Set<string>([
   'http_429_project_wide',
   'http_429_billing_or_tier',
   'http_429_ambiguous',
+  'timeout',
+  'overload_503',
+  'rate_limit_429',
+  'auth_error',
+  'bad_request',
+  'validation_failed',
   'vocab_term_validation',
   'max_tokens_truncation',
   'truncation_recovery',
@@ -369,7 +375,8 @@ export function appendDiagnostic(entry: DiagnosticEntry): void {
               ) ||
               /^finish_reason:[A-Z_]{1,24}$/.test(w) ||
               /^recovery:(attempted|succeeded|failed|partial_kept)$/.test(w) ||
-              w === 'partial_reasoning:true'
+              w === 'partial_reasoning:true' ||
+              /^pass2_reason:[A-Z0-9_]{1,32}$/.test(w)
           )
       : undefined,
     errorCategory: allowlistErrorCategory(entry.errorCategory),

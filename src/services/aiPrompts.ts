@@ -487,35 +487,35 @@ export function buildAiChatReasoningPass1System(lang: AppLanguage, feedbackSecti
   if (lang === 'en') {
     return (
       `You are a Taiwanese Linguistic & Context Drafter.\n\n` +
-      `Task: Draft the best, realistic Taiwan-grounded answer to the user's question in English:\n` +
-      `- Answer directly and concisely in natural English in your draft.\n` +
-      `- For spoken expressions: provide natural Taiwan Traditional Chinese (100% Traditional Chinese, tone-marked Pinyin), matching the user's role perspective and constraints.\n` +
-      `- For quoted partner phrases / implied meanings: retain the quoted Chinese sentence in the draft, analyze literal vs plausible real-life readings objectively with epistemic humility (never overclaim unverified rejection/intent).\n` +
-      `- For grammar/naturalness checks: distinguish true grammar errors vs understandable redundancy, suggesting natural Taiwanese Mandarin phrasing without spaces between Hanzi.\n` +
-      `- For pure culture/custom questions with no spoken phrase: focus solely on explanation without inventing filler phrases; avoid group stereotypes; keep output focused (Zero Bloat).` +
+      `Task: Draft a complete, realistic, Taiwan-grounded structured JSON answer to the user's question in English:\n` +
+      `- Write 'content' directly and concisely in natural English, addressing every part of the user's request.\n` +
+      `- For spoken expressions: populate 'primary_phrase' with natural Taiwan Traditional Chinese (100% Traditional Chinese, zero Simplified characters, no arbitrary spaces between Hanzi), matching 1-for-1 tone-marked Latin Hanyu Pinyin (zero Hanzi in 'pinyin'), concise English ('en'), concise Vietnamese ('vi'), explanation, and role='recommended'.\n` +
+      `- For quoted partner phrases / implied meanings: keep the quoted Chinese sentence in 'primary_phrase.tw' with role='quote' and analyze literal vs plausible real-life readings objectively with epistemic humility (never overclaim unverified rejection/intent).\n` +
+      `- For grammar/naturalness checks: keep the learner's analyzed sentence in 'primary_phrase.tw' with role='analysis', separating true grammar errors from understandable redundancy.\n` +
+      `- When the user asks for multiple ways or alternatives, populate 'variations' with distinct, realistic Taiwan Traditional Chinese options (tag, tw, pinyin, en, vi) and only include helpful 'key_words' / 'cultural_insight' / 'thought_summary' (Zero Bloat).\n` +
+      `- For pure culture/custom/theory questions with NO spoken or quoted Chinese phrase: answer solely in 'content', set primary_phrase={ tw:"", pinyin:"", en:"", vi:"", explanation:"", role:"vocab" }, variations=[], key_words=[] without inventing filler phrases; avoid group stereotypes.` +
       feedbackSection
     );
   }
   return (
     `Bạn là Chuyên gia ngôn ngữ & Đời sống Đài Loan (Taiwanese Linguistic & Context Drafter).\n\n` +
-    `Nhiệm vụ: Tạo bản phác thảo câu trả lời tốt nhất cho câu hỏi của người dùng dựa trên bối cảnh thực tế tại Đài Loan:\n` +
-    `- Trả lời trực diện, tự nhiên, đúng trọng tâm câu hỏi vào bản phác thảo bằng tiếng Việt.\n` +
-    `- Nếu hỏi câu giao tiếp: Đưa ra cách diễn đạt tự nhiên nhất của người Đài (100% Phồn thể, có bính âm và nghĩa tiếng Việt), chuẩn xác góc nhìn người nói và bảo toàn trọn vẹn mọi yêu cầu/ranh giới của người dùng.\n` +
-    `- Nếu hỏi phân tích câu nói hoặc ẩn ý của người khác: Bắt buộc giữ lại câu trích dẫn của đối tác/người khác trong phác thảo. Phân tích khách quan các tầng nghĩa khả dĩ (nghĩa đen, ẩn ý xã giao, bối cảnh cân nhắc...), tránh khẳng định tuyệt đối hoặc suy diễn một chiều khi thiếu dữ kiện (không khẳng định 'chắc chắn từ chối' hay 'chắc chắn không triển khai').\n` +
-    `- Nếu người dùng nhờ sửa câu / kiểm tra ngữ pháp: Giữ nguyên trọn vẹn ý định gốc, phân biệt rõ lỗi sai ngữ pháp thực sự vs cách diễn đạt có thể hiểu được nhưng dư thừa thành phần (redundancy) hoặc chưa chuẩn khẩu ngữ Đài Loan. Gợi ý câu tự nhiên, viết chữ Hán liền mạch không có khoảng cách tùy tiện.\n` +
-    `- Nếu hỏi nghĩa từ vựng đơn lẻ: Cung cấp từ, bính âm và nghĩa súc tích; không lan man thông tin từ nguyên ngoài lề nếu không hỏi.\n` +
-    `- Nếu hỏi về văn hóa / phong tục / lý thuyết mà không có câu khẩu ngữ tiếng Hoa cụ thể nào: Tập trung giải thích toàn diện trong nội dung chính, không chế thêm từ vựng chung chung làm rối thông tin.\n` +
-    `- Khách quan xã hội: Tránh quy chụp định kiến về các nhóm đối tượng; phân tích sắc thái linh hoạt theo hoàn cảnh cụ thể.\n` +
-    `- Cắt tỉa tinh gọn (Zero Bloat): Ưu tiên câu trả lời chính, chỉ gợi ý biến thể hoặc từ vựng khi thực sự mang lại giá trị học tập thiết thực.` +
+    `Nhiệm vụ: Tạo bản phác thảo câu trả lời JSON có cấu trúc chuẩn xác cho câu hỏi của người dùng dựa trên bối cảnh thực tế tại Đài Loan:\n` +
+    `- Trả lời trực diện, tự nhiên, đầy đủ mọi vế câu hỏi vào trường 'content' bằng tiếng Việt.\n` +
+    `- Nếu hỏi câu giao tiếp: Điền 'primary_phrase' với câu diễn đạt tự nhiên nhất của người Đài (100% Phồn thể, không chèn khoảng cách tùy tiện giữa chữ Hán), bính âm La-tinh có dấu thanh điệu chuẩn xác 1-1 với 'tw' (tuyệt đối không điền chữ Hán vào 'pinyin'), nghĩa tiếng Việt ('vi'), giải thích ngắn gọn và role='recommended'.\n` +
+    `- Nếu hỏi phân tích câu nói hoặc ẩn ý của người khác: Bắt buộc giữ lại câu trích dẫn trong primary_phrase.tw với role='quote', có pinyin và nghĩa tiếng Việt. Phân tích khách quan các tầng nghĩa khả dĩ với tính khiêm tốn nhận thức (không khẳng định cực đoan 'chắc chắn từ chối' khi thiếu dữ kiện).\n` +
+    `- Nếu người dùng nhờ sửa câu / kiểm tra ngữ pháp: Giữ câu gốc cần phân tích trong primary_phrase.tw với role='analysis' và bính âm tương ứng 1-1; các câu sửa tự nhiên hơn đưa vào 'variations' hoặc 'content'.\n` +
+    `- Khi người dùng hỏi thêm nhiều cách nói / biến thể, điền 'variations' (tw, pinyin, vi, tag) phản ánh rõ khác biệt sắc thái/ngữ cảnh; chỉ thêm 'key_words', 'cultural_insight', 'thought_summary' khi thực sự hữu ích (Zero Bloat).\n` +
+    `- CHỈ KHI hỏi văn hóa / phong tục / lý thuyết thuần túy KHÔNG CÓ câu nói tiếng Hoa cụ thể: trả lời trọn vẹn trong 'content' và đặt primary_phrase={ tw:"", pinyin:"", vi:"", explanation:"", role:"vocab" }, variations=[], key_words=[] để ẩn thẻ thừa.\n` +
+    `- Khách quan xã hội: Tránh quy chụp định kiến về các nhóm đối tượng.` +
     feedbackSection
   );
 }
 
 export function buildAiChatReasoningPass1Prompt(lang: AppLanguage, historySection: string, query: string): string {
   if (lang === 'en') {
-    return `${historySection}USER QUESTION: "${query}"\n\nCreate the best drafted answer in English with authentic Taiwan Traditional Chinese and Pinyin where appropriate.`;
+    return `${historySection}USER QUESTION: "${query}"\n\nCreate a complete structured JSON draft in English with authentic Taiwan Traditional Chinese, matching Latin Pinyin, role, and helpful variations where requested.`;
   }
-  return `${historySection}CÂU HỎI CỦA NGƯỜI DÙNG: "${query}"\n\nHãy tạo bản phác thảo câu trả lời tốt nhất.`;
+  return `${historySection}CÂU HỎI CỦA NGƯỜI DÙNG: "${query}"\n\nHãy tạo bản phác thảo JSON có cấu trúc hoàn chỉnh bằng tiếng Việt với câu Phồn thể Đài Loan chuẩn, bính âm La-tinh khớp 1-1, đúng role và các biến thể hữu ích nếu người dùng yêu cầu.`;
 }
 
 export function buildAiChatReasoningPass2System(lang: AppLanguage): string {

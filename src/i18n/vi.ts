@@ -681,7 +681,10 @@ export const vi = {
     badgeRecommended: 'Câu khuyên dùng (Chuẩn Đài)',
     badgeRecommendedSimple: 'Câu mẫu chuẩn Đài',
     badgeVocab: 'Từ vựng chuẩn Đài',
-    partialReasoningNote: 'Đã hiển thị bản nháp Lượt 1 (bước kiểm định Lượt 2 vượt ngân sách thời gian).',
+    partialReasoningNote: 'Đã hiển thị bản nháp có cấu trúc Lượt 1 (bước kiểm định Lượt 2 vượt ngân sách thời gian).',
+    partialReasoningServiceNote: 'Đã hiển thị bản nháp có cấu trúc Lượt 1 (bước kiểm định Lượt 2 tạm gián đoạn do dịch vụ hoặc mạng).',
+    partialReasoningAuthBillingNote: 'Đã hiển thị bản nháp có cấu trúc Lượt 1 (bước kiểm định Lượt 2 bị chặn bởi giới hạn khóa API hoặc gói cước).',
+    partialReasoningValidationNote: 'Đã hiển thị bản nháp có cấu trúc Lượt 1 (bước kiểm định Lượt 2 chưa hoàn tất kiểm tra cấu trúc).',
   },
   quiz: {
     twToViQuestion: 'Thuật ngữ "{{tw}}" nghĩa là gì?',

@@ -533,9 +533,9 @@ export const GEMINI_TASK_PROFILES: Record<GeminiTaskProfile['name'], GeminiTaskP
   AI_CHAT_REASONING: {
     name: 'AI_CHAT_REASONING',
     models: AI_CHAT_MODELS,
-    thinkingLevel: 'medium',
+    thinkingLevel: 'low',
     timeoutMs: 16_000,
-    totalBudgetMs: 32_000,
+    totalBudgetMs: 36_000,
     maxAttempts: 6,
   },
 };
@@ -2864,6 +2864,285 @@ export function buildAiChatResponseSchema(lang: AppLanguage = 'vi') {
   };
 }
 
+export type Pass2FallbackReason =
+  | 'DEADLINE_EXCEEDED'
+  | 'TIMEOUT'
+  | 'SERVICE_UNAVAILABLE'
+  | 'RATE_LIMITED'
+  | 'BILLING_ERROR'
+  | 'AUTH_ERROR'
+  | 'BAD_REQUEST'
+  | 'INVALID_RESPONSE'
+  | 'NETWORK_ERROR'
+  | 'PASS2_FAILED';
+
+export function resolvePartialReasoningNoticeKey(
+  reason?: string
+):
+  | 'aiChat.partialReasoningNote'
+  | 'aiChat.partialReasoningServiceNote'
+  | 'aiChat.partialReasoningAuthBillingNote'
+  | 'aiChat.partialReasoningValidationNote' {
+  switch (reason) {
+    case 'SERVICE_UNAVAILABLE':
+    case 'RATE_LIMITED':
+    case 'NETWORK_ERROR':
+      return 'aiChat.partialReasoningServiceNote';
+    case 'BILLING_ERROR':
+    case 'AUTH_ERROR':
+      return 'aiChat.partialReasoningAuthBillingNote';
+    case 'BAD_REQUEST':
+    case 'INVALID_RESPONSE':
+    case 'PASS2_FAILED':
+      return 'aiChat.partialReasoningValidationNote';
+    case 'DEADLINE_EXCEEDED':
+    case 'TIMEOUT':
+    default:
+      return 'aiChat.partialReasoningNote';
+  }
+}
+
+export function classifyReasoningPass2Failure(
+  err: any,
+  remainingMs: number
+): { code: Pass2FallbackReason; errorCategory: string; status: number | null } {
+  const errCode = String(err?.code || '');
+  const errStatus = typeof err?.status === 'number' ? err.status : null;
+  const errName = String(err?.name || '');
+  const errMsg = String(err?.message || '');
+
+  if (errCode === 'DEADLINE_EXCEEDED' || remainingMs <= 0) {
+    return { code: 'DEADLINE_EXCEEDED', errorCategory: 'deadline_exceeded', status: 504 };
+  }
+  if (errCode === 'HTTP_429_BILLING') {
+    return { code: 'BILLING_ERROR', errorCategory: 'http_429_billing_or_tier', status: 429 };
+  }
+  if (errCode === 'HTTP_429_QUOTA' || errStatus === 429) {
+    return { code: 'RATE_LIMITED', errorCategory: 'rate_limit_429', status: 429 };
+  }
+  if (errCode === 'HTTP_401' || errCode === 'HTTP_403' || errStatus === 401 || errStatus === 403) {
+    return { code: 'AUTH_ERROR', errorCategory: 'auth_error', status: errStatus ?? 403 };
+  }
+  if (errCode === 'HTTP_400' || errStatus === 400) {
+    return { code: 'BAD_REQUEST', errorCategory: 'bad_request', status: 400 };
+  }
+  if (
+    errCode === 'INVALID_AI_CHAT_RESPONSE' ||
+    errCode === 'JSON_PARSE_ERROR' ||
+    errName === 'SyntaxError'
+  ) {
+    return { code: 'INVALID_RESPONSE', errorCategory: 'validation_failed', status: errStatus ?? 200 };
+  }
+  if (errName === 'AbortError' || errName === 'TimeoutError' || errCode === 'HTTP_TIMEOUT') {
+    return { code: 'TIMEOUT', errorCategory: 'timeout', status: 504 };
+  }
+  if (
+    errCode === 'MODELS_BUSY' ||
+    errStatus === 500 ||
+    errStatus === 502 ||
+    errStatus === 503 ||
+    errStatus === 504
+  ) {
+    return { code: 'SERVICE_UNAVAILABLE', errorCategory: 'overload_503', status: errStatus ?? 503 };
+  }
+  if (
+    errCode === 'NETWORK_OFFLINE' ||
+    errMsg.includes('Network request failed') ||
+    errMsg.includes('Failed to fetch')
+  ) {
+    return { code: 'NETWORK_ERROR', errorCategory: 'network_failure', status: null };
+  }
+  return { code: 'PASS2_FAILED', errorCategory: 'unknown_error', status: errStatus };
+}
+
+function sanitizeAiChatPinyin(rawPinyin: unknown): string {
+  const { pinyin } = sanitizeParentheticalHanziFromPinyin(String(rawPinyin ?? ''));
+  const cleaned = pinyin.trim();
+  if (!cleaned || /[\u4e00-\u9fa5]/.test(cleaned)) {
+    return '';
+  }
+  return cleaned;
+}
+
+function buildAiChatReasoningSchema(lang: AppLanguage, includeAuditNotes: boolean) {
+  const isEnLang = lang === 'en';
+  const baseProperties: Record<string, any> = {
+    thought_summary: {
+      type: 'STRING',
+      description: isEnLang
+        ? 'Concise pedagogical note for the learner explaining expression choice or context nuances.'
+        : 'Giải thích sư phạm súc tích dành cho người học về lý do chọn cách diễn đạt hoặc lưu ý ngữ cảnh.',
+    },
+    content: { type: 'STRING' },
+    primary_phrase: {
+      type: 'OBJECT',
+      properties: {
+        tw: { type: 'STRING' },
+        pinyin: {
+          type: 'STRING',
+          description: isEnLang
+            ? 'Accurate Latin Hanyu Pinyin with tone marks corresponding 1-for-1 to each Hanzi in "tw" (e.g., "Qǐngwèn..."). Never put Hanzi here or assign corrected-sentence Pinyin to an unedited string in "tw".'
+            : 'Phiên âm chữ La-tinh Hanyu Pinyin có dấu thanh điệu chuẩn xác, tương ứng 1-1 với chính xác từng chữ Hán trong trường "tw" (ví dụ: "Qǐngwèn..."). Tuyệt đối KHÔNG ĐƯỢC điền chữ Hán vào trường này và KHÔNG ĐƯỢC lấy bính âm của câu đã sửa hay câu khác gán vào.',
+        },
+        vi: { type: 'STRING' },
+        en: { type: 'STRING' },
+        explanation: { type: 'STRING' },
+        role: {
+          type: 'STRING',
+          enum: ['recommended', 'quote', 'analysis', 'vocab'],
+          description: isEnLang
+            ? "Role of 'tw': 'recommended' (suggested learner line), 'quote' (quoted line from colleague/partner), 'analysis' (learner sentence being analyzed), 'vocab' (single term or culture/theory Q&A)."
+            : "Vai trò của 'tw': 'recommended' (câu khuyên người học nói), 'quote' (câu trích dẫn lời đối tác/người khác), 'analysis' (câu đang mổ xẻ phân tích lỗi/ngữ pháp), 'vocab' (từ vựng đơn lẻ hoặc câu hỏi lý thuyết/văn hóa).",
+        },
+      },
+      required: ['tw', 'pinyin', 'vi', 'explanation'],
+    },
+    variations: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          tw: { type: 'STRING' },
+          pinyin: { type: 'STRING' },
+          vi: { type: 'STRING' },
+          en: { type: 'STRING' },
+          tag: { type: 'STRING' },
+        },
+        required: ['tw', 'pinyin', 'vi', 'tag'],
+      },
+    },
+    key_words: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          word: { type: 'STRING' },
+          pinyin: { type: 'STRING' },
+          meaning: { type: 'STRING' },
+        },
+        required: ['word', 'pinyin', 'meaning'],
+      },
+    },
+    cultural_insight: { type: 'STRING' },
+  };
+
+  const baseRequired = [
+    'thought_summary',
+    'content',
+    'primary_phrase',
+    'variations',
+    'key_words',
+    'cultural_insight',
+  ];
+
+  if (includeAuditNotes) {
+    return {
+      type: 'OBJECT',
+      properties: {
+        audit_notes: {
+          type: 'STRING',
+          description: isEnLang
+            ? 'Internal technical audit log (list issues detected and corrected, or confirm the draft meets standards).'
+            : 'Nhật ký kiểm định kỹ thuật nội bộ (liệt kê các lỗi được phát hiện và đã sửa, hoặc xác nhận bản nháp đã chuẩn).',
+        },
+        ...baseProperties,
+      },
+      required: ['audit_notes', ...baseRequired],
+    };
+  }
+
+  return {
+    type: 'OBJECT',
+    properties: baseProperties,
+    required: baseRequired,
+  };
+}
+
+function normalizeAiChatStructuredResult(
+  parsed: any,
+  reqLang: AppLanguage,
+  partial?: { partialReasoning: boolean; pass2FallbackReason: Pass2FallbackReason }
+): AiChatReply {
+  const rawTw = (parsed?.primary_phrase?.tw || '').trim();
+  const primaryTw = rawTw ? normalizeSafeTraditionalCjk(cleanChineseSentence(rawTw)) : '';
+  const primaryPinyin = sanitizeAiChatPinyin(parsed?.primary_phrase?.pinyin);
+  const primaryVi = (parsed?.primary_phrase?.vi || '').trim();
+  const primaryEn = (parsed?.primary_phrase?.en || '').trim();
+  const primaryExp = (parsed?.primary_phrase?.explanation || '').trim();
+
+  const variations = Array.isArray(parsed?.variations)
+    ? parsed.variations
+        .map((v: any) => ({
+          tw: normalizeSafeTraditionalCjk(cleanChineseSentence(v?.tw || '')),
+          pinyin: sanitizeAiChatPinyin(v?.pinyin),
+          vi: (v?.vi || '').trim(),
+          en: (v?.en || '').trim(),
+          tag: (v?.tag || '').trim(),
+        }))
+        .filter((v: any) => !!v.tw)
+    : [];
+
+  const keyWords = Array.isArray(parsed?.key_words)
+    ? parsed.key_words
+        .map((k: any) => ({
+          word: normalizeSafeTraditionalCjk(cleanChineseSentence(k?.word || '')),
+          pinyin: sanitizeAiChatPinyin(k?.pinyin),
+          meaning: (k?.meaning || '').trim(),
+        }))
+        .filter((k: any) => !!k.word)
+    : [];
+
+  const chatCheck = validateAiChatResponse({
+    content: parsed?.content,
+    tw: primaryTw,
+    pinyin: primaryPinyin,
+  });
+  if (!chatCheck.valid) {
+    throw taggedError(
+      `${translate(reqLang, 'services.aiChatInvalidStructure')} (${chatCheck.errors.join(', ')})`,
+      'INVALID_AI_CHAT_RESPONSE'
+    );
+  }
+
+  // Nếu primaryTw rỗng thì pinyin, vi, en, explanation cũng rỗng (ẩn hoàn toàn thẻ trên giao diện)
+  const finalTw = primaryTw;
+  const finalPinyin = finalTw ? primaryPinyin : '';
+  const finalVi = finalTw ? primaryVi : '';
+  const finalEn = finalTw ? primaryEn : '';
+  const finalExp = finalTw ? primaryExp : '';
+
+  const primaryRole =
+    extractValidPhraseRole({
+      phrase_role: parsed?.primary_phrase?.role ?? parsed?.primary_phrase?.phrase_role,
+    }) || resolvePhraseRole({ tw: finalTw, content: parsed?.content });
+
+  const metadata = JSON.stringify({
+    ...(finalEn ? { en: finalEn } : {}),
+    thought_summary: (parsed?.thought_summary || '').trim(),
+    variations,
+    key_words: keyWords,
+    cultural_insight: (parsed?.cultural_insight || '').trim(),
+    phrase_role: primaryRole,
+    ...(partial?.partialReasoning
+      ? {
+          partial_reasoning: true,
+          pass2_fallback_reason: partial.pass2FallbackReason,
+        }
+      : {}),
+  });
+
+  return {
+    content: String(parsed?.content || '').trim(),
+    tw: finalTw,
+    pinyin: finalPinyin,
+    vi: finalVi,
+    en: finalEn,
+    explanation: finalExp,
+    phrase_role: primaryRole,
+    metadata,
+  };
+}
+
 export const AI_CHAT_RESPONSE_SCHEMA = buildAiChatResponseSchema('vi');
 
 /**
@@ -2978,159 +3257,112 @@ export async function sendAiChatMessage(
     // ══════════════════════════════════════════════════════════════════════════
     // 🧠 CHẾ ĐỘ 2: REASONING (2 lượt chia sẻ cùng 1 turn deadline)
     // ══════════════════════════════════════════════════════════════════════════
-    // LƯỢT 1: Tạo bản phác thảo (giới hạn tối đa ~45% hoặc <= 14s để chừa ngân sách cho Lượt 2)
+    // LƯỢT 1: Tạo bản phác thảo có cấu trúc learner-safe (giới hạn <= 14s để chừa ngân sách Lượt 2)
     const pass1System = buildAiChatReasoningPass1System(reqLang, feedbackSection);
-    const pass1Budget = Math.min(14_000, Math.max(4_000, Math.floor(totalBudgetMs * 0.45)));
+    const pass1Budget = Math.min(14_000, Math.max(5_000, Math.floor(totalBudgetMs * 0.42)));
     const pass1DeadlineAtMs = Math.min(deadlineAtMs, nowFn() + pass1Budget);
+    const pass1Schema = buildAiChatReasoningSchema(reqLang, false);
 
-    let pass1Draft = '';
-    try {
-      const p1Res = await callGemini<{ draft: string } | string>(
-        [{ text: buildAiChatReasoningPass1Prompt(reqLang, historySection, query) }],
-        { type: 'OBJECT', properties: { draft: { type: 'STRING' } }, required: ['draft'] },
-        2500,
-        pass1System,
-        {
-          taskProfile: GEMINI_TASK_PROFILES.AI_CHAT_REASONING,
-          task: 'ai_chat_reasoning',
-          thinkingLevel: 'medium',
-          lang: reqLang,
-          signal: options?.signal,
-          deadlineAtMs: pass1DeadlineAtMs,
-          totalBudgetMs: pass1Budget,
-          maxAttempts: 3,
-          turnId,
-          nowFn,
-        }
-      );
-      pass1Draft = (typeof p1Res === 'string' ? p1Res : (p1Res as any)?.draft || '').trim();
-    } catch (p1Err: any) {
-      if (p1Err?.code === 'REQUEST_ABORTED' || options?.signal?.aborted) {
-        throw p1Err;
+    let pass1Raw: any = null;
+    let pass1Model = 'unknown';
+    let pass1Normalized: AiChatReply | null = null;
+    let pass1DraftForPass2 = '';
+
+    const p1Result = await callGeminiWithMeta<any>(
+      [{ text: buildAiChatReasoningPass1Prompt(reqLang, historySection, query) }],
+      pass1Schema,
+      2800,
+      pass1System,
+      {
+        taskProfile: GEMINI_TASK_PROFILES.AI_CHAT_REASONING,
+        task: 'ai_chat_reasoning',
+        thinkingLevel: 'low',
+        lang: reqLang,
+        signal: options?.signal,
+        deadlineAtMs: pass1DeadlineAtMs,
+        totalBudgetMs: pass1Budget,
+        maxAttempts: 3,
+        turnId,
+        nowFn,
       }
-      console.warn('[Reasoning] Pass 1 notice:', sanitizeErrorForLog(p1Err));
+    );
+
+    pass1Raw = p1Result.data;
+    pass1Model = p1Result.meta?.model || 'unknown';
+
+    if (pass1Raw && typeof pass1Raw === 'object' && typeof pass1Raw.content === 'string') {
+      // Xác thực cấu trúc Pass 1 ngay để bảo đảm fallback (nếu Pass 2 lỗi) luôn hữu ích & đúng schema
+      pass1Normalized = normalizeAiChatStructuredResult(pass1Raw, reqLang);
+      pass1DraftForPass2 = JSON.stringify({
+        thought_summary: pass1Raw.thought_summary || '',
+        content: pass1Normalized.content,
+        primary_phrase: {
+          tw: pass1Normalized.tw,
+          pinyin: pass1Normalized.pinyin,
+          vi: pass1Normalized.vi,
+          en: pass1Normalized.en,
+          explanation: pass1Normalized.explanation,
+          role: pass1Normalized.phrase_role,
+        },
+        variations: JSON.parse(pass1Normalized.metadata || '{}').variations || [],
+        key_words: JSON.parse(pass1Normalized.metadata || '{}').key_words || [],
+        cultural_insight: JSON.parse(pass1Normalized.metadata || '{}').cultural_insight || '',
+      });
+    } else {
+      const legacyDraft = (typeof pass1Raw === 'string' ? pass1Raw : pass1Raw?.draft || '').trim();
+      if (!legacyDraft) {
+        throw taggedError(
+          translate(reqLang, 'services.aiChatInvalidStructure'),
+          'INVALID_AI_CHAT_RESPONSE'
+        );
+      }
+      pass1DraftForPass2 = legacyDraft;
     }
 
-    // Kiểm tra caller abort hoặc hết tổng deadline sau Pass 1
+    // Kiểm tra caller abort hoặc hết tổng ngân sách trước khi mở Lượt 2
     if (options?.signal?.aborted) {
       throw taggedError(translate(reqLang, 'services.apiDeadlineExceeded'), 'REQUEST_ABORTED', {
         nonRetryableGeminiError: true,
       });
     }
+
+    const MIN_PASS2_REMAINING_MS = 4_000;
     const remainingForPass2 = deadlineAtMs - nowFn();
-    if (remainingForPass2 <= 1500 && pass1Draft) {
-      const fallbackCheck = validateAiChatResponse({ content: pass1Draft, tw: '', pinyin: '' });
-      if (fallbackCheck.valid) {
+    if (remainingForPass2 < MIN_PASS2_REMAINING_MS) {
+      if (pass1Normalized) {
         appendDiagnostic({
           timestamp: nowFn(),
           turnId,
           logicalCallCount: 1,
           httpAttemptCount: 0,
           retryCount: 0,
-          model: 'gemini-3.5-flash-lite',
-          status: 200,
-          latencyMs: Math.max(0, totalBudgetMs - remainingForPass2),
+          model: pass1Model,
+          status: 504,
+          latencyMs: Math.max(0, totalBudgetMs - Math.max(0, remainingForPass2)),
           cacheHit: false,
           task: 'ai_chat_reasoning',
           errorCategory: 'deadline_exceeded',
-          guardrailWarnings: ['partial_reasoning:true'],
+          guardrailWarnings: ['partial_reasoning:true', 'pass2_reason:DEADLINE_EXCEEDED'],
         });
-        return {
-          content: pass1Draft,
-          tw: '',
-          pinyin: '',
-          vi: '',
-          en: '',
-          explanation: '',
-          phrase_role: 'vocab',
-          metadata: JSON.stringify({
-            partial_reasoning: true,
-            pass2_fallback_reason: 'DEADLINE_EXCEEDED',
-            phrase_role: 'vocab',
-          }),
-        };
+        return normalizeAiChatStructuredResult(pass1Raw, reqLang, {
+          partialReasoning: true,
+          pass2FallbackReason: 'DEADLINE_EXCEEDED',
+        });
       }
+      throw taggedError(translate(reqLang, 'services.apiDeadlineExceeded'), 'DEADLINE_EXCEEDED', {
+        nonRetryableGeminiError: true,
+      });
     }
 
     // LƯỢT 2: Kiểm định độc lập trong phần ngân sách còn lại của turn
     const pass2System = buildAiChatReasoningPass2System(reqLang);
-
-    const isEnLang = reqLang === 'en';
-    const pass2Schema = {
-      type: 'OBJECT',
-      properties: {
-        audit_notes: {
-          type: 'STRING',
-          description: isEnLang
-            ? 'Internal technical audit log (list issues detected and corrected, or confirm the draft meets standards).'
-            : 'Nhật ký kiểm định kỹ thuật nội bộ (liệt kê các lỗi được phát hiện và đã sửa, hoặc xác nhận bản nháp đã chuẩn).',
-        },
-        thought_summary: {
-          type: 'STRING',
-          description: isEnLang
-            ? 'Concise pedagogical note for the learner explaining expression choice or context nuances.'
-            : 'Giải thích sư phạm súc tích dành cho người học về lý do chọn cách diễn đạt hoặc lưu ý ngữ cảnh.',
-        },
-        content: { type: 'STRING' },
-        primary_phrase: {
-          type: 'OBJECT',
-          properties: {
-            tw: { type: 'STRING' },
-            pinyin: {
-              type: 'STRING',
-              description: isEnLang
-                ? 'Accurate Latin Hanyu Pinyin with tone marks corresponding 1-for-1 to each Hanzi in "tw" (e.g., "Qǐngwèn..."). Never put Hanzi here or assign corrected-sentence Pinyin to an unedited string in "tw".'
-                : 'Phiên âm chữ La-tinh Hanyu Pinyin có dấu thanh điệu chuẩn xác, tương ứng 1-1 với chính xác từng chữ Hán trong trường "tw" (ví dụ: "Qǐngwèn..."). Tuyệt đối KHÔNG ĐƯỢC điền chữ Hán vào trường này và KHÔNG ĐƯỢC lấy bính âm của câu đã sửa hay câu khác gán vào.',
-            },
-            vi: { type: 'STRING' },
-            en: { type: 'STRING' },
-            explanation: { type: 'STRING' },
-            role: {
-              type: 'STRING',
-              enum: ['recommended', 'quote', 'analysis', 'vocab'],
-              description: isEnLang
-                ? "Role of 'tw': 'recommended' (suggested learner line), 'quote' (quoted line from colleague/partner), 'analysis' (learner sentence being analyzed), 'vocab' (single term or culture/theory Q&A)."
-                : "Vai trò của 'tw': 'recommended' (câu khuyên người học nói), 'quote' (câu trích dẫn lời đối tác/người khác), 'analysis' (câu đang mổ xẻ phân tích lỗi/ngữ pháp), 'vocab' (từ vựng đơn lẻ hoặc câu hỏi lý thuyết/văn hóa).",
-            },
-          },
-          required: ['tw', 'pinyin', 'vi', 'explanation'],
-        },
-        variations: {
-          type: 'ARRAY',
-          items: {
-            type: 'OBJECT',
-            properties: {
-              tw: { type: 'STRING' },
-              pinyin: { type: 'STRING' },
-              vi: { type: 'STRING' },
-              en: { type: 'STRING' },
-              tag: { type: 'STRING' },
-            },
-            required: ['tw', 'pinyin', 'vi', 'tag'],
-          },
-        },
-        key_words: {
-          type: 'ARRAY',
-          items: {
-            type: 'OBJECT',
-            properties: {
-              word: { type: 'STRING' },
-              pinyin: { type: 'STRING' },
-              meaning: { type: 'STRING' },
-            },
-            required: ['word', 'pinyin', 'meaning'],
-          },
-        },
-        cultural_insight: { type: 'STRING' },
-      },
-      required: ['audit_notes', 'thought_summary', 'content', 'primary_phrase', 'variations', 'key_words', 'cultural_insight'],
-    };
-
-    const pass2Prompt = buildAiChatReasoningPass2Prompt(reqLang, query, pass1Draft);
+    const pass2Schema = buildAiChatReasoningSchema(reqLang, true);
+    const pass2Prompt = buildAiChatReasoningPass2Prompt(reqLang, query, pass1DraftForPass2);
+    const pass2MaxAttempts = Math.min(4, Math.max(2, Math.floor(remainingForPass2 / 4_000)));
 
     let parsed: any;
     try {
-      parsed = await callGemini<any>(
+      const p2Result = await callGeminiWithMeta<any>(
         [{ text: pass2Prompt }],
         pass2Schema,
         3500,
@@ -3138,129 +3370,52 @@ export async function sendAiChatMessage(
         {
           taskProfile: GEMINI_TASK_PROFILES.AI_CHAT_REASONING,
           task: 'ai_chat_reasoning',
-          thinkingLevel: 'high',
+          thinkingLevel: 'medium',
           lang: reqLang,
           signal: options?.signal,
           deadlineAtMs,
           totalBudgetMs: Math.max(1, remainingForPass2),
+          maxAttempts: pass2MaxAttempts,
           turnId,
           nowFn,
         }
       );
+      parsed = p2Result.data;
+
+      // Không ghi audit_notes chứa nội dung người dùng vào console log kể cả ở chế độ phát triển
+      if (typeof __DEV__ !== 'undefined' && __DEV__ && parsed?.audit_notes) {
+        console.log('[Reasoning Audit Delta] Audit pass completed.');
+      }
+
+      // LƯỢT 3: Phễu lọc an toàn bằng Code (Programmatic Sanitizer + Safe S2T + Schema Validation)
+      return normalizeAiChatStructuredResult(parsed, reqLang);
     } catch (p2Err: any) {
       if (p2Err?.code === 'REQUEST_ABORTED' || options?.signal?.aborted) {
         throw p2Err;
       }
-      if (pass1Draft) {
-        const p1Check = validateAiChatResponse({ content: pass1Draft, tw: '', pinyin: '' });
-        if (p1Check.valid) {
-          const reasonTag = sanitizeErrorForLog(p2Err);
-          appendDiagnostic({
-            timestamp: nowFn(),
-            turnId,
-            logicalCallCount: 1,
-            httpAttemptCount: 0,
-            retryCount: 0,
-            model: 'gemini-3.5-flash-lite',
-            status: 200,
-            latencyMs: Math.max(0, totalBudgetMs - Math.max(0, deadlineAtMs - nowFn())),
-            cacheHit: false,
-            task: 'ai_chat_reasoning',
-            errorCategory: reasonTag === 'DEADLINE_EXCEEDED' ? 'deadline_exceeded' : undefined,
-            guardrailWarnings: ['partial_reasoning:true'],
-          });
-          return {
-            content: pass1Draft,
-            tw: '',
-            pinyin: '',
-            vi: '',
-            en: '',
-            explanation: '',
-            phrase_role: 'vocab',
-            metadata: JSON.stringify({
-              partial_reasoning: true,
-              pass2_fallback_reason: reasonTag,
-              phrase_role: 'vocab',
-            }),
-          };
-        }
+      if (pass1Normalized) {
+        const failure = classifyReasoningPass2Failure(p2Err, deadlineAtMs - nowFn());
+        appendDiagnostic({
+          timestamp: nowFn(),
+          turnId,
+          logicalCallCount: 1,
+          httpAttemptCount: 0,
+          retryCount: 0,
+          model: pass1Model,
+          status: failure.status,
+          latencyMs: Math.max(0, totalBudgetMs - Math.max(0, deadlineAtMs - nowFn())),
+          cacheHit: false,
+          task: 'ai_chat_reasoning',
+          errorCategory: failure.errorCategory,
+          guardrailWarnings: ['partial_reasoning:true', `pass2_reason:${failure.code}`],
+        });
+        return normalizeAiChatStructuredResult(pass1Raw, reqLang, {
+          partialReasoning: true,
+          pass2FallbackReason: failure.code,
+        });
       }
       throw p2Err;
     }
-
-    // Không ghi audit_notes chứa nội dung người dùng vào console log kể cả ở chế độ phát triển
-    if (typeof __DEV__ !== 'undefined' && __DEV__ && parsed?.audit_notes) {
-      console.log('[Reasoning Audit Delta] Audit pass completed.');
-    }
-
-    // LƯỢT 3: Phễu lọc an toàn bằng Code (Programmatic Sanitizer + Safe S2T + Schema Validation)
-    const rawTw = (parsed?.primary_phrase?.tw || '').trim();
-    const primaryTw = rawTw ? normalizeSafeTraditionalCjk(cleanChineseSentence(rawTw)) : '';
-    let primaryPinyin = (parsed?.primary_phrase?.pinyin || '').trim();
-    if (/[\u4e00-\u9fa5]/.test(primaryPinyin)) {
-      primaryPinyin = '';
-    }
-    const primaryVi = (parsed?.primary_phrase?.vi || '').trim();
-    const primaryEn = (parsed?.primary_phrase?.en || '').trim();
-    const primaryExp = (parsed?.primary_phrase?.explanation || '').trim();
-
-    const variations = (parsed?.variations || []).map((v: any) => ({
-      tw: normalizeSafeTraditionalCjk(cleanChineseSentence(v.tw || '')),
-      pinyin: (v.pinyin || '').trim(),
-      vi: (v.vi || '').trim(),
-      en: (v.en || '').trim(),
-      tag: (v.tag || '').trim(),
-    })).filter((v: any) => !!v.tw);
-
-    const keyWords = (parsed?.key_words || []).map((k: any) => ({
-      word: normalizeSafeTraditionalCjk(cleanChineseSentence(k.word || '')),
-      pinyin: (k.pinyin || '').trim(),
-      meaning: (k.meaning || '').trim(),
-    })).filter((k: any) => !!k.word);
-
-    const chatCheck = validateAiChatResponse({
-      content: parsed?.content,
-      tw: primaryTw,
-      pinyin: primaryPinyin,
-    });
-    if (!chatCheck.valid) {
-      throw taggedError(
-        `${translate(reqLang, 'services.aiChatInvalidStructure')} (${chatCheck.errors.join(', ')})`,
-        'INVALID_AI_CHAT_RESPONSE'
-      );
-    }
-
-    // Nếu primaryTw rỗng thì pinyin, vi, en, explanation cũng rỗng (ẩn hoàn toàn card trên giao diện)
-    const finalTw = primaryTw;
-    const finalPinyin = finalTw ? primaryPinyin : '';
-    const finalVi = finalTw ? primaryVi : '';
-    const finalEn = finalTw ? primaryEn : '';
-    const finalExp = finalTw ? primaryExp : '';
-
-    const primaryRole =
-      extractValidPhraseRole({
-        phrase_role: parsed?.primary_phrase?.role ?? parsed?.primary_phrase?.phrase_role,
-      }) || resolvePhraseRole({ tw: finalTw, content: parsed?.content });
-
-    const metadata = JSON.stringify({
-      ...(finalEn ? { en: finalEn } : {}),
-      thought_summary: parsed?.thought_summary || '',
-      variations,
-      key_words: keyWords,
-      cultural_insight: parsed?.cultural_insight || '',
-      phrase_role: primaryRole,
-    });
-
-    return {
-      content: parsed?.content || '',
-      tw: finalTw,
-      pinyin: finalPinyin,
-      vi: finalVi,
-      en: finalEn,
-      explanation: finalExp,
-      phrase_role: primaryRole,
-      metadata,
-    };
   } catch (err: any) {
     if (err?.code === 'REQUEST_ABORTED' || options?.signal?.aborted) {
       throw err;

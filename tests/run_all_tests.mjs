@@ -92,3 +92,9 @@ execFileSync(process.execPath, ['--test', 'tests/ai_latency_field_reliability_te
   cwd: root,
   stdio: 'inherit',
 });
+
+console.log('=== Running AI Chat Reasoning Regression Suite (R-01..R-16) ===');
+execFileSync(process.execPath, ['--test', 'tests/ai_chat_reasoning_regression_test.mjs'], {
+  cwd: root,
+  stdio: 'inherit',
+});

@@ -39,7 +39,11 @@ import {
   getSetting,
   setSetting,
 } from '../database/repository';
-import { sendAiChatMessage, transcribeSpeech } from '../services/api';
+import {
+  resolvePartialReasoningNoticeKey,
+  sendAiChatMessage,
+  transcribeSpeech,
+} from '../services/api';
 import { useRecorder } from '../hooks/useRecorder';
 import { speakChinese } from '../utils/speak';
 import { getPhraseBadgeInfo, extractValidPhraseRole } from '../utils/aiChatUi';
@@ -619,7 +623,7 @@ export function AiChatScreen() {
           <Text style={styles.botMessageText}>{item.content}</Text>
           {(metadataObj as any)?.partial_reasoning ? (
             <Text style={{ fontSize: 11, color: '#64748B', marginTop: 4, fontStyle: 'italic' }}>
-              {t('aiChat.partialReasoningNote')}
+              {t(resolvePartialReasoningNoticeKey((metadataObj as any)?.pass2_fallback_reason))}
             </Text>
           ) : null}
 

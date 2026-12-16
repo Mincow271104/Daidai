@@ -777,7 +777,7 @@ test('T-REL-09: AI Chat Reasoning shared deadline + Pass 2 timeout partial draft
     assert.equal(topicRes, 'other');
     assert.ok(wordSeenThinking.every((t) => t === 'minimal'));
 
-    // 2. AI Chat Reasoning: Pass 1 succeeds cleanly, Pass 2 exceeds shared deadline -> returns partial Pass 1 reply truthfully!
+    // 2. AI Chat Reasoning: Pass 1 returns structured learner-safe draft, Pass 2 exceeds shared deadline -> returns structured partial Pass 1 reply truthfully!
     diag.clearDiagnostics();
     let clock = 1_000_000;
     let chatCallIdx = 0;
@@ -786,20 +786,47 @@ test('T-REL-09: AI Chat Reasoning shared deadline + Pass 2 timeout partial draft
       chatCallIdx += 1;
       if (chatCallIdx === 1) {
         clock += 5_000;
-        return makeCandidateRes({ draft: 'Draft answer: in Taiwan colleagues say 不好意思打擾一下.' });
+        return makeCandidateRes({
+          thought_summary: 'Use polite opening before interrupting in Taiwan offices.',
+          content: 'In Taiwan, you can politely say 不好意思，打擾一下.',
+          primary_phrase: {
+            tw: '不好意思，打擾一下',
+            pinyin: 'bù hǎo yì si, dǎ rǎo yí xià',
+            vi: 'Xin lỗi, làm phiền một chút',
+            en: 'Excuse me, sorry to bother you',
+            explanation: 'Polite everyday opener at work or in public.',
+            role: 'recommended',
+          },
+          variations: [
+            {
+              tw: '請問現在方便嗎？',
+              pinyin: 'qǐng wèn xiàn zài fāng biàn ma?',
+              vi: 'Xin hỏi bây giờ có tiện không?',
+              en: 'Is now a good time?',
+              tag: 'More formal',
+            },
+          ],
+          key_words: [{ word: '打擾', pinyin: 'dǎ rǎo', meaning: 'to disturb' }],
+          cultural_insight: '',
+        });
       }
-      // Advance clock past 32s turn budget during Pass 2 attempt
-      clock += 30_000;
+      // Advance clock past 36s turn budget during Pass 2 attempt
+      clock += 35_000;
       return { ok: false, status: 503, headers: { get: () => null }, text: async () => '{}' };
     });
 
     const partialReply = await api.sendAiChatMessage('How to interrupt politely?', [], [], 'reasoning', 'en', {
-      totalBudgetMs: 32_000,
+      totalBudgetMs: 36_000,
       nowFn: () => clock,
     });
     assert.ok(partialReply.content.includes('不好意思'));
+    assert.equal(partialReply.tw, '不好意思，打擾一下');
+    assert.equal(partialReply.pinyin, 'bù hǎo yì si, dǎ rǎo yí xià');
+    assert.equal(partialReply.phrase_role, 'recommended');
     const partialMeta = JSON.parse(partialReply.metadata || '{}');
     assert.equal(partialMeta.partial_reasoning, true);
+    assert.equal(partialMeta.pass2_fallback_reason, 'DEADLINE_EXCEEDED');
+    assert.equal(partialMeta.variations.length, 1);
     assert.ok(diag.getDiagnostics().some((d) => d.task === 'ai_chat_reasoning' && d.guardrailWarnings?.includes('partial_reasoning:true')));
 
     // 3. AI Chat abort during in-flight request propagates REQUEST_ABORTED cleanly

@@ -687,7 +687,10 @@ export const en: DeepStringRecord<typeof vi> = {
     badgeRecommended: 'Recommended (Taiwanese Mandarin)',
     badgeRecommendedSimple: 'Taiwanese Mandarin Sample',
     badgeVocab: 'Taiwanese Vocabulary',
-    partialReasoningNote: 'Returned initial draft (Pass 2 refinement exceeded time budget).',
+    partialReasoningNote: 'Returned structured Pass 1 draft (Pass 2 review exceeded time budget).',
+    partialReasoningServiceNote: 'Returned structured Pass 1 draft (Pass 2 review was temporarily unavailable).',
+    partialReasoningAuthBillingNote: 'Returned structured Pass 1 draft (Pass 2 review blocked by API key or billing limits).',
+    partialReasoningValidationNote: 'Returned structured Pass 1 draft (Pass 2 review did not complete structural validation).',
   },
   quiz: {
     twToViQuestion: 'What does "{{tw}}" mean?',
