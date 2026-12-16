@@ -43,7 +43,14 @@
 
 ## 4. What Has Been Verified (§6.3)
 
-### Latest Tested Remediation Baseline (`bbe9109` — `2026-12-15`)
+### Latest Tested Remediation Baseline (`fbc30f3` — `2026-12-16`)
+All checks below ran on commit [`fbc30f3bae85e19a590c702c534aa58d9c3050a7`](https://github.com/Mincow271104/Daidai/commit/fbc30f3bae85e19a590c702c534aa58d9c3050a7) (`fix/ai-chat-reasoning-output-regression`, built over `bbe9109`) and passed in GitHub Ubuntu CI Run [`49696281963`](https://github.com/Mincow271104/Daidai/actions/runs/49696281963) (`completed / success`, `1m27s`), followed by unsigned iOS IPA build Run [`49696529889`](https://github.com/Mincow271104/Daidai/actions/runs/49696529889) (`completed / success`, `7m52s`):
+- **`npm test` + Python Suites (`156 / 156` unique automated assertions):** `145/145` JS/Node across `16` suites (including `9/9` Stage E `test:sit`, `10/10` `T-REL-01..10`, and `13/13` new `R-01..R-16` Reasoning blocks), `7/7` Python GPU Auth, and `4/4` Python GPU Concurrency (`PASS` local + CI).
+- **Static & Security Checks:** `npx tsc --noEmit`, `npx expo-doctor` (`21/21`), `npx expo install --check`, `npx expo config --type public`, `git diff --check`, and secret scan (`0` matches).
+- **iOS Unsigned IPA (`49696529889`):** `daidai-ipa` (`16953318299`), extracted `daidai.ipa` `13,828,541` bytes (SHA-256 `544D9A360E644B887E6F07EAAF142C0209BA71A9630D3CDF5CCF77D8CF7E5C59`, unsigned; requires Sideloadly/AltStore signing).
+- See [AI_CHAT_REASONING_FIX_IMPLEMENTATION_REPORT.md](../ai-chat-reasoning-regression/AI_CHAT_REASONING_FIX_IMPLEMENTATION_REPORT.md) & [AI_CHAT_REASONING_TEST_PLAN_AND_RESULTS.md](../ai-chat-reasoning-regression/AI_CHAT_REASONING_TEST_PLAN_AND_RESULTS.md).
+
+### Prior Latency Remediation Baseline (`bbe9109` — `2026-12-15`)
 All checks below ran on commit [`bbe91095b837626d1a3a1f9a72cda1995efeff8f`](https://github.com/Mincow271104/Daidai/commit/bbe91095b837626d1a3a1f9a72cda1995efeff8f) (`fix/ai-latency-field-suggestions-reliability`) and passed in GitHub Ubuntu CI Run [`49566190039`](https://github.com/Mincow271104/Daidai/actions/runs/49566190039) (`completed / success`, `1m08s`), followed by unsigned iOS IPA build Run [`49566475877`](https://github.com/Mincow271104/Daidai/actions/runs/49566475877) (`completed / success`, `7m49s`):
 - **`npm test` + Python Suites (`143 / 143` unique automated assertions):** `132/132` JS/Node across `15` suites (including `9/9` Stage E `test:sit` and `10/10` new `T-REL-01..10` reliability tests), `7/7` Python GPU Auth, and `4/4` Python GPU Concurrency (`PASS` local + CI).
 - **Static & Security Checks:** `npx tsc --noEmit`, `npx expo-doctor` (`21/21`), `npx expo install --check`, `npx expo config --type public`, `git diff --check`, and secret scan (`0` matches).
@@ -77,8 +84,8 @@ All checks below ran on commit `0bf3b16efbf4c7ede0ccc3307bfea6b65bb20994` (verif
 | Live Gemini audio benchmark (`--live`) | `NOT RUN` *(requires local `GEMINI_API_KEY` + audio manifest)* | Optional stronger technical validation unless live API metrics are specifically required by instructor (`NOT VERIFIED` in rubric) |
 | >= 30-sample consented human-audio corpus | `NOT RUN` | Optional stronger quality-validation threshold before considering One-Call promotion (`NOT REQUIRED` by known course rubric) |
 | Human translation-quality rubric scoring | `NOT RUN` (`NOT_REVIEWED`) | Optional unless live translation quality is presented |
-| Native iOS build on latest commit (`bbe9109`) | **`BUILT / ARTIFACT VERIFIED`** (`49566475877`, unsigned IPA) | Built for PO Sideloadly/AltStore physical-iPhone QA & screenshots *(Android APK build not separately re-run on `bbe9109`)* |
-| Physical-device QA on `bbe9109` (`PO-AI-FIX-01..13`) | `PENDING PRODUCT OWNER QA` | Required on real iPhone 4G/LTE & Wi-Fi before course submission video/screenshots |
+| Native iOS build on latest commit (`fbc30f3`) | **`BUILT / ARTIFACT VERIFIED`** (`49696529889`, unsigned IPA) | Built for PO Sideloadly/AltStore physical-iPhone QA & screenshots *(Android APK build not separately re-run on `fbc30f3`)* |
+| Physical-device QA on `fbc30f3` (`PO-RSN-01..08` & `PO-AI-FIX-01..13`) | `PENDING PRODUCT OWNER QA` | Required on real iPhone 4G/LTE & Wi-Fi before course submission video/screenshots |
 | Public release / store deployment | `NOT APPLICABLE TO CURRENT COURSE DEMONSTRATION` | Out of scope for academic course prototype |
 
 ---
@@ -91,12 +98,12 @@ Based on the previously recorded course requirements in [ENGLISH_PRESENTATION_EV
 |---|---|---|
 | English Project Presentation PDF (due Dec 21, 2026 before 23:59 Taipei) | `PENDING` | Not yet created by Product Owner (intentionally excluded from this task) |
 | Intro YouTube video link (`<= 3 min`) on PDF first page | `PENDING` | Not yet recorded or uploaded |
-| Implementation / demo link & access permissions | `EVIDENCE AVAILABLE` *(access permissions `PENDING` final check)* | Public GitHub repo `https://github.com/Mincow271104/Daidai` (`fix/ai-latency-field-suggestions-reliability` @ `bbe9109`, parent `0bf3b16`) |
+| Implementation / demo link & access permissions | `EVIDENCE AVAILABLE` *(access permissions `PENDING` final check)* | Public GitHub repo `https://github.com/Mincow271104/Daidai` (`fix/ai-chat-reasoning-output-regression` @ `fbc30f3`, over `bbe9109` / `0bf3b16`) |
 | Project objective & models/services used | `EVIDENCE AVAILABLE` | Documented in `FINAL_PROJECT_PROPOSAL_PUBLIC.md`, `DaiDai_2.0_Final_Blueprint.md`, and `api.ts` |
 | Genuine screenshots of implementation & results | `PENDING` | Require genuine captures from running app (no mockups or fabricated images) |
 | AI assistance & student contribution disclosure | `EVIDENCE AVAILABLE` *(course AI-policy alignment `NOT VERIFIED`)* | Documented in [AI_ASSISTANCE_AND_STUDENT_CONTRIBUTION.md](../cloud-audio-benchmark-and-privacy-corrections/AI_ASSISTANCE_AND_STUDENT_CONTRIBUTION.md) |
 | Colab notebook / link | `NOT REQUIRED` *(conditional)* | DaiDai is a React Native / Expo mobile app, not a Colab notebook; do not invent a Colab link |
-| Automated test & CI evidence | `VERIFIED COMPLETE` (`AUTOMATED / MOCKED`) | Latest: CI Run [`49566190039`](https://github.com/Mincow271104/Daidai/actions/runs/49566190039) & iOS IPA [`49566475877`](https://github.com/Mincow271104/Daidai/actions/runs/49566475877) on `bbe9109` *(prior `0bf3b16`: [`49110636834`](https://github.com/Mincow271104/Daidai/actions/runs/49110636834))* |
+| Automated test & CI evidence | `VERIFIED COMPLETE` (`AUTOMATED / MOCKED`) | Latest: CI Run [`49696281963`](https://github.com/Mincow271104/Daidai/actions/runs/49696281963) & iOS IPA [`49696529889`](https://github.com/Mincow271104/Daidai/actions/runs/49696529889) on `fbc30f3` *(prior `bbe9109`: `49566190039`; `0bf3b16`: `49110636834`)* |
 
 ---
 

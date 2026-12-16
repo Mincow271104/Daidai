@@ -25,3 +25,10 @@
 
 - **Student / Product Owner Direction:** Executed real physical-iPhone 4G testing on `0bf3b16`, reported `"Loading..."` hang and `"All returned term suggestions failed validation."` errors via screenshots, provided a transient key solely for bounded diagnostic debugging, approved prioritizing `AI-AUD-01..11` stability before final submission capture, and retains sole responsibility for Sideloadly IPA testing (`49566475877`), screenshots, and demo recording.
 - **AI Coding Assistant Contribution:** Isolated root causes across Gemini REST probes (`api.ts`, `validators.ts`, `FieldScreen.tsx`, `modelCapabilities.ts`, `diagnostics.ts`), implemented the 17-file remediation committed at `bbe9109`, authored `T-REL-01..10`, verified GitHub Actions CI `49566190039` (`143/143` unique automated assertions) and unsigned iOS IPA build `49566475877`, and authored the audit-fix evidence documents under `docs/project-evidence/ai-latency-field-fixes/` without fabricating cellular device outcomes or storing credential values.
+
+---
+
+## 4. Addendum — `2026-12-16` AI Chat Reasoning Regression Fix (`fbc30f3`)
+
+- **Student / Product Owner Direction:** Reported the post-remediation iPhone Reasoning regression (*"Tôi muốn kêu họ tránh đường..."* showing unstructured Pass 1 prose + generic time-budget notice on `bbe9109`) and directed verification-first investigation before implementing a clean fix and new IPA.
+- **AI Coding Assistant Contribution:** Compared `0bf3b16` vs `bbe9109`, confirmed the hypothesis, upgraded Pass 1 to a structured learner-safe JSON draft, tuned Pass 2 (`36s` / `'medium'`), added honest Pass 2 error-category UI notices (`AiChatScreen.tsx`, `vi.ts`, `en.ts`), built `R-01..R-16` (`156/156` unique automated pass), verified CI `49696281963` + unsigned IPA `49696529889`, and authored `docs/project-evidence/ai-chat-reasoning-regression/` without fabricating live or device tests.

@@ -2,7 +2,7 @@
 
 - **Reference Date:** `2026-12-15` (Asia/Taipei)
 - **Recorded Submission Deadline:** `2026-12-21 before 23:59 (Asia/Taipei)` *(`RECORDED IN EXISTING PROJECT EVIDENCE` — Product Owner must verify against official course handout)*
-- **Latest Verified Code Baseline (Recommended for Demo & Screenshots):** `https://github.com/Mincow271104/Daidai/tree/fix/ai-latency-field-suggestions-reliability` (`bbe91095b837626d1a3a1f9a72cda1995efeff8f` — CI [`49566190039`](https://github.com/Mincow271104/Daidai/actions/runs/49566190039) + Unsigned iOS IPA [`49566475877`](https://github.com/Mincow271104/Daidai/actions/runs/49566475877), replacing earlier `0bf3b16` parent baseline for physical-device testing)
+- **Latest Verified Code Baseline (Recommended for Demo & Screenshots):** `https://github.com/Mincow271104/Daidai/tree/fix/ai-chat-reasoning-output-regression` (`fbc30f3bae85e19a590c702c534aa58d9c3050a7` — CI [`49696281963`](https://github.com/Mincow271104/Daidai/actions/runs/49696281963) + Unsigned iOS IPA [`49696529889`](https://github.com/Mincow271104/Daidai/actions/runs/49696529889), superseding `bbe9109` and `0bf3b16` for physical-device testing)
 
 ---
 
@@ -10,7 +10,7 @@
 
 ### A. `MUST DO FOR SUBMISSION` (Course Deliverable Critical Path)
 1. **Verify official course handout & AI-use policy** (`Short`): Confirm exact rubric rules, PDF length/layout, `<= 3 min` YouTube rule, and institution AI-disclosure wording (`PRODUCT OWNER MUST VERIFY`).
-2. **Install & test latest verified `bbe9109` iOS IPA (`49566475877`) on physical iPhone via Sideloadly** (`Medium`): Required so genuine screenshots and demo video reflect `bbe9109`. Run [`PO-AI-FIX-01..13`](../ai-latency-field-fixes/PRODUCT_OWNER_AI_RETEST_CHECKLIST.md) (especially 4G/LTE) and `DEV-E2E-01`..`05`.
+2. **Install & test latest verified `fbc30f3` iOS IPA (`49696529889`) on physical iPhone via Sideloadly** (`Medium`): Required so genuine screenshots and demo video reflect `fbc30f3`. Run [`PO-RSN-01..08`](../ai-chat-reasoning-regression/AI_CHAT_REASONING_DEVICE_RETEST_CHECKLIST.md), [`PO-AI-FIX-01..13`](../ai-latency-field-fixes/PRODUCT_OWNER_AI_RETEST_CHECKLIST.md), and `DEV-E2E-01`..`05`.
 3. **Capture genuine screenshots `SHOT-01`..`SHOT-08` (+ `SHOT-10` CI screenshot)** (`Short`): Save in `docs/project-evidence/screenshots/Submission/`, verify all API keys are masked.
 4. **Record & upload `<= 3 min` YouTube demo video** (`Medium`): Follow `COURSE_DEMO_VIDEO_SCRIPT_AND_SHOTLIST.md`, set Public/Unlisted, test incognito playback.
 5. **Assemble English Project Presentation PDF** (`Medium`): Follow Section 3 outline below; place verified YouTube URL on Page 1; verify all GitHub links are publicly accessible (note that `0bf3b16` is on a feature branch, not `master`).
@@ -34,7 +34,7 @@
 
 | Date | Priority | Parallel / Sequence | Task | Definition of Done |
 |---|---|---|---|---|
-| **Dec 15 (Done by Agent)** | `P0` | Sequential base | Initial functional test pass on `0bf3b16`, followed by `AI-AUD-01..11` fixes (`bbe9109`: `143/143` unique automated + CI `49566190039` + IPA `49566475877`) | Code & 12 fix evidence reports pushed on `docs/ai-latency-field-suggestions-fix-evidence` |
+| **Dec 16 (Done by Agent)** | `P0` | Sequential base | AI Chat Reasoning regression verification & fix (`fbc30f3`: `156/156` unique automated + CI `49696281963` + IPA `49696529889`) | Code & 8 Reasoning evidence reports pushed on `docs/ai-chat-reasoning-regression-fix-evidence` |
 | **Dec 16** | `P0` | Sequential | Handout check + prepare `0bf3b16` runnable build on iPhone/Android; run `DEV-E2E-01`..`05` | Signed PASS/FAIL on `PRODUCT_OWNER_MANUAL_DEVICE_TEST_CHECKLIST.md` |
 | **Dec 17** | `P0` | Can overlap Dec 16 PM | Capture `SHOT-01`..`SHOT-08` & `SHOT-10`; check zero key exposure | Genuine PNGs saved & verified clean |
 | **Dec 18** | `P0` | After Dec 16 QA | Film, edit (`<= 2:55`), and upload YouTube walkthrough; test incognito URL | Playable Unlisted/Public YouTube URL ready |

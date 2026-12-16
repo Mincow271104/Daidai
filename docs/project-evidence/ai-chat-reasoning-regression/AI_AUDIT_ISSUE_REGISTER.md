@@ -1,0 +1,11 @@
+# DaiDai 2.0 — AI Audit Issue Register (Updated for Reasoning Regression `fbc30f3`)
+
+- **Latest Code Commit:** [`fbc30f3bae85e19a590c702c534aa58d9c3050a7`](https://github.com/Mincow271104/Daidai/commit/fbc30f3bae85e19a590c702c534aa58d9c3050a7) (`fix/ai-chat-reasoning-output-regression`)
+- **Ubuntu CI Run:** [`49696281963`](https://github.com/Mincow271104/Daidai/actions/runs/49696281963) (`completed / success`)
+- **Unsigned iOS IPA:** [`49696529889`](https://github.com/Mincow271104/Daidai/actions/runs/49696529889) (`daidai-ipa` `16953318299`)
+
+| Issue ID | Severity | Area | Summary & Fix | Verification Evidence | Current Status |
+|---|---|---|---|---|---|
+| **`AI-AUD-01`..`07`, `09`..`11`** | P0–P2 | Field suggestions, model profiles, cooldowns, `/models` cache, cross-screen cancel | Implemented on `bbe9109` and preserved cleanly on `fbc30f3` (`AI-AUD-03` diagnostics verified in CI). | `T-REL-01..10`, CI `49696281963`; device QA `PO-AI-FIX-01..13` pending | **`AI-AUD-03`: `FIXED AND VERIFIED`; others: `FIXED — DEVICE QA PENDING`** |
+| **`AI-AUD-08`** | **P2 -> P1** | AI Chat `AI_CHAT` profile & Reasoning `36s` budget / Pass 1–2 pipeline | `bbe9109` kept `{ draft: STRING }` Pass 1 + `'high'` Pass 2 inside `32s`. `fbc30f3` upgraded Pass 1 to structured learner-safe JSON (`'low'`), tuned Pass 2 (`'medium'`, `36s` shared deadline, `MIN_PASS2_REMAINING_MS = 4_000`), and blocks Pass 2 on empty Pass 1 (`R-11`). | `R-01..R-16` (`13/13` blocks), `T-REL-09`, CI `49696281963`; device QA `PO-RSN-01..07` pending | **`FIXED — DEVICE QA PENDING`** |
+| **`AI-AUD-12`** *(new)* | **P0** | Reasoning partial fallback raw-prose collapse & misleading time-budget notice (`bbe9109` regression) | Pass 2 non-abort failure returned unstructured `pass1Draft` with empty `tw`/`pinyin`/`vi`/`variations` and hardcoded `partialReasoningNote` (*"...vượt ngân sách thời gian"*). Fixed in `fbc30f3` via `normalizeAiChatStructuredResult()`, `classifyReasoningPass2Failure()`, `resolvePartialReasoningNoticeKey()`, accurate diagnostic attribution, and 4 distinct VI/EN partial notices. | `R-03`, `R-06`, `R-07`, `R-08`, `R-12`, CI `49696281963`; device QA `PO-RSN-01..05` pending | **`FIXED — DEVICE QA PENDING`** |
