@@ -32,3 +32,10 @@
 
 - **Student / Product Owner Direction:** Reported the post-remediation iPhone Reasoning regression (*"Tôi muốn kêu họ tránh đường..."* showing unstructured Pass 1 prose + generic time-budget notice on `bbe9109`) and directed verification-first investigation before implementing a clean fix and new IPA.
 - **AI Coding Assistant Contribution:** Compared `0bf3b16` vs `bbe9109`, confirmed the hypothesis, upgraded Pass 1 to a structured learner-safe JSON draft, tuned Pass 2 (`36s` / `'medium'`), added honest Pass 2 error-category UI notices (`AiChatScreen.tsx`, `vi.ts`, `en.ts`), built `R-01..R-16` (`156/156` unique automated pass), verified CI `49696281963` + unsigned IPA `49696529889`, and authored `docs/project-evidence/ai-chat-reasoning-regression/` without fabricating live or device tests.
+
+---
+
+## 5. Addendum — `2026-12-16` Read-Only Feature Inventory & Capture Plan (`fbc30f3`)
+
+- **Student / Product Owner Direction:** Requested an exhaustive, strictly deduplicated inventory of all implemented DaiDai 2.0 user-facing functions (`L1`/`L2`/`L3`/`L4`) and an actionable Tier A/B/C screenshot & demo capture plan aligned to the course grading rubric.
+- **AI Coding Assistant Contribution:** Performed a read-only source scan at verified commit `fbc30f3` across all screens, modals, components, services, SQLite tables, stores, hooks, and constants; reconciled counts via `feature_inventory.csv` (`9` L1, `42` L2, `115` L3, `128` L4, `8` excluded dev/dormant/planned groups); and verified `0` genuine `.png` assets currently exist in the repo. All device captures, original AI-tool UI screenshots, demo video, and PDF assembly remain the Product Owner's responsibility.
